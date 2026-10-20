@@ -62,8 +62,8 @@ async function canvasHash(page) {              // sampled djb2 of live canvas pi
     return h;
   });
 }
-async function loadPhoto(page) {
-  await page.setInputFiles('#fileInput', PHOTO);
+async function loadPhoto(page, file) {
+  await page.setInputFiles('#fileInput', file || PHOTO);
   await page.waitForFunction(() => {
     const d = document.getElementById('drop');
     return !d || d.style.display === 'none';
@@ -373,6 +373,71 @@ function solveTransform(samples) {
   check('i. real import: warn clean + no photoName mismatch',
     !BAD_WARN.test(imp2.warn) && !/but the loaded photo is/.test(imp2.warn) && /Imported/.test(imp2.warn),
     'warn="' + imp2.warn + '"');
+
+  // ---- (k) ORIENTATION INVARIANCE: left-facing photo measures the same
+  // bike_left.jpg is the same scene mirrored back to the Commons source's
+  // original orientation (front wheel on the LEFT). Mirroring preserves all
+  // distances and angle magnitudes, so height/setback/diagonal/eSTA must
+  // match the right-facing run; roll must fold to ~0 (not ~180).
+  const LEFT_PHOTO = path.join(ROOT, 'testdata', 'bike_left.jpg');
+  const LM_LEFT = {};
+  for (const k of ['rear', 'front', 'bb', 'saddle']) {
+    LM_LEFT[k] = { x: IMG_W - LM[k].x, y: LM[k].y };   // mirrored landmarks
+  }
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await loadPhoto(page, LEFT_PHOTO);
+  const rectK = await page.evaluate(() => {
+    const q = document.getElementById('canvas').getBoundingClientRect();
+    return { x: q.left, y: q.top, w: q.width, h: q.height };
+  });
+  // empirical transform, same probe-click method as (i)
+  const AK = { x: rectK.x + rectK.w * 0.25, y: rectK.y + rectK.h * 0.80 };
+  const BK = { x: rectK.x + rectK.w * 0.75, y: rectK.y + rectK.h * 0.20 };
+  await clickXY(page, AK.x, AK.y);
+  await clickXY(page, BK.x, BK.y);
+  const probeK = await exportJSONTo(page, '/tmp/esta-probe-left.json');
+  check('k. probe clicks registered both points',
+    !!probeK.points.rear && !!probeK.points.front, JSON.stringify(probeK.points));
+  const TK = solveTransform([
+    { imgx: probeK.points.rear.x, imgy: probeK.points.rear.y, sx: AK.x - rectK.x, sy: AK.y - rectK.y },
+    { imgx: probeK.points.front.x, imgy: probeK.points.front.y, sx: BK.x - rectK.x, sy: BK.y - rectK.y }]);
+  check('k. solved transform residual < 1.5 image px', TK.maxResidImgPx < 1.5,
+    'residual=' + TK.maxResidImgPx.toFixed(3) + ' px');
+  // clean reload, then click rear->front->bb->saddle at the mirrored targets
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await loadPhoto(page, LEFT_PHOTO);
+  for (const k of ['rear', 'front', 'bb', 'saddle']) {
+    await clickXY(page, LM_LEFT[k].x * TK.z + TK.tx + rectK.x, LM_LEFT[k].y * TK.z + TK.ty + rectK.y);
+    await page.waitForTimeout(80);
+  }
+  await page.waitForTimeout(250);
+  const liveK = await page.evaluate(() => ({
+    cal: document.getElementById('calOut').textContent,
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    h: document.getElementById('outH').textContent,
+    warn: document.getElementById('warn').textContent }));
+  check('k. left-facing: no "check points" / "saddle forward of BB?" in #warn',
+    !/check points|saddle forward of BB\?/.test(liveK.warn), 'warn="' + liveK.warn + '"');
+  check('k. left-facing: height and setback positive',
+    num(liveK.h) > 0 && num(liveK.s) > 0, 'h=' + liveK.h + ' s=' + liveK.s);
+  check('k. eSTA matches right-facing within 0.15deg',
+    Math.abs(num(liveK.e) - real.results.eSTA) < 0.15, 'left=' + liveK.e + ' right=' + real.results.eSTA);
+  check('k. diagonal matches right-facing within 2mm',
+    Math.abs(num(liveK.d) - real.results.diagonalMm) < 2, 'left=' + liveK.d + ' right=' + real.results.diagonalMm);
+  check('k. setback matches right-facing within 2mm',
+    Math.abs(num(liveK.s) - real.results.setbackMm) < 2, 'left=' + liveK.s + ' right=' + real.results.setbackMm);
+  check('k. height matches right-facing within 2mm',
+    Math.abs(num(liveK.h) - real.results.heightMm) < 2, 'left=' + liveK.h + ' right=' + real.results.heightMm);
+  const rollK = num((liveK.cal.match(/roll\s*[\d.\u2212-]+\u00b0/) || [''])[0]);
+  check('k. left-facing roll folded to ~0 (not ~180), magnitude ~ right-facing roll',
+    Math.abs(rollK) <= 1.0 && Math.abs(Math.abs(rollK) - Math.abs(real.results.rollDeg)) <= 0.5,
+    'left roll=' + rollK + ' right roll=' + real.results.rollDeg + ' calOut="' + liveK.cal + '"');
+  console.log('k. left-facing readouts: eSTA=' + liveK.e + ' diag=' + liveK.d + ' setback=' +
+    liveK.s + ' height=' + liveK.h + ' | calOut="' + liveK.cal + '"');
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
