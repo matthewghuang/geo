@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "node test/geometry.test.js",
+    "test:large": "node test/large-photo.test.js",
     "build:vendor": "esbuild vendor-entry.js --bundle --format=iife --minify --outfile=vendor/material.js"
   },
   "keywords": [],
