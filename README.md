@@ -1,0 +1,95 @@
+# eSTA Photo Measurement Tool
+
+Measure a bike's **effective seat tube angle (eSTA)** from a single lateral (side-on) photo. Load a photo, click four points — rear axle, front axle, crank spindle (BB), and the saddle's 80 mm point — and the tool reports eSTA plus the full saddle bookkeeping: **BB→saddle diagonal, setback, and height**, all in millimetres. A built-in protractor overlay shows what *other* eSTA values would look like, including a pure-rotation preview (the saddle sliding along a constant-radius arc around the BB).
+
+Everything runs **entirely in your browser**. There is no server, no upload, no network call. The photo is read locally (`FileReader`) and **never leaves your machine**.
+
+## How to open
+
+**Double-click `index.html`.** That's it — no install, no server, no build step needed to *use* the tool. It works from `file://` in any modern browser (Chrome, Firefox, Safari, Edge).
+
+(If you prefer a server: `python3 -m http.server` in this folder, then open `http://localhost:8000`.)
+
+## The 4-click flow
+
+1. Load a photo (file picker, or drag-and-drop onto the canvas).
+2. Click **1 · Rear axle** — then click the **center of the rear axle**.
+3. Click **2 · Front axle** — then click the **center of the front axle**.
+4. Click **3 · Crank spindle** — then click the **center of the crank spindle (bottom bracket)**.
+5. Click **4 · Saddle 80 mm point** — then click the point on the saddle where its local width is **80 mm** (the Ronan McLaughlin convention — the same reference point used for all your saddle numbers).
+
+The step buttons auto-advance as you go. Click any marker to select and drag it; **arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). **Escape** cancels the active step. Enter the bike's **wheelbase** (axle-center to axle-center, mm) in the toolbar — this is the scale reference.
+
+The two axle points define the horizontal datum, which auto-corrects camera roll: all angles are measured relative to the axle-to-axle line, not the image frame. The sidebar shows the live calibration (`px/mm` and camera roll) so you can sanity-check it.
+
+## Protractor usage
+
+Toggle **Protractor** (needs both axles + BB placed). You get:
+
+- Thin rays from the BB at every 1° from 60–90°, labelled every 5°. The **actual eSTA ray** through your saddle point is highlighted.
+- An **angle slider** (60–90°, 0.5° steps) and preset chips (74/76/78/80/82°) that pick a preview angle θ.
+- **Pure-rotation preview:** if the saddle point is placed, the tool draws the constant-distance circle (radius = the current BB→saddle diagonal) around the BB, plus a preview dot at angle θ on that arc. This makes the rotation model visible: sliding the saddle along that arc keeps the BB→saddle distance fixed, which is exactly how a saddle move ("forward 15, up 5") behaves when the post clamp stays put. For the 80 mm mark this typically works out to ≈ +4–5 mm up per 20 mm forward.
+- A readout table for the selected θ: `at 76°: setback 160.8, height 645.0 · Δ vs now: −3.2 / +1.9 mm` — the numbers you need to plan a move.
+
+## Export / import
+
+- **PNG** — the photo with all overlays burned in, plus a legend (eSTA, diagonal, setback, height, wheelbase, px/mm, roll, photo name, date). Saved as `<photoName>-esta.png`.
+- **JSON** — the session: points, wheelbase, and the computed results. Saved as `<photoName>-esta.json`.
+
+**The JSON contains no photo data** (that's why the files stay small). It stores only point coordinates and numbers. **Keep the photo next to its JSON** — to restore a session later, load the photo first, then click **Import** and pick the JSON. The readouts come back identical. The tool warns if the JSON's photo name doesn't match the loaded photo.
+
+## Photo guide — get a good photo
+
+The tool's accuracy is only as good as the photo. For ~±1° confidence:
+
+- **Perpendicular to the bike plane.** Stand directly to the side, camera sensor plane parallel to the bike. Any angle introduces perspective skew.
+- **Camera at ≈ BB height.** Roughly level with the bottom bracket, pointing straight at it. This minimises vertical foreshortening.
+- **Step back and zoom.** Use a longer focal length (or digital zoom *after* stepping back) rather than standing close with a wide lens. Wide-angle close-ups are the #1 source of perspective distortion — avoid them.
+- **Bike upright.** Leaning the bike shifts the axles and saddle sideways relative to the BB.
+- **Both axles and the full saddle in frame.** Plus the BB, obviously. Leave a little margin around each.
+- **No people, no trainer clutter** over the axles/BB/saddle if you can help it — you need clean sightlines to click the centers.
+
+## Physical validation procedure (cross-check the tool)
+
+Don't trust the photo alone — verify with a plumb line and a tape:
+
+1. Hang a plumb line from the saddle's **80 mm point** (the same spot you clicked).
+2. Measure the **horizontal distance from the BB spindle center to the plumb line** — this is the **setback**.
+3. Measure the **vertical difference** between the saddle 80 mm point and the BB — this is the **height**.
+4. Compute `eSTA = atan2(height, setback)` (in degrees).
+5. The tool's eSTA must agree with this within **~1°**.
+6. Also compare the tool's **diagonal** (BB→saddle point) against your direct **tape measurement** — they should match within **±2–3 mm**.
+
+If the plumb-line eSTA and the photo eSTA disagree by more than ~1°, re-check the photo setup (perpendicularity and camera height are the usual culprits) or the clicked points.
+
+## EXIF orientation note
+
+Modern browsers automatically apply the EXIF rotation tag when displaying a photo, so phone photos usually just work. If a photo appears rotated or sideways, pre-rotate it in any image editor and re-save before loading it here.
+
+## Develop / build
+
+The app itself is **three static files** — `index.html`, `app.js`, `geometry.js` — with no runtime dependencies. The `package.json`, `vendor-entry.js`, and `vendor/material.js` files are **build-time only**: they produce the locally-bundled Material Web Components (`vendor/material.js`) so the UI works from `file://`. You never need them to *use* the tool.
+
+Rebuild the vendor bundle (only needed if you add/remove Material components):
+
+```
+npm install                      # installs @material/web + esbuild (dev only)
+npx esbuild vendor-entry.js --bundle --format=iife --minify --outfile=vendor/material.js
+```
+
+`vendor/material.js` is a classic-script IIFE — checked into the repo so the app opens from `file://` without any build step.
+
+The geometry math (`geometry.js`) is pure and unit-tested in Node with zero dependencies:
+
+```
+node test/geometry.test.js       # or: npm test
+```
+
+Expected output ends with `10 tests passed`.
+
+### Tests
+
+- **Unit tests** — `node test/geometry.test.js` (or `npm test`). 10 tests, plain Node, zero dependencies.
+- **Browser acceptance** — `node test/acceptance.js`. Loads the real `index.html` from `file://` in headless Chromium and exercises the full app: Material component upgrade, demo scene, protractor (slider/presets/switch), wheelbase scaling, PNG/JSON export, import round-trip, and a real-photo click flow (load photo → 4 clicks → readouts → export → re-import). Exits nonzero on any failure. Needs `npm i -D playwright` once; it reuses the cached Chromium in `~/.cache/ms-playwright` (no browser download required).
+
+The `testdata/` directory (the acceptance photo `bike.jpg` + `ATTRIBUTION.md`) is **gitignored** — it is test input only, not part of the shipped app.

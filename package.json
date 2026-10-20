@@ -1,0 +1,21 @@
+{
+  "name": "esta-tool",
+  "version": "1.0.0",
+  "description": "",
+  "main": "geometry.js",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node test/geometry.test.js",
+    "build:vendor": "esbuild vendor-entry.js --bundle --format=iife --minify --outfile=vendor/material.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@material/web": "^2.5.0",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.64.1"
+  }
+}
