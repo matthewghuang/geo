@@ -170,6 +170,8 @@
   }
 
   // eSTA/diagonal/setback/height bundle, or null when inputs are incomplete.
+  // NOTE (§11): res.d is the straight-line BB distance — the DISPLAY convention
+  // for "height"; res.q.height (vertical) stays internal to eSTA/drawing math.
   function currentResults() {
     var cal = getCal(), p = state.points;
     if (!cal || !p.bb || !p.saddle) return null;
@@ -182,13 +184,16 @@
     };
   }
 
-  // §9.4: BB→tip projection {setback, height, ...}; null until the optional tip is placed.
+  // §9.4: BB→tip projection {setback, height, dist, ...}; null until the optional tip is placed.
   // Same Geom.project contract as the saddle readouts: setback is measured from the
-  // BB vertical plane (positive = behind it), height is above the BB.
+  // BB vertical plane (positive = behind it), height is above the BB. dist is the
+  // straight-line BB→tip distance — the display convention for "tip height" (§11).
   function tipResults() {
     var cal = getCal(), p = state.points;
     if (!cal || !p.bb || !p.tip) return null;
-    return Geom.project(p.tip, p.bb, cal);
+    var q = Geom.project(p.tip, p.bb, cal);
+    q.dist = Geom.distanceMm(p.tip, p.bb, cal);
+    return q;
   }
 
   // §10.2 model (level-saddle translation): changing eSTA on the same bike
@@ -546,7 +551,7 @@
       'eSTA ' + (res ? fmt1(res.e) + '\u00b0' : '\u2014') +
         '    diagonal ' + (res ? fmt1(res.d) + ' mm' : '\u2014'),
       'setback ' + (res ? fmt1(res.q.setback) + ' mm' : '\u2014') +
-        '    height ' + (res ? fmt1(res.q.height) + ' mm' : '\u2014'),
+        '    height ' + (res ? fmt1(res.d) + ' mm' : '\u2014'),
       'wheelbase ' + state.wheelbaseMm + ' mm    ' +
         (cal ? cal.pxPerMm.toFixed(3) + ' px/mm' : '\u2014') +
         '    roll ' + (cal ? fmt1(cal.rollDeg) + '\u00b0' : '\u2014'),
@@ -554,7 +559,7 @@
     ];
     if (tq) lines.splice(3, 0,
       'tip setback ' + (tq.setback < 0 ? fmt1(-tq.setback) + ' mm ahead' : fmt1(tq.setback) + ' mm') +
-      '    tip height ' + fmt1(tq.height) + ' mm');
+      '    tip height ' + fmt1(tq.dist) + ' mm');
     var fs = Math.max(11, Math.round(o.h * 0.02));
     var lh = fs * 1.35, pad = fs * 0.6;
     ctx.save();
@@ -633,11 +638,11 @@
     setText('outE', res ? fmt1(res.e) + '\u00b0' : '\u2014');
     setText('outD', res ? fmt1(res.d) : '\u2014');
     setText('outS', res ? fmt1(res.q.setback) : '\u2014');
-    setText('outH', res ? fmt1(res.q.height) : '\u2014');
+    setText('outH', res ? fmt1(res.d) : '\u2014');   // §11: straight-line BB distance, == #outD
     var tq = tipResults();
     setText('outTipS', tq ? fmt1(tq.setback < 0 ? -tq.setback : tq.setback) : '\u2014');
     setText('outTipSUnit', tq && tq.setback < 0 ? 'mm ahead' : 'mm');
-    setText('outTipH', tq ? fmt1(tq.height) : '\u2014');
+    setText('outTipH', tq ? fmt1(tq.dist) : '\u2014');
     if (res) {
       if (res.e < 60 || res.e > 90) warns.push('check points');
       if (res.q.setback < 20) warns.push('saddle forward of BB?');
@@ -672,9 +677,11 @@
     var txt = '\u2014';
     if (state.protractor.on && res) {
       var c = Geom.arcComponents(res.d, state.protractor.theta);
+      // §11: the displayed height is the constant BB radius (= the diagonal), so
+      // it reads res.d at every angle and its Δ is 0 by construction.
       txt = 'at ' + fmtTheta(state.protractor.theta) + '\u00b0: setback ' + fmt1(c.setback) +
-        ', height ' + fmt1(c.height) + ' \u00b7 \u0394 vs now: ' +
-        fmtSigned(c.setback - res.q.setback) + ' / ' + fmtSigned(c.height - res.q.height) + ' mm';
+        ', height ' + fmt1(res.d) + ' \u00b7 \u0394 vs now: ' +
+        fmtSigned(c.setback - res.q.setback) + ' / ' + fmt1(0) + ' mm';
     }
     setText('arcOut', txt);
   }
@@ -1012,12 +1019,14 @@
       var okW = cc && Math.abs(cc.delta) < 0.1;
       line += ' \u00b7 diagonal mode @ 664.9 mm \u2014 wheelbase reads ' +
         (cc ? cc.reads.toFixed(1) : '\u2014') + ' mm ' + mark(okW);
-      // §9.2: tip fixture (410, 60) vs BB (500, 700) at 1 px/mm -> setback 90.0, height 640.0
+      // §9.2/§11: tip fixture (410, 60) vs BB (500, 700) at 1 px/mm -> setback 90.0,
+      // tip height 646.3 (straight-line BB distance; the 640.0 vertical is internal)
       if (state.points.tip) {
         var tqD = Geom.project(state.points.tip, state.points.bb, cal);
-        var okT = Math.abs(tqD.setback - 90) < 0.1 && Math.abs(tqD.height - 640) < 0.1;
+        var tqH = Geom.distanceMm(state.points.tip, state.points.bb, cal);
+        var okT = Math.abs(tqD.setback - 90) < 0.1 && Math.abs(tqH - 646.3) < 0.1;
         line += ' \u00b7 tip setback ' + tqD.setback.toFixed(1) + ' / height ' +
-          tqD.height.toFixed(1) + ' mm ' + mark(okT);
+          tqH.toFixed(1) + ' mm ' + mark(okT);
       }
       // restore wheelbase mode
       state.scaleSource = prevSource;
@@ -1112,7 +1121,7 @@
     var pt = function (q) { return q ? { x: q.x, y: q.y } : null; };
     var r1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
     var data = {
-      version: 3,
+      version: 4,
       tool: 'esta-photo-tool',
       photoName: photoName,
       wheelbaseMm: state.wheelbaseMm,
@@ -1126,10 +1135,10 @@
         eSTA: res ? r1(res.e) : null,
         diagonalMm: res ? r1(res.d) : null,
         setbackMm: res ? r1(res.q.setback) : null,
-        heightMm: res ? r1(res.q.height) : null,
+        heightMm: res ? r1(res.d) : null,
         rollDeg: res ? r1(res.roll) : null,
         tipSetbackMm: tq ? r1(tq.setback) : null,
-        tipHeightMm: tq ? r1(tq.height) : null
+        tipHeightMm: tq ? r1(tq.dist) : null
       }
     };
     var blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
@@ -1145,8 +1154,8 @@
       return;
     }
     if (!data || data.tool !== 'esta-photo-tool' ||
-        (data.version !== 1 && data.version !== 2 && data.version !== 3)) {
-      setWarnExtra('Import failed: not an eSTA photo tool v1/v2/v3 file');
+        (data.version !== 1 && data.version !== 2 && data.version !== 3 && data.version !== 4)) {
+      setWarnExtra('Import failed: not an eSTA photo tool v1/v2/v3/v4 file');
       refresh();
       return;
     }

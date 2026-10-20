@@ -182,7 +182,11 @@ async function solveViewTransform(page, rect, probeJson, label) {
   check('c. #outE ~ 77.85 (tol .1)', Math.abs(e0 - 77.845) < 0.1, 'got ' + e0);
   check('c. #outD ~ 664.9 (tol .1)', Math.abs(d0 - 664.9) < 0.1, 'got ' + d0);
   check('c. #outS ~ 140.0 (tol .1)', Math.abs(s0 - 140.0) < 0.1, 'got ' + s0);
-  check('c. #outH ~ 650.0 (tol .1)', Math.abs(h0 - 650.0) < 0.1, 'got ' + h0);
+  check('c. #outH ~ 664.9 (tol .1)', Math.abs(h0 - 664.9) < 0.1, 'got ' + h0);
+  const dTxt0 = await page.textContent('#outD');
+  const hTxt0 = await page.textContent('#outH');
+  check('c. #outH text equals #outD text exactly (height = diagonal convention)',
+    hTxt0 === dTxt0, '#outH="' + hTxt0 + '" #outD="' + dTxt0 + '"');
 
   // ---- (d) PROTRACTOR
   const arcBefore = await page.textContent('#arcOut');
@@ -203,6 +207,8 @@ async function solveViewTransform(page, rect, probeJson, label) {
   }
   check('d. slider 70 changes #arcOut', arcAfter !== arcBefore, 'before="' + arcBefore + '" after="' + arcAfter + '"');
   check('d. #arcOut contains 70', /70/.test(arcAfter), arcAfter);
+  check('d. #arcOut at 70°: height 664.9 (constant BB radius, diagonal convention)',
+    /height 664\.9/.test(arcAfter), arcAfter);
   await page.click('#presets md-filter-chip[data-theta="80"]');
   await page.waitForTimeout(120);
   const pre = await page.evaluate(() => ({
@@ -210,6 +216,9 @@ async function solveViewTransform(page, rect, probeJson, label) {
     sel: document.querySelector('#presets md-filter-chip[data-theta="80"]').selected }));
   check('d. preset 80 -> slider 80 + chip selected',
     parseFloat(pre.slider) === 80 && pre.sel === true, JSON.stringify(pre));
+  const arc80 = await page.textContent('#arcOut');
+  check('d. #arcOut at 80° (non-current angle): height 664.9 + height Δ 0.0',
+    /height 664\.9/.test(arc80) && /\/ 0\.0 mm$/.test(arc80), arc80);
   const h1 = await canvasHash(page);
   await page.click('#btnProtractor');          // demo left it ON -> click turns OFF
   await page.waitForTimeout(150);
@@ -230,7 +239,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const d9 = num(await page.textContent('#outD')), s9 = num(await page.textContent('#outS')), h9 = num(await page.textContent('#outH'));
   check('e. diagonal scales x0.95 (tol .2mm)', Math.abs(d9 - 664.9060083951716 * 0.95) < 0.2, 'got ' + d9 + ' want ~631.66');
   check('e. setback scales x0.95 (tol .2mm)', Math.abs(s9 - 140 * 0.95) < 0.2, 'got ' + s9 + ' want ~133.0');
-  check('e. height scales x0.95 (tol .2mm)', Math.abs(h9 - 650 * 0.95) < 0.2, 'got ' + h9 + ' want ~617.5');
+  check('e. height scales x0.95 (tol .2mm)', Math.abs(h9 - 664.9060083951716 * 0.95) < 0.2, 'got ' + h9 + ' want ~631.7');
   check('e. #calOut contains 950', /950/.test(await page.textContent('#calOut')), await page.textContent('#calOut'));
   await page.evaluate(() => {
     const f = document.getElementById('wheelbaseInput');
@@ -243,7 +252,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // ---- (f) EXPORT JSON (demo scene, wheelbase 1000)
   const js = await exportJSONTo(page, DEMO_JSON);
-  check('f. json version===3 && tool ok', js.version === 3 && js.tool === 'esta-photo-tool',
+  check('f. json version===4 && tool ok', js.version === 4 && js.tool === 'esta-photo-tool',
     JSON.stringify({ version: js.version, tool: js.tool }));
   check('f. calibration block: wheelbase source, diagonalMm null',
     !!js.calibration && js.calibration.source === 'wheelbase' && js.calibration.diagonalMm === null,
@@ -255,8 +264,13 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const r = js.results || {};
   check('f. results ~ demo values',
     Math.abs(r.eSTA - 77.8) <= 0.1 && Math.abs(r.diagonalMm - 664.9) <= 0.1 &&
-    Math.abs(r.setbackMm - 140.0) <= 0.1 && Math.abs(r.heightMm - 650.0) <= 0.1,
+    Math.abs(r.setbackMm - 140.0) <= 0.1 && Math.abs(r.heightMm - 664.9) <= 0.1,
     JSON.stringify(r));
+  check('f. results: heightMm === diagonalMm (height = diagonal convention) + tip ~90.0 / 646.3 (tol .15)',
+    r.heightMm === r.diagonalMm && Math.abs(r.tipSetbackMm - 90.0) <= 0.15 &&
+    Math.abs(r.tipHeightMm - 646.3) <= 0.15,
+    JSON.stringify({ heightMm: r.heightMm, diagonalMm: r.diagonalMm,
+      tipSetbackMm: r.tipSetbackMm, tipHeightMm: r.tipHeightMm }));
 
   // ---- (g) EXPORT PNG
   {
@@ -477,8 +491,8 @@ async function solveViewTransform(page, rect, probeJson, label) {
   // nudge with arrows; positions stick under zoom/pan", "the px/mm figure updates
   // live"). Runs on the DEMO scene for determinism: image 1200x800, points
   // rear(100,700) front(1100,700) bb(500,700) saddle(360,50), wheelbase 1000,
-  // readouts 77.8deg / 664.9 / 140.0 / 650.0. The view transform (z, tx, ty) is
-  // solved empirically from probe clicks, as in section (i).
+  // readouts 77.8deg / 664.9 / 140.0 / 664.9 (height = diagonal, §11). The view
+  // transform (z, tx, ty) is solved empirically from probe clicks, as in section (i).
   fs.writeFileSync(BLANK_JSON, JSON.stringify({
     version: 1, tool: 'esta-photo-tool', photoName: 'demo', wheelbaseMm: 1000,
     points: { rear: null, front: null, bb: null, saddle: null },
@@ -537,9 +551,9 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const Em2 = await exportJSONTo(page, '/tmp/esta-m2.json');
   const back = { e: num(await page.textContent('#outE')), d: num(await page.textContent('#outD')),
                  s: num(await page.textContent('#outS')), h: num(await page.textContent('#outH')) };
-  check('m. drag back: readouts return to demo values 77.8/664.9/140.0/650.0 (tol .1)',
+  check('m. drag back: readouts return to demo values 77.8/664.9/140.0/664.9 (tol .1)',
     Math.abs(back.e - 77.8) < 0.1 && Math.abs(back.d - 664.9) < 0.1 &&
-    Math.abs(back.s - 140.0) < 0.1 && Math.abs(back.h - 650.0) < 0.1 &&
+    Math.abs(back.s - 140.0) < 0.1 && Math.abs(back.h - 664.9) < 0.1 &&
     Math.hypot(Em2.points.saddle.x - 360, Em2.points.saddle.y - 50) < 1.5,
     'eSTA ' + back.e + ' diag ' + back.d + ' setback ' + back.s + ' height ' + back.h +
     ', saddle (' + Em2.points.saddle.x.toFixed(2) + ',' + Em2.points.saddle.y.toFixed(2) + ')');
@@ -777,10 +791,10 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const backN = { e: num(await page.textContent('#outE')), d: num(await page.textContent('#outD')),
                   s: num(await page.textContent('#outS')), h: num(await page.textContent('#outH')),
                   warn: await page.textContent('#warn') };
-  check('n. drag back to (360,50): #warn empty + readouts back to 77.8/664.9/140.0/650.0 (tol .1)',
+  check('n. drag back to (360,50): #warn empty + readouts back to 77.8/664.9/140.0/664.9 (tol .1)',
     backN.warn === '' &&
     Math.abs(backN.e - 77.8) < 0.1 && Math.abs(backN.d - 664.9) < 0.1 &&
-    Math.abs(backN.s - 140.0) < 0.1 && Math.abs(backN.h - 650.0) < 0.1 &&
+    Math.abs(backN.s - 140.0) < 0.1 && Math.abs(backN.h - 664.9) < 0.1 &&
     Math.hypot(Nback.points.saddle.x - 360, Nback.points.saddle.y - 50) < 1.5,
     'warn="' + backN.warn + '" e ' + backN.e + ' d ' + backN.d + ' s ' + backN.s + ' h ' + backN.h +
     ', saddle (' + Nback.points.saddle.x.toFixed(2) + ',' + Nback.points.saddle.y.toFixed(2) + ')');
@@ -873,9 +887,9 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const pxmmP = num((diagLive.cal.match(/[\d.]+(?=\s*px\/mm)/) || [''])[0]);
   check('p. diagonal mode: pxPerMm 1.0 (tol .001) in #calOut',
     Math.abs(pxmmP - 1.0) < 0.001, '#calOut="' + diagLive.cal + '" pxmm=' + pxmmP);
-  check('p. diagonal mode: readouts diagonal 664.9 / setback 140.0 / height 650.0 (tol .1)',
+  check('p. diagonal mode: readouts diagonal 664.9 / setback 140.0 / height 664.9 (tol .1)',
     Math.abs(num(diagLive.d) - 664.9) < 0.1 && Math.abs(num(diagLive.s) - 140.0) < 0.1 &&
-    Math.abs(num(diagLive.h) - 650.0) < 0.1, JSON.stringify(diagLive));
+    Math.abs(num(diagLive.h) - 664.9) < 0.1, JSON.stringify(diagLive));
   const wbCC = num(diagLive.cc);
   check('p. diagonal mode: #crossCheck wheelbase reads 1000.0 mm +/-0.1, not amber',
     /wheelbase reads 1000\.0 mm/.test(diagLive.cc) && Math.abs(wbCC - 1000.0) < 0.1 &&
@@ -914,12 +928,14 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // p6: JSON export in diagonal mode carries the calibration block
   const jsp = await exportJSONTo(page, '/tmp/esta-diag-export.json');
-  check('p. export v3: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
-    jsp.version === 3 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
+  check('p. export v4: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
+    jsp.version === 4 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
     jsp.calibration.diagonalMm === 664.9 && jsp.wheelbaseMm === 1000,
     JSON.stringify({ version: jsp.version, calibration: jsp.calibration, wheelbaseMm: jsp.wheelbaseMm }));
 
-  // p7: import a v1 JSON (no calibration block) -> wheelbase mode, readouts restored
+  // p7: import a v1 JSON (no calibration block) -> wheelbase mode, readouts restored.
+  // Pre-v4 fixture: heightMm 650.0 is the old vertical convention — the UI recomputes
+  // displays from the points (664.9), so never compare #outH against the file's heightMm.
   const V1_JSON = '/tmp/esta-v1.json';
   fs.writeFileSync(V1_JSON, JSON.stringify({
     version: 1, tool: 'esta-photo-tool', photoName: 'demo', wheelbaseMm: 1000,
@@ -936,9 +952,9 @@ async function solveViewTransform(page, rect, probeJson, label) {
     warn: document.getElementById('warn').textContent,
     wbChip: document.getElementById('btnScaleWheelbase').selected,
     diagVal: document.getElementById('diagonalInput').value }));
-  check('p. v1 import (no calibration block): readouts restored, Wheelbase mode, diagonal input cleared',
+  check('p. v1 import (no calibration block): readouts restored (height recomputed 664.9), Wheelbase mode, diagonal input cleared',
     Math.abs(num(v1Imp.e) - 77.8) < 0.05 && Math.abs(num(v1Imp.d) - 664.9) < 0.05 &&
-    Math.abs(num(v1Imp.s) - 140.0) < 0.05 && Math.abs(num(v1Imp.h) - 650.0) < 0.05 &&
+    Math.abs(num(v1Imp.s) - 140.0) < 0.05 && Math.abs(num(v1Imp.h) - 664.9) < 0.05 &&
     v1Imp.wbChip === true && v1Imp.diagVal === '' && !/failed|invalid/i.test(v1Imp.warn),
     JSON.stringify(v1Imp));
 
@@ -978,7 +994,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // ---- (r) ROUND-3: saddle tip marker + BB vertical plane (§9)
   // Deterministic demo scene: BB (500,700), 1 px = 1 mm; tip fixture (410,60)
-  // -> tip setback 90.0 mm, tip height 640.0 mm.
+  // -> tip setback 90.0 mm, tip height 646.3 mm (straight-line BB distance, §11).
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(400);
   await page.click('#btnDemo');
@@ -993,9 +1009,9 @@ async function solveViewTransform(page, rect, probeJson, label) {
     chipTag: document.getElementById('btnTip').tagName.toLowerCase(),
     selChips: ['btnRear', 'btnFront', 'btnBB', 'btnSaddle', 'btnTip']
       .filter(id => document.getElementById(id).selected) }));
-  check('r. #btnTip is an md-filter-chip; demo tip setback ~90.0 / height ~640.0 (tol .1)',
+  check('r. #btnTip is an md-filter-chip; demo tip setback ~90.0 / height ~646.3 (tol .1)',
     tipR1.chipTag === 'md-filter-chip' && tipR1.unit === 'mm' &&
-    Math.abs(num(tipR1.s) - 90.0) < 0.1 && Math.abs(num(tipR1.h) - 640.0) < 0.1,
+    Math.abs(num(tipR1.s) - 90.0) < 0.1 && Math.abs(num(tipR1.h) - 646.3) < 0.1,
     JSON.stringify(tipR1));
   check('r. demo: no step chip left selected after the flow (tip optional)',
     tipR1.selChips.length === 0, JSON.stringify(tipR1.selChips));
@@ -1051,33 +1067,33 @@ async function solveViewTransform(page, rect, probeJson, label) {
     h: document.getElementById('outTipH').textContent }));
   const Er2 = await dragTipTo(300, 60);
   const tipBack = await readTip();
-  check('r. drag tip -> (300,60): readout updates live to setback 200.0 / height 640.0 (tol .15)',
+  check('r. drag tip -> (300,60): readout updates live to setback 200.0 / height 670.5 (tol .15)',
     Math.abs(Er2.points.tip.x - 300) < 1.5 && Math.abs(Er2.points.tip.y - 60) < 1.5 &&
     Math.abs(num(tipBack.s) - 200.0) < 0.15 && tipBack.unit === 'mm' &&
-    Math.abs(num(tipBack.h) - 640.0) < 0.15,
+    Math.abs(num(tipBack.h) - 670.5) < 0.15,
     JSON.stringify({ tip: Er2.points.tip, readout: tipBack }));
   const Er3 = await dragTipTo(550, 60);   // 50 mm FORWARD of the BB vertical plane
   const tipAhead = await readTip();
   check('r. tip ahead of the BB vertical plane: renders "50.0 mm ahead" (magnitude, no minus sign) (tol .15)',
     Math.abs(Er3.points.tip.x - 550) < 1.5 && Math.abs(num(tipAhead.s) - 50.0) < 0.15 &&
     tipAhead.unit === 'mm ahead' && /ahead/.test(tipAhead.row) &&
-    !/[\u2212-]/.test(tipAhead.s) && Math.abs(num(tipAhead.h) - 640.0) < 0.15,
+    !/[\u2212-]/.test(tipAhead.s) && Math.abs(num(tipAhead.h) - 642.0) < 0.15,
     JSON.stringify({ tip: Er3.points.tip, readout: tipAhead }));
   const Er4 = await dragTipTo(410, 60);   // restore the demo fixture position
   const tipRestored = await readTip();
-  check('r. drag tip back to (410,60): readouts 90.0 / 640.0 restored (tol .15)',
+  check('r. drag tip back to (410,60): readouts 90.0 / 646.3 restored (tol .15)',
     Math.abs(Er4.points.tip.x - 410) < 1.5 && Math.abs(Er4.points.tip.y - 60) < 1.5 &&
     Math.abs(num(tipRestored.s) - 90.0) < 0.15 && tipRestored.unit === 'mm' &&
-    Math.abs(num(tipRestored.h) - 640.0) < 0.15,
+    Math.abs(num(tipRestored.h) - 646.3) < 0.15,
     JSON.stringify({ tip: Er4.points.tip, readout: tipRestored }));
 
-  // r4: JSON v3 round-trip carries points.tip + results.tipSetbackMm/tipHeightMm
+  // r4: JSON v4 round-trip carries points.tip + results.tipSetbackMm/tipHeightMm
   const jr = await exportJSONTo(page, '/tmp/esta-r-roundtrip.json');
-  check('r. export: version 3, points.tip (410,60 tol 1.5), results.tipSetbackMm ~90.0 / tipHeightMm ~640.0 (tol .15)',
-    jr.version === 3 && jr.points.tip && Number.isFinite(jr.points.tip.x) &&
+  check('r. export: version 4, points.tip (410,60 tol 1.5), results.tipSetbackMm ~90.0 / tipHeightMm ~646.3 (tol .15)',
+    jr.version === 4 && jr.points.tip && Number.isFinite(jr.points.tip.x) &&
     Math.abs(jr.points.tip.x - 410) < 1.5 && Math.abs(jr.points.tip.y - 60) < 1.5 &&
     Math.abs(jr.results.tipSetbackMm - 90.0) < 0.15 &&
-    Math.abs(jr.results.tipHeightMm - 640.0) < 0.15,
+    Math.abs(jr.results.tipHeightMm - 646.3) < 0.15,
     JSON.stringify({ version: jr.version, tip: jr.points.tip,
       tipSetbackMm: jr.results.tipSetbackMm, tipHeightMm: jr.results.tipHeightMm }));
   await page.reload({ waitUntil: 'load' });
@@ -1089,13 +1105,14 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const rtR = await readTip();
   const rtE = num(await page.textContent('#outE'));
   const rtWarn = await page.textContent('#warn');
-  check('r. v3 import round-trip: tip readouts 90.0/640.0 restored (tol .05), eSTA intact, warn clean',
-    Math.abs(num(rtR.s) - 90.0) < 0.05 && Math.abs(num(rtR.h) - 640.0) < 0.05 &&
+  check('r. v4 import round-trip: tip readouts 90.0/646.3 restored (tol .05), eSTA intact, warn clean',
+    Math.abs(num(rtR.s) - 90.0) < 0.05 && Math.abs(num(rtR.h) - 646.3) < 0.05 &&
     Math.abs(rtE - 77.8) < 0.05 && !BAD_WARN.test(rtWarn),
     JSON.stringify({ tip: rtR, e: rtE, warn: rtWarn }));
 
   // r5: version-2 and version-1 JSONs (no tip, no tip results) still import
-  const V2R = Object.assign({}, jr, { version: 2 });
+  // (deep-copy points: jr keeps its tip for the v3 fixture below)
+  const V2R = Object.assign({}, jr, { version: 2, points: Object.assign({}, jr.points) });
   delete V2R.points.tip;
   V2R.results = Object.assign({}, jr.results);
   delete V2R.results.tipSetbackMm;
@@ -1120,6 +1137,22 @@ async function solveViewTransform(page, rect, probeJson, label) {
   check('r. v1 import (no calibration/tip): readouts restored, tip back to em-dash, no failure text',
     Math.abs(v1E - 77.8) < 0.05 && v1R.s === '\u2014' && v1R.unit === 'mm' &&
     !/failed|invalid/i.test(v1Warn), JSON.stringify({ e: v1E, tip: v1R, warn: v1Warn }));
+
+  // r6: a pre-v4 (v3) file carrying the OLD vertical-height numbers still imports;
+  // the UI recomputes all displays from the restored points (664.9 / 646.3) — do
+  // NOT compare the readouts against the file's stale heightMm / tipHeightMm.
+  const V3OLD = Object.assign({}, jr, { version: 3 });
+  V3OLD.results = Object.assign({}, jr.results, { heightMm: 650.0, tipHeightMm: 640.0 });
+  fs.writeFileSync('/tmp/esta-r-v3old.json', JSON.stringify(V3OLD, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-r-v3old.json');
+  await page.waitForTimeout(250);
+  const v3R = await readTip();
+  const v3H = num(await page.textContent('#outH'));
+  const v3Warn = await page.textContent('#warn');
+  check('r. pre-v4 (v3, old height numbers) import: displays recomputed from points (#outH 664.9, tip 646.3), no failure text',
+    Math.abs(v3H - 664.9) < 0.05 && Math.abs(num(v3R.h) - 646.3) < 0.05 &&
+    Math.abs(num(v3R.s) - 90.0) < 0.05 && !/failed|invalid/i.test(v3Warn),
+    JSON.stringify({ h: v3H, tip: v3R, warn: v3Warn }));
 
   // ---- (s) ROUND-4: ghost saddle at the target eSTA (§10)
   // Deterministic demo fixture: BB (500,700), 1 px = 1 mm; saddle (360,50),

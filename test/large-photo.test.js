@@ -273,8 +273,8 @@ async function heapMB(page, cdp) {
     }
     done('json-export');
     if (j) {
-      check('json-export: version===3 && tool===esta-photo-tool + v3 JSON contract',
-        j.version === 3 && j.tool === 'esta-photo-tool' &&
+      check('json-export: version===4 && tool===esta-photo-tool + v4 JSON contract',
+        j.version === 4 && j.tool === 'esta-photo-tool' &&
         typeof j.photoName === 'string' && Number.isFinite(j.wheelbaseMm) && j.wheelbaseMm > 0 &&
         !!j.calibration && (j.calibration.source === 'wheelbase' || j.calibration.source === 'diagonal') &&
         (j.calibration.diagonalMm === null || Number.isFinite(j.calibration.diagonalMm)) &&
@@ -322,8 +322,10 @@ async function heapMB(page, cdp) {
         Math.abs(num(imp.d) - r.diagonalMm) < 0.05, 'readout=' + imp.d + ' json=' + r.diagonalMm);
       check('round-trip: #outS matches JSON setbackMm (tol .05)',
         Math.abs(num(imp.s) - r.setbackMm) < 0.05, 'readout=' + imp.s + ' json=' + r.setbackMm);
-      check('round-trip: #outH matches JSON heightMm (tol .05)',
-        Math.abs(num(imp.h) - r.heightMm) < 0.05, 'readout=' + imp.h + ' json=' + r.heightMm);
+      check('round-trip: #outH matches JSON heightMm (tol .05) — height = diagonal convention',
+        Math.abs(num(imp.h) - r.heightMm) < 0.05 && r.heightMm === r.diagonalMm &&
+        imp.h === imp.d,
+        'readout=' + imp.h + ' json=' + r.heightMm + ' diag=' + r.diagonalMm);
       check('round-trip: #warn has no error words', !BAD_WARN.test(imp.warn), 'warn="' + imp.warn + '"');
     }
 
