@@ -14,6 +14,7 @@ const SHOT = '/tmp/esta-acceptance.png';
 const DEMO_PNG = '/tmp/esta-demo-export.png';
 const DEMO_JSON = '/tmp/esta-demo-export.json';
 const PROBE_JSON = '/tmp/esta-probe.json';
+const BLANK_JSON = '/tmp/esta-blank-points.json';   // all-null points: clears markers w/o touching the view
 
 // photo geometry (ffprobe-verified) and vision-derived landmarks (testdata/ATTRIBUTION.md)
 const IMG_W = 2816, IMG_H = 1880;
@@ -100,6 +101,33 @@ function solveTransform(samples) {
       Math.abs((s.sx - tx) / z - s.imgx), Math.abs((s.sy - ty) / z - s.imgy));
   }
   return { z, tx, ty, maxResidImgPx };
+}
+
+async function getRect(page) {
+  return page.evaluate(() => {
+    const q = document.getElementById('canvas').getBoundingClientRect();
+    return { x: q.left, y: q.top, w: q.width, h: q.height };
+  });
+}
+// Probe-click solve of the CURRENT view transform without disturbing existing markers:
+// import an all-null-points JSON (points cleared, view untouched), activate the rear
+// step, place two probes, export, solve. Rear/front end up overwritten; the caller
+// re-restores state (e.g. via #btnDemo) or no longer needs them.
+async function solveViewTransform(page, rect, probeJson, label) {
+  await page.setInputFiles('#importInput', BLANK_JSON);
+  await page.waitForTimeout(150);
+  await page.click('#btnRear');
+  const A = { x: rect.x + rect.w * 0.25, y: rect.y + rect.h * 0.80 };
+  const B = { x: rect.x + rect.w * 0.75, y: rect.y + rect.h * 0.20 };
+  await clickXY(page, A.x, A.y);
+  await clickXY(page, B.x, B.y);
+  const ex = await exportJSONTo(page, probeJson);
+  const T = solveTransform([
+    { imgx: ex.points.rear.x, imgy: ex.points.rear.y, sx: A.x - rect.x, sy: A.y - rect.y },
+    { imgx: ex.points.front.x, imgy: ex.points.front.y, sx: B.x - rect.x, sy: B.y - rect.y }]);
+  console.log('m. solved ' + label + ': z=' + T.z.toFixed(6) + ' tx=' + T.tx.toFixed(2) +
+    ' ty=' + T.ty.toFixed(2) + ' resid=' + T.maxResidImgPx.toFixed(4) + ' img px');
+  return T;
 }
 
 (async () => {
@@ -438,6 +466,256 @@ function solveTransform(samples) {
     'left roll=' + rollK + ' right roll=' + real.results.rollDeg + ' calOut="' + liveK.cal + '"');
   console.log('k. left-facing readouts: eSTA=' + liveK.e + ' diag=' + liveK.d + ' setback=' +
     liveK.s + ' height=' + liveK.h + ' | calOut="' + liveK.cal + '"');
+
+  // ---- (m) INTERACTION FIDELITY: marker drag / arrow nudge / escape / wheel zoom /
+  // drag-pan / loupe — closes the plan's manual-verify gaps (Tasks 4-7: "drag them,
+  // nudge with arrows; positions stick under zoom/pan", "the px/mm figure updates
+  // live"). Runs on the DEMO scene for determinism: image 1200x800, points
+  // rear(100,700) front(1100,700) bb(500,700) saddle(360,50), wheelbase 1000,
+  // readouts 77.8deg / 664.9 / 140.0 / 650.0. The view transform (z, tx, ty) is
+  // solved empirically from probe clicks, as in section (i).
+  fs.writeFileSync(BLANK_JSON, JSON.stringify({
+    version: 1, tool: 'esta-photo-tool', photoName: 'demo', wheelbaseMm: 1000,
+    points: { rear: null, front: null, bb: null, saddle: null },
+    results: { eSTA: null, diagonalMm: null, setbackMm: null, heightMm: null, rollDeg: null }
+  }, null, 2));
+
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  let rectM = await getRect(page);
+  const Tm0 = await solveViewTransform(page, rectM, '/tmp/esta-probe-m0.json', 'demo T0');
+  check('m. probe-solve residual < 1.5 image px (method sanity)', Tm0.maxResidImgPx < 1.5,
+    'residual=' + Tm0.maxResidImgPx.toFixed(4) + ' image px, z=' + Tm0.z.toFixed(5));
+  await page.click('#btnDemo');            // restore the full demo scene (view is identical)
+  await page.waitForTimeout(200);
+
+  // ---- m1-m3: MARKER DRAG — saddle follows the mouse, readouts track it, drag back restores
+  const Em0 = await exportJSONTo(page, '/tmp/esta-m0.json');
+  const saddleScreen = { x: Em0.points.saddle.x * Tm0.z + Tm0.tx + rectM.x,
+                         y: Em0.points.saddle.y * Tm0.z + Tm0.ty + rectM.y };
+  const DIMG = { x: 35, y: 20 };   // drag delta in image px
+  const dropAt = { x: saddleScreen.x + DIMG.x * Tm0.z, y: saddleScreen.y + DIMG.y * Tm0.z };
+  await page.mouse.move(saddleScreen.x, saddleScreen.y);
+  await page.mouse.down();
+  await page.mouse.move(saddleScreen.x + DIMG.x * Tm0.z / 3, saddleScreen.y + DIMG.y * Tm0.z / 3);
+  await page.mouse.move(saddleScreen.x + DIMG.x * Tm0.z * 2 / 3, saddleScreen.y + DIMG.y * Tm0.z * 2 / 3);
+  await page.mouse.move(dropAt.x, dropAt.y);
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const Em1 = await exportJSONTo(page, '/tmp/esta-m1.json');
+  const wantSaddle = { x: (dropAt.x - rectM.x - Tm0.tx) / Tm0.z,
+                       y: (dropAt.y - rectM.y - Tm0.ty) / Tm0.z };
+  const dragErr = Math.hypot(Em1.points.saddle.x - wantSaddle.x, Em1.points.saddle.y - wantSaddle.y);
+  check('m. drag: saddle follows mouse; exported pt == drop pt mapped through solved transform (tol 1.5 img px)',
+    dragErr < 1.5, 'expected (' + wantSaddle.x.toFixed(3) + ',' + wantSaddle.y.toFixed(3) +
+    ') got (' + Em1.points.saddle.x.toFixed(3) + ',' + Em1.points.saddle.y.toFixed(3) +
+    ') err=' + dragErr.toFixed(4) + ' img px');
+  const calM1 = G.calibration(Em1.points.rear, Em1.points.front, Em1.wheelbaseMm);
+  const eExp1 = G.eSTA(Em1.points.saddle, Em1.points.bb, calM1);
+  const dExp1 = G.distanceMm(Em1.points.saddle, Em1.points.bb, calM1);
+  const eShow1 = num(await page.textContent('#outE')), dShow1 = num(await page.textContent('#outD'));
+  check('m. drag: #outE/#outD track the move — Node recompute from exported pts within .1deg/.2mm, changed from demo',
+    Math.abs(eShow1 - eExp1) < 0.1 && Math.abs(dShow1 - dExp1) < 0.2 &&
+    Math.abs(eShow1 - 77.8) > 0.05 && Math.abs(dShow1 - 664.9) > 0.2,
+    'displayed ' + eShow1 + 'deg / ' + dShow1 + 'mm; Node-recomputed ' + eExp1.toFixed(3) + 'deg / ' +
+    dExp1.toFixed(3) + 'mm; demo baseline 77.8deg / 664.9mm');
+  // drag it back to the original screen position
+  await page.mouse.move(dropAt.x, dropAt.y);
+  await page.mouse.down();
+  await page.mouse.move(saddleScreen.x + DIMG.x * Tm0.z * 2 / 3, saddleScreen.y + DIMG.y * Tm0.z * 2 / 3);
+  await page.mouse.move(saddleScreen.x + DIMG.x * Tm0.z / 3, saddleScreen.y + DIMG.y * Tm0.z / 3);
+  await page.mouse.move(saddleScreen.x, saddleScreen.y);
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const Em2 = await exportJSONTo(page, '/tmp/esta-m2.json');
+  const back = { e: num(await page.textContent('#outE')), d: num(await page.textContent('#outD')),
+                 s: num(await page.textContent('#outS')), h: num(await page.textContent('#outH')) };
+  check('m. drag back: readouts return to demo values 77.8/664.9/140.0/650.0 (tol .1)',
+    Math.abs(back.e - 77.8) < 0.1 && Math.abs(back.d - 664.9) < 0.1 &&
+    Math.abs(back.s - 140.0) < 0.1 && Math.abs(back.h - 650.0) < 0.1 &&
+    Math.hypot(Em2.points.saddle.x - 360, Em2.points.saddle.y - 50) < 1.5,
+    'eSTA ' + back.e + ' diag ' + back.d + ' setback ' + back.s + ' height ' + back.h +
+    ', saddle (' + Em2.points.saddle.x.toFixed(2) + ',' + Em2.points.saddle.y.toFixed(2) + ')');
+
+  // ---- m4-m5: ARROW NUDGE — the marker stays selected after the drag
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowUp');
+  await page.waitForTimeout(100);
+  const Em3 = await exportJSONTo(page, '/tmp/esta-m3.json');
+  const n1 = { x: Em3.points.saddle.x - Em2.points.saddle.x, y: Em3.points.saddle.y - Em2.points.saddle.y };
+  check('m. nudge: ArrowLeft + ArrowUp move the selected point exactly (-1,-1) img px (tol .01)',
+    Math.abs(n1.x + 1) < 0.01 && Math.abs(n1.y + 1) < 0.01,
+    'delta (' + n1.x.toFixed(4) + ',' + n1.y.toFixed(4) + ') expected (-1,-1)');
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.waitForTimeout(100);
+  const Em4 = await exportJSONTo(page, '/tmp/esta-m4.json');
+  const n2 = { x: Em4.points.saddle.x - Em3.points.saddle.x, y: Em4.points.saddle.y - Em3.points.saddle.y };
+  check('m. nudge: Shift+ArrowRight moves the selected point exactly +5 img px in x (tol .01)',
+    Math.abs(n2.x - 5) < 0.01 && Math.abs(n2.y) < 0.01,
+    'delta (' + n2.x.toFixed(4) + ',' + n2.y.toFixed(4) + ') expected (5,0)');
+
+  // ---- m6: CALIBRATION — px/mm updates live when the rear axle marker moves
+  const rearScreen = { x: Em4.points.rear.x * Tm0.z + Tm0.tx + rectM.x,
+                       y: Em4.points.rear.y * Tm0.z + Tm0.ty + rectM.y };
+  const calBefore = await page.textContent('#calOut');
+  await page.mouse.move(rearScreen.x, rearScreen.y);   // click (no drag) selects the rear marker
+  await page.mouse.down();
+  await page.mouse.up();
+  for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+ArrowRight');   // +40 img px
+  await page.waitForTimeout(120);
+  const Em5 = await exportJSONTo(page, '/tmp/esta-m5.json');
+  const calAfter = await page.textContent('#calOut');
+  const pxmmExp = Math.hypot(Em5.points.front.x - Em5.points.rear.x,
+                             Em5.points.front.y - Em5.points.rear.y) / Em5.wheelbaseMm;
+  const pxmmShown = num((calAfter.match(/[\d.]+\s*px\/mm/) || [''])[0]);
+  const rearMoved = Em5.points.rear.x - Em4.points.rear.x;
+  check('m. calib: #calOut px/mm updates live after rear marker +40 img px (Node recompute tol .001)',
+    Math.abs(rearMoved - 40) < 0.01 && Number.isFinite(pxmmShown) &&
+    Math.abs(pxmmShown - pxmmExp) < 0.001 && calAfter !== calBefore,
+    'rear moved ' + rearMoved.toFixed(3) + ' px; #calOut "' + calBefore + '" -> "' + calAfter +
+    '"; expected ' + pxmmExp.toFixed(4) + ' px/mm, shown ' + pxmmShown);
+
+  // ---- m7-m8: STEP CHIP select + ESCAPE cancels the active step
+  await page.click('#btnSaddle');
+  await page.waitForTimeout(120);
+  const chipSel = await page.evaluate(() => ({
+    chip: document.getElementById('btnSaddle').selected,
+    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
+  check('m. step: #btnSaddle chip selected + canvas cursor crosshair',
+    chipSel.chip === true && chipSel.cursor === 'crosshair', JSON.stringify(chipSel));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(120);
+  const chipOff = await page.evaluate(() => ({
+    chip: document.getElementById('btnSaddle').selected,
+    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
+  check('m. escape: #btnSaddle chip deselected + cursor back to grab',
+    chipOff.chip === false && chipOff.cursor === 'grab', JSON.stringify(chipOff));
+
+  // ---- m9: canvas-centre click with NO active step places no point
+  const Em6 = await exportJSONTo(page, '/tmp/esta-m6.json');
+  const centre = { x: rectM.x + rectM.w / 2, y: rectM.y + rectM.h / 2 };
+  await clickXY(page, centre.x, centre.y);
+  await page.waitForTimeout(120);
+  const Em7 = await exportJSONTo(page, '/tmp/esta-m7.json');
+  const noPlace = ['rear', 'front', 'bb', 'saddle'].every(k =>
+    Em7.points[k] && Em6.points[k] &&
+    Math.abs(Em7.points[k].x - Em6.points[k].x) < 0.01 &&
+    Math.abs(Em7.points[k].y - Em6.points[k].y) < 0.01);
+  check('m. escape: canvas-centre click with no active step places no point (all four unchanged, tol .01)',
+    noPlace, 'pre =' + JSON.stringify(Em6.points) + ' post=' + JSON.stringify(Em7.points));
+
+  // ---- m10: #btnRear toggles the active step on then off
+  await page.click('#btnRear');
+  const tog1 = await page.evaluate(() => document.getElementById('btnRear').selected);
+  await page.click('#btnRear');
+  const tog2 = await page.evaluate(() => document.getElementById('btnRear').selected);
+  check('m. step: #btnRear click toggles active step on, second click off',
+    tog1 === true && tog2 === false, 'after 1st click selected=' + tog1 + ', after 2nd selected=' + tog2);
+
+  // ---- m11-m14: WHEEL ZOOM ABOUT CURSOR + positions stick under zoom
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  rectM = await getRect(page);
+  const Tz0 = await solveViewTransform(page, rectM, '/tmp/esta-probe-z0.json', 'pre-zoom');
+  await page.click('#btnDemo');            // restore the full demo scene
+  await page.waitForTimeout(200);
+  const Ez0 = await exportJSONTo(page, '/tmp/esta-z0.json');
+  const anchor = { x: rectM.x + rectM.w / 2, y: rectM.y + rectM.h / 2 };   // canvas centre
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.mouse.wheel(0, -300);         // z -> z*exp(0.3), about the anchor
+  await page.waitForTimeout(150);
+  const Ez1 = await exportJSONTo(page, '/tmp/esta-z1.json');
+  const stick = ['rear', 'front', 'bb', 'saddle'].every(k =>
+    Math.abs(Ez1.points[k].x - Ez0.points[k].x) < 0.01 &&
+    Math.abs(Ez1.points[k].y - Ez0.points[k].y) < 0.01);
+  check('m. wheel: marker image coords unchanged after zoom-in (positions stick under zoom, tol .01)',
+    stick, 'pre =' + JSON.stringify(Ez0.points) + ' post=' + JSON.stringify(Ez1.points));
+  const Tz1 = await solveViewTransform(page, rectM, '/tmp/esta-probe-z1.json', 'post-zoom-in');
+  check('m. wheel: z\' == z*exp(0.3) within 1%',
+    Math.abs(Tz1.z / (Tz0.z * Math.exp(0.3)) - 1) < 0.01,
+    'z=' + Tz0.z.toFixed(6) + " z'=" + Tz1.z.toFixed(6) + ' expected ' + (Tz0.z * Math.exp(0.3)).toFixed(6));
+  const aImg0 = { x: (anchor.x - rectM.x - Tz0.tx) / Tz0.z, y: (anchor.y - rectM.y - Tz0.ty) / Tz0.z };
+  const aImg1 = { x: (anchor.x - rectM.x - Tz1.tx) / Tz1.z, y: (anchor.y - rectM.y - Tz1.ty) / Tz1.z };
+  check('m. wheel: zoom about cursor — anchor image coord invariant (< 1 px both axes)',
+    Math.abs(aImg1.x - aImg0.x) < 1 && Math.abs(aImg1.y - aImg0.y) < 1,
+    'anchor image (' + aImg0.x.toFixed(3) + ',' + aImg0.y.toFixed(3) + ') -> (' +
+    aImg1.x.toFixed(3) + ',' + aImg1.y.toFixed(3) + ')');
+  // round trip: two +300 dispatches (round-tripped by a -300) must return z to the original
+  console.log('m. NOTE wheel sequence: +300, -300, +300 at the anchor — two +300 dispatches, net zero');
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.mouse.wheel(0, 300);          // -> z
+  await page.mouse.wheel(0, -300);         // -> z*exp(0.3)
+  await page.mouse.wheel(0, 300);          // -> z (second +300 dispatch)
+  await page.waitForTimeout(150);
+  const Tz2 = await solveViewTransform(page, rectM, '/tmp/esta-probe-z2.json', 'post-round-trip');
+  check('m. wheel: deltaY +300 dispatched twice (round-tripped) — z back within 1% of original',
+    Math.abs(Tz2.z / Tz0.z - 1) < 0.01,
+    'z0=' + Tz0.z.toFixed(6) + ' z_final=' + Tz2.z.toFixed(6) + ' ratio=' + (Tz2.z / Tz0.z).toFixed(6));
+
+  // ---- m15-m17: DRAG-PAN on empty space — markers live in image space
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  rectM = await getRect(page);
+  const Tp0 = await solveViewTransform(page, rectM, '/tmp/esta-probe-p0.json', 'pre-pan');
+  await page.click('#btnDemo');            // restore all four demo points
+  await page.waitForTimeout(200);
+  const Ep0 = await exportJSONTo(page, '/tmp/esta-pan0.json');
+  const panStart = { x: rectM.x + rectM.w / 2, y: rectM.y + rectM.h / 2 };   // canvas centre = empty space
+  const minDist = Math.min.apply(null, ['rear', 'front', 'bb', 'saddle'].map(k =>
+    Math.hypot(Ep0.points[k].x * Tp0.z + Tp0.tx + rectM.x - panStart.x,
+               Ep0.points[k].y * Tp0.z + Tp0.ty + rectM.y - panStart.y)));
+  check('m. pan: drag starts > 30 screen px from every marker with no active step',
+    minDist > 30, 'nearest marker ' + minDist.toFixed(1) + ' screen px from canvas-centre drag start');
+  await page.mouse.move(panStart.x, panStart.y);
+  await page.mouse.down();
+  await page.mouse.move(panStart.x + 40, panStart.y - 23);
+  await page.mouse.move(panStart.x + 80, panStart.y - 47);
+  await page.mouse.move(panStart.x + 120, panStart.y - 70);
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const Ep1 = await exportJSONTo(page, '/tmp/esta-pan1.json');
+  const panPts = ['rear', 'front', 'bb', 'saddle'].every(k =>
+    Math.abs(Ep1.points[k].x - Ep0.points[k].x) < 0.01 &&
+    Math.abs(Ep1.points[k].y - Ep0.points[k].y) < 0.01);
+  check('m. pan: all four image-space point coords unchanged vs pre-pan export (tol .01) — markers live in image space',
+    panPts, 'pre =' + JSON.stringify(Ep0.points) + ' post=' + JSON.stringify(Ep1.points));
+  const Tp1 = await solveViewTransform(page, rectM, '/tmp/esta-probe-p1.json', 'post-pan');
+  check('m. pan: solved tx/ty each shift by exactly the pan delta (+120,-70) (tol 1.5 px), z unchanged (tol .1%)',
+    Math.abs((Tp1.tx - Tp0.tx) - 120) < 1.5 && Math.abs((Tp1.ty - Tp0.ty) + 70) < 1.5 &&
+    Math.abs(Tp1.z / Tp0.z - 1) < 0.001,
+    'dtx=' + (Tp1.tx - Tp0.tx).toFixed(3) + ' (want 120), dty=' + (Tp1.ty - Tp0.ty).toFixed(3) +
+    ' (want -70), z ratio=' + (Tp1.z / Tp0.z).toFixed(6));
+
+  // ---- m18-m19: LOUPE inset follows the cursor, drawn only while a step is active
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  rectM = await getRect(page);
+  await page.click('#btnRear');            // active step -> loupe follows the cursor
+  const lp1 = { x: rectM.x + rectM.w * 0.35, y: rectM.y + rectM.h * 0.35 };
+  const lp2 = { x: rectM.x + rectM.w * 0.75, y: rectM.y + rectM.h * 0.75 };
+  await page.mouse.move(lp1.x, lp1.y);
+  await page.waitForTimeout(120);
+  const lh1 = await canvasHash(page);
+  await page.mouse.move(lp2.x, lp2.y);
+  await page.waitForTimeout(120);
+  const lh2 = await canvasHash(page);
+  check('m. loupe: canvas hash differs between two cursor positions while a step is active',
+    lh1 !== lh2, 'hash@P1=' + lh1 + ' hash@P2=' + lh2);
+  await page.click('#btnRear');            // toggle the step off -> no loupe
+  await page.waitForTimeout(150);
+  await page.mouse.move(lp1.x, lp1.y);     // same position, no active step
+  await page.waitForTimeout(120);
+  const lh3 = await canvasHash(page);
+  check('m. loupe: hash at same position differs with vs without an active step (inset only while a step is active)',
+    lh3 !== lh1, 'with step=' + lh1 + ' without step=' + lh3);
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
