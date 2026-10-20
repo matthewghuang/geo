@@ -34,6 +34,13 @@
   var EXPECTED_E = 77.84505830277777;   // demo fixture ground truth (deg)
   var EXPECTED_D = 664.9060083951716;   // demo fixture ground truth (mm)
   var BBV_COLOR = '#4682b4';            // BB vertical reference line (steel blue, §9.3)
+  var GHOST_COLOR = '#8a48be';          // ghost saddle outline (violet, §10.3)
+  var GHOST_FILL = 'rgba(138,72,190,0.30)';
+  // schematic nose→tail profile (half-widths in mm) for the ghost outline (§10.3):
+  // point at t=0, ~35 mm wide at the nose, exactly 80 mm at t=80 (the ghost
+  // 80 mm point), blunt tail ~92 mm past it. Deliberately schematic.
+  var GHOST_PROFILE = [[0, 0], [25, 17.5], [80, 40], [150, 38], [168, 25], [172, 0],
+                       [168, -25], [150, -38], [80, -40], [25, -17.5]];
   var ZOOM_MIN = 0.05, ZOOM_MAX = 40;
   var LOUPE_PX = 120, LOUPE_ZOOM = 4, HIT_PX = 8, MAX_EXPORT_PX = 3e7;
   var FONT = "'Roboto', system-ui, sans-serif";  // matches the page/typeface tokens (vendored Roboto)
@@ -184,6 +191,33 @@
     return Geom.project(p.tip, p.bb, cal);
   }
 
+  // §10.2 model (level-saddle translation): changing eSTA on the same bike
+  // slides the saddle along the constant-radius arc (the 80 mm point keeps its
+  // BB radius R at angle θ) while the saddle stays LEVEL — so every saddle
+  // point translates by the SAME image-px vector. The ghost 80 mm point rides
+  // the arc; the ghost tip = ghost 80 mm point + (tip − saddle) px, the fixed
+  // current offset, unrotated. Consequence (asserted in test/acceptance.js):
+  // the tip's setback change EQUALS the 80 mm point's setback change.
+  function ghostData() {
+    var cal = getCal(), p = state.points;
+    if (!cal || !p.bb || !p.saddle || !p.tip) return null;
+    var Rmm = Geom.distanceMm(p.saddle, p.bb, cal);
+    var g80 = Geom.pointAtAngle(p.bb, cal, state.protractor.theta, Rmm);
+    var off = Geom.sub(p.tip, p.saddle);
+    var gtip = { x: g80.x + off.x, y: g80.y + off.y };
+    var now80 = Geom.project(p.saddle, p.bb, cal);
+    var nowTip = Geom.project(p.tip, p.bb, cal);
+    var q80 = Geom.project(g80, p.bb, cal);
+    var qTip = Geom.project(gtip, p.bb, cal);
+    return {
+      theta: state.protractor.theta,
+      g80: g80, gtip: gtip,
+      setback80: q80.setback, setbackTip: qTip.setback,
+      now80: now80.setback, nowTip: nowTip.setback,
+      d80: q80.setback - now80.setback, dTip: qTip.setback - nowTip.setback
+    };
+  }
+
   // ---------------------------------------------------------- view transforms
   function screenToImage(sx, sy) {
     return { x: (sx - state.view.x) / state.view.zoom, y: (sy - state.view.y) / state.view.zoom };
@@ -212,8 +246,13 @@
     ctx.drawImage(opts.image, 0, 0);
     var labels = [];
     var cal = getCal();
+    // §10.3 state hook for the acceptance suite: set to the rendered ghost px
+    // inside drawGhostSaddle, nulled here so a hidden ghost can't go stale.
+    window.__estaGhost = null;
     if (cal && state.points.bb) drawBBVertical(ctx, cal, opts, labels);
     if (state.protractor.on && cal && state.points.bb) drawProtractor(ctx, cal, opts, labels);
+    if (state.protractor.on && cal && state.points.bb && state.points.saddle && state.points.tip)
+      drawGhostSaddle(ctx, cal, opts, labels);
     drawMarkers(ctx, opts, labels);
     ctx.restore();
     drawLabels(ctx, labels, opts);
@@ -351,6 +390,60 @@
       lp = Geom.pointAtAngle(bb, cal, th, Rmm * 1.05);
       labels.push({ x: lp.x, y: lp.y, text: fmtTheta(th) + '\u00b0', color: '#ffd08a', outline: '#5b3608' });
     }
+  }
+
+  // §10.3: schematic ghost saddle at the target eSTA — semi-transparent violet
+  // fill + dashed border, built along the tip→80 mm axis with the nose at the
+  // ghost tip (GHOST_PROFILE in mm: ~35 mm wide at the nose, exactly 80 mm at
+  // the ghost 80 mm point, tail ~92 mm past it). Drawn only when the protractor
+  // is on and cal + bb + saddle + tip are all placed (drawScene guards this);
+  // live canvas + PNG export share drawScene, so exports carry it too.
+  function drawGhostSaddle(ctx, cal, o, labels) {
+    var g = ghostData();
+    if (!g) return;
+    var L = o.L, z = o.zoom, ppm = cal.pxPerMm;
+    var ax = Geom.sub(g.g80, g.gtip);
+    var alen = Geom.len(ax);
+    if (!(alen > 0)) return;
+    var axis = { x: ax.x / alen, y: ax.y / alen };      // nose -> tail, image px
+    var perp = { x: -axis.y, y: axis.x };
+    if (perp.y > 0) { perp.x = -perp.x; perp.y = -perp.y; }  // bulk of the outline above the axis
+    var i, t, w, vx, vy;
+    ctx.save();
+    ctx.beginPath();
+    for (i = 0; i < GHOST_PROFILE.length; i++) {
+      t = GHOST_PROFILE[i][0] * ppm;
+      w = GHOST_PROFILE[i][1] * ppm;
+      vx = g.gtip.x + axis.x * t + perp.x * w;
+      vy = g.gtip.y + axis.y * t + perp.y * w;
+      if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = GHOST_FILL;
+    ctx.fill();
+    ctx.strokeStyle = GHOST_COLOR;
+    ctx.lineWidth = 1.5 * L / z;
+    ctx.setLineDash([6 * L / z, 5 * L / z]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // ghost dots: filled at the ghost tip, hollow ring at the ghost 80 mm point
+    ctx.fillStyle = GHOST_COLOR;
+    ctx.beginPath();
+    ctx.arc(g.gtip.x, g.gtip.y, 3.5 * L / z, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 1.5 * L / z;
+    ctx.beginPath();
+    ctx.arc(g.g80.x, g.g80.y, 6.5 * L / z, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    labels.push({ x: g.gtip.x, y: g.gtip.y, text: 'tip @ ' + fmtTheta(g.theta) + '\u00b0',
+                  color: '#ecd9fb', outline: '#452065', dx: 10, dy: -16 });
+    labels.push({ x: g.g80.x, y: g.g80.y, text: '80 mm @ ' + fmtTheta(g.theta) + '\u00b0',
+                  color: '#ecd9fb', outline: '#452065', dx: 9, dy: 14 });
+    // state hook: the exact image px the renderer used (test/acceptance.js §s)
+    window.__estaGhost = { tip: { x: g.gtip.x, y: g.gtip.y },
+                           point80: { x: g.g80.x, y: g.g80.y },
+                           theta: g.theta };
   }
 
   function drawMarkers(ctx, o, labels) {
@@ -554,6 +647,25 @@
     if (el.btnProtractor) el.btnProtractor.disabled = !(cal && p.bb);
     updateCrossCheck();
     updateArcOut(res);
+    updateGhostOut();
+  }
+
+  // §10.4: altered (ghost) setback readout — now → ghost, signed Δ — live with θ
+  // and marker drags. Hidden with the protractor; hint until saddle + tip placed.
+  function updateGhostOut() {
+    var txt;
+    if (!state.protractor.on) txt = '\u2014';
+    else {
+      var g = ghostData();
+      if (!g) txt = 'Place the saddle tip to enable the ghost saddle.';
+      else {
+        txt = 'Ghost tip setback: ' + fmt1(g.nowTip) + ' \u2192 ' + fmt1(g.setbackTip) +
+          ' mm (\u0394 ' + fmtSigned(g.dTip) + ')\n' +
+          'Ghost 80 mm setback: ' + fmt1(g.now80) + ' \u2192 ' + fmt1(g.setback80) +
+          ' mm (\u0394 ' + fmtSigned(g.d80) + ')';
+      }
+    }
+    setText('ghostOut', txt);
   }
 
   function updateArcOut(res) {
@@ -1084,7 +1196,7 @@
                'fileInput', 'importInput', 'btnPhoto', 'btnRear', 'btnFront', 'btnBB',
                'btnSaddle', 'btnTip', 'btnScaleWheelbase', 'btnScaleDiagonal', 'wheelbaseInput',
                'diagonalInput', 'crossCheck', 'btnProtractor', 'btnDemo', 'btnPng',
-               'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'checkOut',
+               'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'ghostOut', 'checkOut',
                'calOut', 'outE', 'outD', 'outS', 'outH', 'outTipS', 'outTipSUnit',
                'outTipH', 'warn'];
     for (var i = 0; i < ids.length; i++) el[ids[i]] = $(ids[i]);

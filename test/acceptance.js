@@ -1121,6 +1121,141 @@ async function solveViewTransform(page, rect, probeJson, label) {
     Math.abs(v1E - 77.8) < 0.05 && v1R.s === '\u2014' && v1R.unit === 'mm' &&
     !/failed|invalid/i.test(v1Warn), JSON.stringify({ e: v1E, tip: v1R, warn: v1Warn }));
 
+  // ---- (s) ROUND-4: ghost saddle at the target eSTA (§10)
+  // Deterministic demo fixture: BB (500,700), 1 px = 1 mm; saddle (360,50),
+  // tip (410,60); R = 664.906; fixed tip offset px (+50, +10). At θ=80 the
+  // ghost 80 mm point is (384.54, 45.20) → setback 115.46 and the ghost tip is
+  // (434.54, 55.20) → setback 65.46, Δ both −24.54. At θ=74 the setbacks are
+  // 183.27 / 133.27, Δ both +43.27.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  await setSlider(page, 80);
+  await page.waitForTimeout(150);
+  const readGhost = () => page.evaluate(() => {
+    const raw = document.getElementById('ghostOut').textContent;
+    const norm = raw.replace(/\u2212/g, '-');
+    const t = /Ghost tip setback:\s*([+-]?[\d.]+)\s*\u2192\s*([+-]?[\d.]+)\s*mm\s*\(\u0394\s*([+-]?[\d.]+)\)/.exec(norm);
+    const s = /Ghost 80 mm setback:\s*([+-]?[\d.]+)\s*\u2192\s*([+-]?[\d.]+)\s*mm\s*\(\u0394\s*([+-]?[\d.]+)\)/.exec(norm);
+    return { raw,
+      tip: t ? [parseFloat(t[1]), parseFloat(t[2]), parseFloat(t[3])] : null,
+      s80: s ? [parseFloat(s[1]), parseFloat(s[2]), parseFloat(s[3])] : null,
+      hook: window.__estaGhost || null,
+      protractorOn: document.getElementById('btnProtractor').selected };
+  });
+  const near = (a, b, tol) => Number.isFinite(a) && Math.abs(a - b) < tol;
+  // counts violet pixels (ghost fill/border/dots/labels, §10.3) in an image-px
+  // box of an exported demo PNG (export scale is 1 for the 1200x800 demo → px =
+  // image px). Threshold: violet-ish hue over the light demo background; the
+  // protractor-off control export proves nothing else in the box matches.
+  const violetCount = (pngPath, box) => page.evaluate(async (a) => {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('png decode')); img.src = 'data:image/png;base64,' + a.b64; });
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const x = c.getContext('2d');
+    x.drawImage(img, 0, 0);
+    const d = x.getImageData(a.box[0], a.box[1], a.box[2] - a.box[0], a.box[3] - a.box[1]).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      if (b > 150 && b - g > 25 && r - g > 12) n++;
+    }
+    return n;
+  }, { b64: fs.readFileSync(pngPath).toString('base64'), box });
+  const NOSE_BOX = [428, 49, 443, 63];   // around the θ=80 ghost nose (434.5, 55.2)
+
+  // s1: readout at θ=80 matches the §10.5 fixture (tol 0.15)
+  const g80s = await readGhost();
+  check('s. θ=80 #ghostOut tip line: 90.0 → 65.5 mm (Δ −24.5) (tol .15)',
+    g80s.tip && near(g80s.tip[0], 90.0, 0.15) && near(g80s.tip[1], 65.5, 0.15) &&
+    near(g80s.tip[2], -24.5, 0.15),
+    JSON.stringify({ tip: g80s.tip, raw: g80s.raw }));
+  check('s. θ=80 #ghostOut saddle line: 140.0 → 115.5 mm (Δ −24.5) (tol .15)',
+    g80s.s80 && near(g80s.s80[0], 140.0, 0.15) && near(g80s.s80[1], 115.5, 0.15) &&
+    near(g80s.s80[2], -24.5, 0.15),
+    JSON.stringify({ s80: g80s.s80, raw: g80s.raw }));
+
+  // s2: ghost tip pixel position via the state hook (set only when the renderer
+  // actually drew the ghost) — (434.5, 55.2) ± 1.5 px
+  check('s. ghost tip hook at (434.5, 55.2) ± 1.5 px (θ=80)',
+    g80s.hook && Math.abs(g80s.hook.tip.x - 434.5) < 1.5 && Math.abs(g80s.hook.tip.y - 55.2) < 1.5,
+    JSON.stringify(g80s.hook));
+
+  // s3: the two Δ values are equal (level-saddle translation consequence, §10.2)
+  check('s. tip Δ equals 80 mm point Δ (|Δtip − Δ80mm| < 0.05)',
+    g80s.tip && g80s.s80 && Math.abs(g80s.tip[2] - g80s.s80[2]) < 0.05,
+    JSON.stringify({ tipDelta: g80s.tip && g80s.tip[2], s80Delta: g80s.s80 && g80s.s80[2] }));
+
+  // s7a: PNG export carries the ghost when active — violet pixels must sit
+  // around the ghost nose (434.5, 55.2); a misplaced or undrawn ghost = 0
+  const PNG_ON = '/tmp/esta-s-ghost-on.png', PNG_OFF = '/tmp/esta-s-ghost-off.png';
+  const [dlOn] = await Promise.all([page.waitForEvent('download'), page.click('#btnPng')]);
+  await dlOn.saveAs(PNG_ON);
+  const onCount = await violetCount(PNG_ON, NOSE_BOX);
+  check('s. PNG export includes the ghost: ≥10 violet px in the nose box around (434.5, 55.2)',
+    onCount >= 10, 'violet px = ' + onCount);
+
+  // s7b: protractor off hides the ghost everywhere (PNG, hook, readout)
+  await page.click('#btnProtractor');    // demo left it ON -> click turns OFF
+  await page.waitForTimeout(200);
+  const [dlOff] = await Promise.all([page.waitForEvent('download'), page.click('#btnPng')]);
+  await dlOff.saveAs(PNG_OFF);
+  const offCount = await violetCount(PNG_OFF, NOSE_BOX);
+  const gOff = await readGhost();
+  check('s. protractor off: no violet in the nose box, hook null, #ghostOut hidden (—)',
+    offCount === 0 && gOff.hook === null && gOff.raw === '\u2014',
+    JSON.stringify({ offCount, hook: gOff.hook, raw: gOff.raw }));
+  await page.click('#btnProtractor');    // back ON for the live-update checks
+  await page.waitForTimeout(150);
+
+  // s4: live update — θ 80 → 74 recomputes both ghost setbacks
+  await setSlider(page, 74);
+  await page.waitForTimeout(150);
+  const g74 = await readGhost();
+  check('s. live update θ→74: ghost tip 90.0 → 133.3 mm (Δ +43.3) (tol .15)',
+    g74.tip && near(g74.tip[0], 90.0, 0.15) && near(g74.tip[1], 133.3, 0.15) &&
+    near(g74.tip[2], 43.3, 0.15),
+    JSON.stringify({ tip: g74.tip, raw: g74.raw }));
+  check('s. live update θ→74: ghost 80 mm 140.0 → 183.3 mm (Δ +43.3) (tol .15)',
+    g74.s80 && near(g74.s80[0], 140.0, 0.15) && near(g74.s80[1], 183.3, 0.15) &&
+    near(g74.s80[2], 43.3, 0.15),
+    JSON.stringify({ s80: g74.s80 }));
+
+  // s5: dragging the tip moves the ghost tip while preserving the px offset
+  // (hook.tip − hook.point80 === tip − saddle; the model is a rigid translation)
+  const E5 = await dragTipTo(440, 80);
+  const g5 = await readGhost();
+  const offX = E5.points.tip.x - E5.points.saddle.x;
+  const offY = E5.points.tip.y - E5.points.saddle.y;
+  const hdx = g5.hook ? g5.hook.tip.x - g5.hook.point80.x : NaN;
+  const hdy = g5.hook ? g5.hook.tip.y - g5.hook.point80.y : NaN;
+  check('s. drag tip -> (440,80): ghost tip moves >20 px and keeps the px offset (hook.tip−point80 == tip−saddle ±0.1)',
+    g5.hook && g74.hook && Math.hypot(g5.hook.tip.x - g74.hook.tip.x, g5.hook.tip.y - g74.hook.tip.y) > 20 &&
+    Math.abs(hdx - offX) < 0.1 && Math.abs(hdy - offY) < 0.1,
+    JSON.stringify({ before: g74.hook, after: g5.hook, offX, offY, hdx, hdy }));
+  await dragTipTo(410, 60);              // restore the demo fixture tip
+
+  // s6: tip missing -> ghost off + the hint text (v2 import drops points.tip)
+  const JDem = await exportJSONTo(page, '/tmp/esta-s-demo.json');
+  const JNoTip = Object.assign({}, JDem, { version: 2 });
+  delete JNoTip.points.tip;
+  JNoTip.results = Object.assign({}, JDem.results);
+  delete JNoTip.results.tipSetbackMm;
+  delete JNoTip.results.tipHeightMm;
+  fs.writeFileSync('/tmp/esta-s-v2.json', JSON.stringify(JNoTip, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-s-v2.json');
+  await page.waitForTimeout(250);
+  const gNoTip = await readGhost();
+  const tipGone = await page.textContent('#outTipS');
+  check('s. tip missing: ghost hidden (hook null) + hint "Place the saddle tip to enable the ghost saddle." (protractor still on)',
+    gNoTip.hook === null && gNoTip.raw === 'Place the saddle tip to enable the ghost saddle.' &&
+    gNoTip.protractorOn === true && tipGone === '\u2014',
+    JSON.stringify({ hook: gNoTip.hook, raw: gNoTip.raw, on: gNoTip.protractorOn, tip: tipGone }));
+  await page.click('#btnDemo');          // restore the full demo scene
+  await page.waitForTimeout(200);
+
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
   check('a. zero pageerror events', pageErrors.length === 0, pageErrors.join(' || '));
