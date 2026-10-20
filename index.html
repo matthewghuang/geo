@@ -5,8 +5,26 @@
 <title>eSTA Photo Tool</title>
 <link rel="icon" href="data:,">
 <style>
+  /* ---- Vendored Roboto (Apache-2.0, vendor/fonts/ATTRIBUTION.md) — no CDN ---- */
+  @font-face {
+    font-family: 'Roboto';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('vendor/fonts/roboto-latin-400-normal.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'Roboto';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('vendor/fonts/roboto-latin-500-normal.woff2') format('woff2');
+  }
+
   /* ---- Material 3 theme: small neutral token set (no baseline purple) ---- */
   :root {
+    --md-ref-typeface-plain: 'Roboto', system-ui, sans-serif;
+    --md-ref-typeface-brand: 'Roboto', system-ui, sans-serif;
     --md-sys-color-primary: #2f4858;
     --md-sys-color-on-primary: #ffffff;
     --md-sys-color-primary-container: #dbe6ee;
@@ -22,19 +40,25 @@
     --md-sys-color-outline-variant: #d7dce0;
   }
 
-  html,body{margin:0;height:100%;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+  html,body{margin:0;height:100%;font:13px/1.4 'Roboto',system-ui,-apple-system,"Segoe UI",sans-serif}
   #app{display:flex;height:100%}
   #left{flex:1;display:flex;flex-direction:column;min-width:0}
   #toolbar{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #d7dce0;background:#f4f6f7;flex-wrap:wrap}
   #toolbar .lbl{color:#40484d;white-space:nowrap}
   #brand{font-weight:700;color:#2f4858;margin-right:4px;white-space:nowrap}
-  #wheelbaseInput{width:120px}
   md-slider{width:150px;display:inline-block;vertical-align:middle}
   md-switch{--md-switch-selected-track-color:#2f4858;--md-switch-selected-handle-color:#2f4858}
   #canvasWrap{flex:1;position:relative;overflow:hidden;background:#222}
   #canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
   #drop{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#e8eaec;background:rgba(20,22,24,.55);padding:10px 16px;border-radius:8px;pointer-events:none;font-size:14px}
   #sidebar{width:290px;border-left:1px solid #d7dce0;padding:10px;overflow:auto;background:#fafbfc}
+  #scaleFrom{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:2px 0 6px}
+  #scaleFrom .lbl{color:#40484d}
+  #calFields{display:flex;flex-direction:column;gap:2px}
+  #calFields md-outlined-text-field{width:100%}
+  #crossCheck{color:#40484d;min-height:1.2em}
+  #crossCheck.amber{color:#b06a00;font-weight:600}
+  #calCaption{color:#5a646b;font-size:12px;margin-top:4px}
   #presets{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
   md-filter-chip{--md-filter-chip-selected-container-color:#dbe6ee;--md-filter-chip-selected-label-text-color:#10222e}
   /* belt-and-braces: the .on class is toggled by app.js on the active step chip */
@@ -56,8 +80,6 @@
       <md-filter-chip id="btnFront" class="step">2 &middot; Front axle</md-filter-chip>
       <md-filter-chip id="btnBB" class="step">3 &middot; Crank spindle</md-filter-chip>
       <md-filter-chip id="btnSaddle" class="step">4 &middot; Saddle 80 mm point</md-filter-chip>
-      <span class="lbl">wheelbase</span>
-      <md-outlined-text-field id="wheelbaseInput" type="number" label="mm" value="1000" min="100" step="1"></md-outlined-text-field>
       <md-switch id="btnProtractor" aria-label="Protractor"></md-switch>
       <span class="lbl">Protractor</span>
       <md-text-button id="btnDemo">Demo</md-text-button>
@@ -73,7 +95,18 @@
   </div>
   <div id="sidebar">
     <h3>Calibration</h3>
+    <div id="scaleFrom">
+      <span class="lbl">Scale from</span>
+      <md-filter-chip id="btnScaleWheelbase" selected>Wheelbase</md-filter-chip>
+      <md-filter-chip id="btnScaleDiagonal">Saddle diagonal (BB&rarr;80 mm point)</md-filter-chip>
+    </div>
+    <div id="calFields">
+      <md-outlined-text-field id="wheelbaseInput" type="number" label="wheelbase (mm)" value="1000" min="100" step="1"></md-outlined-text-field>
+      <md-outlined-text-field id="diagonalInput" type="number" label="saddle diagonal (mm)" placeholder="e.g. 650" min="1" step="0.1"></md-outlined-text-field>
+    </div>
     <div id="calOut">&mdash;</div>
+    <div id="crossCheck"></div>
+    <div id="calCaption">eSTA is scale-independent &mdash; calibration only sets the mm readouts (diagonal, setback, height).</div>
     <h3>Saddle vs BB</h3>
     <div>eSTA: <span class="val" id="outE">&mdash;</span></div>
     <div>Diagonal: <span class="val" id="outD">&mdash;</span> mm</div>

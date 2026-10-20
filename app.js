@@ -14,6 +14,8 @@
     activeStep: 'rear',                         // 'rear'|'front'|'bb'|'saddle'|null
     selected: null,                             // point key being dragged/nudged
     wheelbaseMm: 1000,
+    scaleSource: 'wheelbase',                   // 'wheelbase' | 'diagonal'
+    diagonalMm: null,                           // saddle diagonal reference (mm); null = not entered
     protractor: { on: false, theta: 76 }
   };
 
@@ -33,6 +35,7 @@
   var EXPECTED_D = 664.9060083951716;   // demo fixture ground truth (mm)
   var ZOOM_MIN = 0.05, ZOOM_MAX = 40;
   var LOUPE_PX = 120, LOUPE_ZOOM = 4, HIT_PX = 8, MAX_EXPORT_PX = 3e7;
+  var FONT = "'Roboto', system-ui, sans-serif";  // matches the page/typeface tokens (vendored Roboto)
 
   // --------------------------------------------------------------- utilities
   function $(id) { return document.getElementById(id); }
@@ -75,12 +78,15 @@
   // rearward is +x in the image, so setback = -(d·forward) stays correct.
   // Degenerate-axle errors from Geom.calibration propagate to the callers'
   // existing try/catch guards (getCal, updateReadouts, demoCheck).
+  // Scale source (§8.1): the axle line ALWAYS defines forward/up/rollDeg;
+  // in 'diagonal' mode the mm scale is overridden with the entered
+  // BB->saddle-diagonal reference (needs bb + saddle points + diagonalMm).
   function orientedCal() {
     var p = state.points;
     if (!Geom || !p.rear || !p.front) return null;
     var cal = Geom.calibration(p.rear, p.front, state.wheelbaseMm);
     var up = cal.up.y > 0 ? { x: -cal.up.x, y: -cal.up.y } : cal.up;
-    return {
+    var out = {
       mmPerPx: cal.mmPerPx,
       pxPerMm: cal.pxPerMm,
       forward: cal.forward,
@@ -90,6 +96,14 @@
       // roll is atan2(forward.y, forward.x) with forward.x > 0, already in range).
       rollDeg: foldRoll(cal.rollDeg)
     };
+    if (state.scaleSource === 'diagonal') {
+      if (!(state.diagonalMm > 0) || !p.bb || !p.saddle) return null;
+      var sBB = Geom.len(Geom.sub(p.saddle, p.bb));
+      if (!(sBB > 0)) return null;
+      out.mmPerPx = state.diagonalMm / sBB;   // pxPerMm = |S - BB| px / diagonalMm
+      out.pxPerMm = sBB / state.diagonalMm;
+    }
+    return out;
   }
 
   function foldRoll(rollDeg) {
@@ -101,6 +115,50 @@
   function getCal() {
     try { return orientedCal(); }
     catch (err) { return null; }
+  }
+
+  // ------------------------------------------------------- cross-check (§8.1)
+  // The NON-anchor measurement implied by the photo, vs its entered reference.
+  // Diagonal mode -> implied wheelbase (always has a reference); wheelbase mode
+  // -> implied saddle diagonal (delta shown only when a diagonal is entered).
+  function crossCheckData() {
+    var p = state.points;
+    if (!Geom || !p.rear || !p.front || !p.bb || !p.saddle) return null;
+    var cal = getCal();
+    if (!cal) return null;
+    var axlePx = Geom.len(Geom.sub(p.front, p.rear));
+    var sBB = Geom.len(Geom.sub(p.saddle, p.bb));
+    if (!(axlePx > 0 && sBB > 0)) return null;
+    if (state.scaleSource === 'diagonal') {
+      var impliedWheel = axlePx * cal.mmPerPx;
+      var dW = impliedWheel - state.wheelbaseMm;
+      return { label: 'wheelbase', reads: impliedWheel, ref: state.wheelbaseMm,
+               delta: dW, pct: state.wheelbaseMm ? dW / state.wheelbaseMm * 100 : null };
+    }
+    var impliedDiag = sBB * cal.mmPerPx;
+    if (!(state.diagonalMm > 0)) return { label: 'diagonal', reads: impliedDiag, ref: null };
+    var dD = impliedDiag - state.diagonalMm;
+    return { label: 'diagonal', reads: impliedDiag, ref: state.diagonalMm,
+             delta: dD, pct: dD / state.diagonalMm * 100 };
+  }
+
+  function fmtCrossCheck(cc) {
+    var txt = cc.label + ' reads ' + fmt1(cc.reads) + ' mm';
+    if (cc.ref != null) txt += ' (\u0394 ' + fmtSigned(cc.delta) + ', ' + fmtSigned(cc.pct) + '%)';
+    return txt;
+  }
+
+  function updateCrossCheck() {
+    if (!el.crossCheck) return;
+    var cc = crossCheckData();
+    if (!cc) {
+      el.crossCheck.textContent = '';
+      el.crossCheck.classList.remove('amber');
+      return;
+    }
+    el.crossCheck.textContent = fmtCrossCheck(cc);
+    if (cc.pct != null && Math.abs(cc.pct) > 2) el.crossCheck.classList.add('amber');
+    else el.crossCheck.classList.remove('amber');
   }
 
   // eSTA/diagonal/setback/height bundle, or null when inputs are incomplete.
@@ -296,7 +354,7 @@
       var s = labels[i];
       var sx = s.x * o.zoom + o.tx + (s.dx || 0) * o.L;
       var sy = s.y * o.zoom + o.ty + (s.dy || 0) * o.L;
-      ctx.font = '600 ' + ((s.size || 12) * o.L).toFixed(1) + 'px system-ui, sans-serif';
+      ctx.font = '600 ' + ((s.size || 12) * o.L).toFixed(1) + 'px ' + FONT;
       ctx.strokeStyle = s.outline || 'rgba(0,0,0,0.75)';
       ctx.lineWidth = 3 * o.L;
       ctx.strokeText(s.text, sx, sy);
@@ -337,7 +395,7 @@
     ctx.stroke();
     ctx.strokeStyle = '#888f95';
     ctx.strokeRect(x0 + 0.5 * L, y0 + 0.5 * L, size - L, size - L);
-    ctx.font = '600 ' + (10 * L) + 'px system-ui, sans-serif';
+    ctx.font = '600 ' + (10 * L) + 'px ' + FONT;
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
@@ -363,7 +421,7 @@
     var fs = Math.max(11, Math.round(o.h * 0.02));
     var lh = fs * 1.35, pad = fs * 0.6;
     ctx.save();
-    ctx.font = '600 ' + fs + 'px system-ui, sans-serif';
+    ctx.font = '600 ' + fs + 'px ' + FONT;
     var maxw = 0, i;
     for (i = 0; i < lines.length; i++) maxw = Math.max(maxw, ctx.measureText(lines[i]).width);
     var bw = maxw + pad * 2, bh = lines.length * lh + pad;
@@ -421,11 +479,18 @@
     var warns = [];
     if (cal) {
       var px = Geom.len(Geom.sub(p.front, p.rear));
-      setText('calOut', state.wheelbaseMm + ' mm = ' + fmt1(px) + ' px \u2192 ' +
+      var scaleTxt = state.scaleSource === 'diagonal'
+        ? state.diagonalMm + ' mm (saddle diagonal) = ' +
+          fmt1(Geom.len(Geom.sub(p.saddle, p.bb))) + ' px'
+        : state.wheelbaseMm + ' mm = ' + fmt1(px) + ' px';
+      setText('calOut', scaleTxt + ' \u2192 ' +
         cal.pxPerMm.toFixed(3) + ' px/mm \u00b7 roll ' + fmt1(cal.rollDeg) + '\u00b0');
     } else {
       setText('calOut', '\u2014');
       if (calErr) warns.push(calErr);
+      else if (state.scaleSource === 'diagonal' && p.rear && p.front && !(state.diagonalMm > 0)) {
+        warns.push('enter the saddle diagonal to scale');
+      }
     }
     var res = currentResults();
     setText('outE', res ? fmt1(res.e) + '\u00b0' : '\u2014');
@@ -439,6 +504,7 @@
     if (warnExtra) warns.push(warnExtra);
     setText('warn', warns.join(' \u00b7 '));
     if (el.btnProtractor) el.btnProtractor.disabled = !(cal && p.bb);
+    updateCrossCheck();
     updateArcOut(res);
   }
 
@@ -491,6 +557,11 @@
     for (var i = 0; i < chips.length; i++) {
       chips[i].selected = Math.abs(state.protractor.theta - Number(chips[i].getAttribute('data-theta'))) < 0.251;
     }
+  }
+
+  function syncScaleChips() {
+    if (el.btnScaleWheelbase) el.btnScaleWheelbase.selected = state.scaleSource !== 'diagonal';
+    if (el.btnScaleDiagonal) el.btnScaleDiagonal.selected = state.scaleSource === 'diagonal';
   }
 
   function setTheta(v) {
@@ -687,6 +758,21 @@
     refresh();
   }
 
+  function onDiagonalInput(e) {
+    var raw = String(e.target && e.target.value != null ? e.target.value : '').trim();
+    var v = parseFloat(raw);
+    if (raw === '') {
+      state.diagonalMm = null;
+      setWarnExtra('');
+    } else if (isFinite(v) && v > 0) {
+      state.diagonalMm = v;
+      setWarnExtra('');
+    } else {
+      setWarnExtra('saddle diagonal must be a number > 0');
+    }
+    refresh();
+  }
+
   // ----------------------------------------------------------- demo self-test
   function buildDemoCanvas() {
     var c = document.createElement('canvas');
@@ -721,7 +807,7 @@
     x.fillStyle = '#1f9d55';
     x.beginPath(); x.arc(360, 50, 7, 0, Math.PI * 2); x.fill();
     x.fillStyle = '#666';
-    x.font = '13px system-ui, sans-serif';
+    x.font = '13px ' + FONT;
     x.textAlign = 'left';
     x.textBaseline = 'alphabetic';
     x.fillText('rear axle (100, 700)', 80, 680);
@@ -745,10 +831,29 @@
       var dE = Math.abs(e - EXPECTED_E), dD = Math.abs(d - EXPECTED_D);
       var okE = dE < 0.1, okD = dD < 0.5;
       var mark = function (ok) { return ok ? '<b>PASS</b>' : '<b class="fail">FAIL</b>'; };
-      setHTML('checkOut',
+      var line =
         'Demo check \u2014 eSTA ' + e.toFixed(2) + '\u00b0 vs expected ' + EXPECTED_E.toFixed(3) +
         '\u00b0 (\u0394 ' + dE.toFixed(2) + '\u00b0) ' + mark(okE) +
-        ' \u00b7 diagonal ' + d.toFixed(1) + ' vs ' + EXPECTED_D.toFixed(2) + ' mm ' + mark(okD));
+        ' \u00b7 diagonal ' + d.toFixed(1) + ' vs ' + EXPECTED_D.toFixed(2) + ' mm ' + mark(okD);
+      // §8.1: exercise diagonal mode too — enter the fixture diagonal; the
+      // wheelbase cross-check must imply the 1000 mm axle-to-axle distance.
+      var prevSource = state.scaleSource, prevDiag = state.diagonalMm;
+      state.scaleSource = 'diagonal';
+      state.diagonalMm = 664.9;
+      if (el.diagonalInput) el.diagonalInput.value = '664.9';
+      syncScaleChips();
+      refresh();
+      var cc = crossCheckData();
+      var okW = cc && Math.abs(cc.delta) < 0.1;
+      line += ' \u00b7 diagonal mode @ 664.9 mm \u2014 wheelbase reads ' +
+        (cc ? cc.reads.toFixed(1) : '\u2014') + ' mm ' + mark(okW);
+      // restore wheelbase mode
+      state.scaleSource = prevSource;
+      state.diagonalMm = prevDiag;
+      if (el.diagonalInput) el.diagonalInput.value = prevDiag == null ? '' : String(prevDiag);
+      syncScaleChips();
+      refresh();
+      setHTML('checkOut', line);
     } catch (err) {
       setHTML('checkOut', 'Demo check failed: ' + (err.message || err));
     }
@@ -758,6 +863,10 @@
     setPhoto(buildDemoCanvas(), 'demo');
     state.wheelbaseMm = 1000;
     if (el.wheelbaseInput) el.wheelbaseInput.value = '1000';
+    state.scaleSource = 'wheelbase';
+    state.diagonalMm = null;
+    if (el.diagonalInput) el.diagonalInput.value = '';
+    syncScaleChips();
     state.points.rear = { x: 100, y: 700 };
     state.points.front = { x: 1100, y: 700 };
     state.points.bb = { x: 500, y: 700 };
@@ -829,10 +938,14 @@
     var pt = function (q) { return q ? { x: q.x, y: q.y } : null; };
     var r1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
     var data = {
-      version: 1,
+      version: 2,
       tool: 'esta-photo-tool',
       photoName: photoName,
       wheelbaseMm: state.wheelbaseMm,
+      calibration: {
+        source: state.scaleSource === 'diagonal' ? 'diagonal' : 'wheelbase',
+        diagonalMm: state.diagonalMm > 0 ? state.diagonalMm : null
+      },
       points: { rear: pt(p.rear), front: pt(p.front), bb: pt(p.bb), saddle: pt(p.saddle) },
       results: {
         eSTA: res ? r1(res.e) : null,
@@ -854,8 +967,8 @@
       refresh();
       return;
     }
-    if (!data || data.tool !== 'esta-photo-tool' || data.version !== 1) {
-      setWarnExtra('Import failed: not an eSTA photo tool v1 file');
+    if (!data || data.tool !== 'esta-photo-tool' || (data.version !== 1 && data.version !== 2)) {
+      setWarnExtra('Import failed: not an eSTA photo tool v1/v2 file');
       refresh();
       return;
     }
@@ -879,6 +992,13 @@
       state.wheelbaseMm = wb;
       if (el.wheelbaseInput) el.wheelbaseInput.value = String(wb);
     }
+    // calibration block: absent (v1) => wheelbase mode, no diagonal entered
+    var calBlk = data.calibration || {};
+    state.scaleSource = calBlk.source === 'diagonal' ? 'diagonal' : 'wheelbase';
+    var dm = Number(calBlk.diagonalMm);
+    state.diagonalMm = isFinite(dm) && dm > 0 ? dm : null;
+    if (el.diagonalInput) el.diagonalInput.value = state.diagonalMm == null ? '' : String(state.diagonalMm);
+    syncScaleChips();
     state.activeStep = null;
     state.selected = null;
     syncStepChips();
@@ -895,7 +1015,8 @@
   function cacheElements() {
     var ids = ['app', 'left', 'toolbar', 'sidebar', 'canvas', 'canvasWrap', 'drop',
                'fileInput', 'importInput', 'btnPhoto', 'btnRear', 'btnFront', 'btnBB',
-               'btnSaddle', 'wheelbaseInput', 'btnProtractor', 'btnDemo', 'btnPng',
+               'btnSaddle', 'btnScaleWheelbase', 'btnScaleDiagonal', 'wheelbaseInput',
+               'diagonalInput', 'crossCheck', 'btnProtractor', 'btnDemo', 'btnPng',
                'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'checkOut',
                'calOut', 'outE', 'outD', 'outS', 'outH', 'warn'];
     for (var i = 0; i < ids.length; i++) el[ids[i]] = $(ids[i]);
@@ -929,6 +1050,22 @@
       el.wheelbaseInput.addEventListener('input', onWheelbaseInput);
       el.wheelbaseInput.addEventListener('change', onWheelbaseInput);
     }
+    if (el.diagonalInput) {
+      el.diagonalInput.addEventListener('input', onDiagonalInput);
+      el.diagonalInput.addEventListener('change', onDiagonalInput);
+    }
+    if (el.btnScaleWheelbase) el.btnScaleWheelbase.addEventListener('click', function () {
+      state.scaleSource = 'wheelbase';
+      setWarnExtra('');
+      syncScaleChips();
+      refresh();
+    });
+    if (el.btnScaleDiagonal) el.btnScaleDiagonal.addEventListener('click', function () {
+      state.scaleSource = 'diagonal';
+      setWarnExtra('');
+      syncScaleChips();
+      refresh();
+    });
     if (el.btnProtractor) el.btnProtractor.addEventListener('change', function (e) {
       state.protractor.on = !!(e.target && e.target.selected);
       refresh();
@@ -973,6 +1110,7 @@
     if (!Geom) setWarnExtra('geometry.js missing \u2014 measurements unavailable');
     resize();
     syncStepChips();
+    syncScaleChips();
     refresh();
     if (window.ResizeObserver && el.canvasWrap) {
       try { new ResizeObserver(function () { resize(); }).observe(el.canvasWrap); }

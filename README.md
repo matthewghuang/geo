@@ -2,7 +2,7 @@
 
 Measure a bike's **effective seat tube angle (eSTA)** from a single lateral (side-on) photo. Load a photo, click four points — rear axle, front axle, crank spindle (BB), and the saddle's 80 mm point — and the tool reports eSTA plus the full saddle bookkeeping: **BB→saddle diagonal, setback, and height**, all in millimetres. A built-in protractor overlay shows what *other* eSTA values would look like, including a pure-rotation preview (the saddle sliding along a constant-radius arc around the BB).
 
-Everything runs **entirely in your browser**. There is no server, no upload, no network call. The photo is read locally (`FileReader`) and **never leaves your machine**.
+Everything runs **entirely in your browser**. There is no server, no upload, no network call. The photo is read locally (`FileReader`) and **never leaves your machine**. The UI font (Roboto, weights 400/500, latin subset) is vendored locally under `vendor/fonts/` (Apache-2.0, see `vendor/fonts/ATTRIBUTION.md`) so Material components render consistently — still fully offline, no CDN.
 
 ## How to open
 
@@ -18,9 +18,24 @@ Everything runs **entirely in your browser**. There is no server, no upload, no 
 4. Click **3 · Crank spindle** — then click the **center of the crank spindle (bottom bracket)**.
 5. Click **4 · Saddle 80 mm point** — then click the point on the saddle where its local width is **80 mm** (the Ronan McLaughlin convention — the same reference point used for all your saddle numbers).
 
-The step buttons auto-advance as you go. Click any marker to select and drag it; **arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). **Escape** cancels the active step. Enter the bike's **wheelbase** (axle-center to axle-center, mm) in the toolbar — this is the scale reference.
+The step buttons auto-advance as you go. Click any marker to select and drag it; **arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). **Escape** cancels the active step.
 
 The two axle points define the horizontal datum, which auto-corrects camera roll: all angles are measured relative to the axle-to-axle line, not the image frame. The sidebar shows the live calibration (`px/mm` and camera roll) so you can sanity-check it.
+
+## Calibration — scale from the wheelbase or the saddle diagonal
+
+The sidebar's **Calibration** panel has a **Scale from** selector:
+
+- **Wheelbase** (default) — scale = axle-to-axle distance ÷ axle px.
+- **Saddle diagonal (BB→80 mm point)** — scale = your tape-measured BB→saddle-diagonal ÷ the clicked BB→80 mm-point px. Enter the tape value in the **saddle diagonal (mm)** field; the wheelbase stays the cross-check reference.
+
+The axle clicks are **always** required — they define the horizontal datum regardless of which scale source is active.
+
+**Cross-check line.** Below the calibration readout, the tool shows what the *other* measurement implies from the photo, e.g. in diagonal mode `wheelbase reads 1002.4 mm (Δ +2.4, +0.2%)`, or in wheelbase mode `diagonal reads 649.1 mm (Δ −0.9, −0.1%)`. The line turns **amber when |Δ| exceeds 2 %** — a hint that one of the numbers (or the clicked points) needs a second look.
+
+**eSTA is scale-independent — calibration only sets the mm readouts (diagonal, setback, height).** The angle comes purely from the geometry of the four clicks, so switching the scale source changes the mm figures but never the eSTA. The built-in Demo self-check now exercises both modes: it verifies the fixture readouts in wheelbase mode *and* that entering the 664.9 mm fixture diagonal makes the wheelbase cross-check read 1000.0 mm.
+
+JSON exports are now **version 2** and carry a `calibration` block (`{"source": "wheelbase"|"diagonal", "diagonalMm": <number|null>}`); version-1 files still import fine (they load in wheelbase mode).
 
 ## Protractor usage
 
@@ -91,8 +106,8 @@ Expected output ends with `10 tests passed`.
 ### Tests
 
 - **Unit tests** — `node test/geometry.test.js` (or `npm test`). 10 tests, plain Node, zero dependencies.
-- **Browser acceptance** — `node test/acceptance.js`. Loads the real `index.html` from `file://` in headless Chromium and exercises the full app: Material component upgrade, demo scene, protractor (slider/presets/switch), wheelbase scaling, PNG/JSON export, import round-trip, a real-photo click flow (load photo → 4 clicks → readouts → export → re-import), orientation invariance (the left-facing case via `testdata/bike_left.jpg` must measure identically to its right-facing mirror), interaction fidelity (a dragged marker lands where it was dropped, the readouts track the drag and restore when it's dragged back, arrow-key nudge is 1 image px / Shift = 5 px, the `#calOut` px/mm figure updates live when an axle marker moves, step-chip select / Escape cancel / no point placed on an empty click, wheel zoom about the cursor (the image point under the cursor stays fixed), drag-pan keeps markers' image-space coordinates, and the loupe inset is drawn only while a step is active), and the warning paths ("saddle forward of BB?" setback warning and the import photoName-mismatch warning). 82 checks; exits nonzero on any failure. Needs `npm i -D playwright` once; it reuses the cached Chromium in `~/.cache/ms-playwright` (no browser download required).
-- **Large-photo robustness** — `node test/large-photo.test.js` (or `npm run test:large`). Loads a generated ~42 MP photo (8000 px wide, upscaled from `testdata/bike.jpg`), places four points, and checks the readouts, the PNG export's 30 MP downscale cap (`MAX_EXPORT_PX` — asserted both ≤ 3.1×10⁷ and ≥ 2×10⁷ px² so the big path really ran), the JSON export/import round-trip on the big image, and a degenerate 8×8 image that must not break the page (the demo self-check has to PASS again afterwards). Zero console errors and zero page errors throughout. The fixtures are generated into the gitignored `testdata/` on first run — the ffmpeg commands live in the test script itself.
+- **Browser acceptance** — `node test/acceptance.js`. Loads the real `index.html` from `file://` in headless Chromium and exercises the full app: Material component upgrade, demo scene, protractor (slider/presets/switch), wheelbase scaling, PNG/JSON export, import round-trip, a real-photo click flow (load photo → 4 clicks → readouts → export → re-import), orientation invariance (the left-facing case via `testdata/bike_left.jpg` must measure identically to its right-facing mirror), interaction fidelity (a dragged marker lands where it was dropped, the readouts track the drag and restore when it's dragged back, arrow-key nudge is 1 image px / Shift = 5 px, the `#calOut` px/mm figure updates live when an axle marker moves, step-chip select / Escape cancel / no point placed on an empty click, wheel zoom about the cursor (the image point under the cursor stays fixed), drag-pan keeps markers' image-space coordinates, and the loupe inset is drawn only while a step is active), and the warning paths ("saddle forward of BB?" setback warning and the import photoName-mismatch warning). Round-2 coverage: the saddle-diagonal calibration mode (diagonal-mode px/mm, readouts, scale-invariance of eSTA across modes, the amber cross-check at a wrong diagonal), JSON v2 export + v1/v2 import compat, and the vendored-Roboto font checks (`document.fonts.check`, `md-*` computed font-family). 101 checks; exits nonzero on any failure. Needs `npm i -D playwright` once; it reuses the cached Chromium in `~/.cache/ms-playwright` (no browser download required).
+- **Large-photo robustness** — `node test/large-photo.test.js` (or `npm run test:large`). Loads a generated ~42 MP photo (8000 px wide, upscaled from `testdata/bike.jpg`), places four points, and checks the readouts, the PNG export's 30 MP downscale cap (`MAX_EXPORT_PX` — asserted both ≤ 3.1×10⁷ and ≥ 2×10⁷ px² so the big path really ran), the JSON export/import round-trip on the big image (including the version-2 JSON contract: `calibration` block, points/results/wheelbase fields, no photo data embedded), and a degenerate 8×8 image that must not break the page (the demo self-check has to PASS again afterwards). Zero console errors and zero page errors throughout. The fixtures are generated into the gitignored `testdata/` on first run — the ffmpeg commands live in the test script itself.
 
 The `testdata/` directory (the acceptance photos `bike.jpg` / `bike_left.jpg` + `ATTRIBUTION.md`) is **gitignored** — it is test input only, not part of the shipped app. Recreate the two photos from a fresh clone (the Commons original faces left; `bike.jpg` is its mirror so the harness covers both orientations):
 

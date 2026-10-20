@@ -243,8 +243,11 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // ---- (f) EXPORT JSON (demo scene, wheelbase 1000)
   const js = await exportJSONTo(page, DEMO_JSON);
-  check('f. json version===1 && tool ok', js.version === 1 && js.tool === 'esta-photo-tool',
+  check('f. json version===2 && tool ok', js.version === 2 && js.tool === 'esta-photo-tool',
     JSON.stringify({ version: js.version, tool: js.tool }));
+  check('f. calibration block: wheelbase source, diagonalMm null',
+    !!js.calibration && js.calibration.source === 'wheelbase' && js.calibration.diagonalMm === null,
+    JSON.stringify(js.calibration));
   check('f. four point objects with numeric x/y',
     ['rear','front','bb','saddle'].every(k => js.points && js.points[k] &&
       Number.isFinite(js.points[k].x) && Number.isFinite(js.points[k].y)),
@@ -811,6 +814,167 @@ async function solveViewTransform(page, rect, probeJson, label) {
   check('n. re-import unmodified demo JSON: mismatch text gone ("Imported demo" remains)',
     !/but the loaded photo is/.test(cleanWarn) && /Imported demo/.test(cleanWarn),
     'warn="' + cleanWarn + '"');
+
+  // ---- (p) ROUND-2: saddle-diagonal calibration mode (§8.1)
+  // Deterministic demo scene: 1000 px axle line = 1000 mm; saddle diagonal
+  // |S-BB| = 664.906 px. Diagonal mode with 664.9 mm entered => pxPerMm ~1.000.
+  async function setNumberField(page, id, val) {
+    await page.evaluate(([fid, v]) => {
+      const f = document.getElementById(fid);
+      f.value = v;
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+    }, [id, val]);
+    await page.waitForTimeout(120);
+  }
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+
+  // p1: layout — wheelbase input moved into the Calibration panel; scale chips exist
+  const layoutP = await page.evaluate(() => ({
+    inSidebar: document.getElementById('sidebar').contains(document.getElementById('wheelbaseInput')),
+    inToolbar: document.getElementById('toolbar').contains(document.getElementById('wheelbaseInput')),
+    wbTag: document.getElementById('wheelbaseInput').tagName.toLowerCase(),
+    wbType: document.getElementById('wheelbaseInput').type,
+    diagPlaceholder: document.getElementById('diagonalInput').placeholder,
+    wbChip: document.getElementById('btnScaleWheelbase').selected,
+    diagChip: document.getElementById('btnScaleDiagonal').selected }));
+  check('p. #wheelbaseInput lives in the sidebar Calibration panel (md-outlined-text-field, number)',
+    layoutP.inSidebar && !layoutP.inToolbar && layoutP.wbTag === 'md-outlined-text-field' &&
+    layoutP.wbType === 'number', JSON.stringify(layoutP));
+  check('p. scale chips present, Wheelbase selected by default, diagonal placeholder set',
+    layoutP.wbChip === true && layoutP.diagChip === false && layoutP.diagPlaceholder === 'e.g. 650',
+    JSON.stringify(layoutP));
+
+  // p2: demo self-check now exercises BOTH modes (wheelbase cross-check in diagonal mode)
+  const checkOutP = await page.textContent('#checkOut');
+  check('p. demo #checkOut has three PASS incl. diagonal-mode wheelbase 1000.0 line, no FAIL',
+    (checkOutP.match(/PASS/g) || []).length >= 3 && !/FAIL/.test(checkOutP) &&
+    /wheelbase reads 1000\.0 mm/.test(checkOutP), checkOutP);
+
+  // p3: switch to diagonal mode, enter the fixture diagonal 664.9
+  const eWBDisplay = await page.textContent('#outE');   // wheelbase-mode eSTA display (pre-toggle)
+  await page.click('#btnScaleDiagonal');
+  await setNumberField(page, 'diagonalInput', '664.9');
+  const diagLive = await page.evaluate(() => ({
+    cal: document.getElementById('calOut').textContent,
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    h: document.getElementById('outH').textContent,
+    cc: document.getElementById('crossCheck').textContent,
+    ccAmber: document.getElementById('crossCheck').classList.contains('amber'),
+    warn: document.getElementById('warn').textContent,
+    diagChip: document.getElementById('btnScaleDiagonal').selected,
+    wbChip: document.getElementById('btnScaleWheelbase').selected }));
+  check('p. diagonal mode: chips swapped (diagonal selected)',
+    diagLive.diagChip === true && diagLive.wbChip === false, JSON.stringify(diagLive));
+  const pxmmP = num((diagLive.cal.match(/[\d.]+(?=\s*px\/mm)/) || [''])[0]);
+  check('p. diagonal mode: pxPerMm 1.0 (tol .001) in #calOut',
+    Math.abs(pxmmP - 1.0) < 0.001, '#calOut="' + diagLive.cal + '" pxmm=' + pxmmP);
+  check('p. diagonal mode: readouts diagonal 664.9 / setback 140.0 / height 650.0 (tol .1)',
+    Math.abs(num(diagLive.d) - 664.9) < 0.1 && Math.abs(num(diagLive.s) - 140.0) < 0.1 &&
+    Math.abs(num(diagLive.h) - 650.0) < 0.1, JSON.stringify(diagLive));
+  const wbCC = num(diagLive.cc);
+  check('p. diagonal mode: #crossCheck wheelbase reads 1000.0 mm +/-0.1, not amber',
+    /wheelbase reads 1000\.0 mm/.test(diagLive.cc) && Math.abs(wbCC - 1000.0) < 0.1 &&
+    diagLive.ccAmber === false, '#crossCheck="' + diagLive.cc + '"');
+  check('p. diagonal mode: #warn clean', !BAD_WARN.test(diagLive.warn), 'warn="' + diagLive.warn + '"');
+
+  // p4: scale-invariance — eSTA identical under both modes; toggling back restores mm readouts.
+  // #outE renders at 1 dp, so assert the displayed value is byte-identical across modes
+  // (and numerically equal within display precision, .05 + rounding slack).
+  const eWheelP = 77.84505830277777;
+  check('p. scale-invariance: eSTA display identical in diagonal vs wheelbase mode',
+    diagLive.e === eWBDisplay, 'diagonal="' + diagLive.e + '" wheelbase="' + eWBDisplay + '"');
+  check('p. scale-invariance: eSTA in diagonal mode == wheelbase-mode eSTA (tol .06deg)',
+    Math.abs(num(diagLive.e) - eWheelP) < 0.06, 'eSTA=' + diagLive.e);
+  await page.click('#btnScaleWheelbase');
+  await page.waitForTimeout(120);
+  const backWB = await page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    cc: document.getElementById('crossCheck').textContent }));
+  check('p. toggle back to Wheelbase: readouts 77.85 / 664.9 restored, cross-check now diagonal reads ~664.9',
+    Math.abs(num(backWB.e) - eWheelP) < 0.06 && Math.abs(num(backWB.d) - 664.9) < 0.1 &&
+    /diagonal reads 664\.9 mm/.test(backWB.cc), JSON.stringify(backWB));
+
+  // p5: amber cross-check — deliberately wrong diagonal 600 (delta ~9.8% > 2%)
+  await page.click('#btnScaleDiagonal');
+  await setNumberField(page, 'diagonalInput', '600');
+  const amberP = await page.evaluate(() => ({
+    cc: document.getElementById('crossCheck').textContent,
+    ccAmber: document.getElementById('crossCheck').classList.contains('amber') }));
+  const amberCC = num(amberP.cc);
+  check('p. wrong diagonal 600: #crossCheck amber + wheelbase reads ~902.4 mm',
+    amberP.ccAmber === true && /wheelbase reads 9\d\d\.\d mm/.test(amberP.cc) &&
+    Math.abs(amberCC - 902.4) < 0.5, '#crossCheck="' + amberP.cc + '"');
+  await setNumberField(page, 'diagonalInput', '664.9');   // restore
+
+  // p6: JSON v2 export in diagonal mode carries the calibration block
+  const jsp = await exportJSONTo(page, '/tmp/esta-diag-export.json');
+  check('p. export v2: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
+    jsp.version === 2 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
+    jsp.calibration.diagonalMm === 664.9 && jsp.wheelbaseMm === 1000,
+    JSON.stringify({ version: jsp.version, calibration: jsp.calibration, wheelbaseMm: jsp.wheelbaseMm }));
+
+  // p7: import a v1 JSON (no calibration block) -> wheelbase mode, readouts restored
+  const V1_JSON = '/tmp/esta-v1.json';
+  fs.writeFileSync(V1_JSON, JSON.stringify({
+    version: 1, tool: 'esta-photo-tool', photoName: 'demo', wheelbaseMm: 1000,
+    points: jsp.points,
+    results: { eSTA: 77.8, diagonalMm: 664.9, setbackMm: 140.0, heightMm: 650.0, rollDeg: 0.0 }
+  }, null, 2));
+  await page.setInputFiles('#importInput', V1_JSON);
+  await page.waitForTimeout(250);
+  const v1Imp = await page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    h: document.getElementById('outH').textContent,
+    warn: document.getElementById('warn').textContent,
+    wbChip: document.getElementById('btnScaleWheelbase').selected,
+    diagVal: document.getElementById('diagonalInput').value }));
+  check('p. v1 import (no calibration block): readouts restored, Wheelbase mode, diagonal input cleared',
+    Math.abs(num(v1Imp.e) - 77.8) < 0.05 && Math.abs(num(v1Imp.d) - 664.9) < 0.05 &&
+    Math.abs(num(v1Imp.s) - 140.0) < 0.05 && Math.abs(num(v1Imp.h) - 650.0) < 0.05 &&
+    v1Imp.wbChip === true && v1Imp.diagVal === '' && !/failed|invalid/i.test(v1Imp.warn),
+    JSON.stringify(v1Imp));
+
+  // p8: import the diagonal-mode v2 JSON -> diagonal mode + value restored
+  await page.setInputFiles('#importInput', '/tmp/esta-diag-export.json');
+  await page.waitForTimeout(250);
+  const v2Imp = await page.evaluate(() => ({
+    diagChip: document.getElementById('btnScaleDiagonal').selected,
+    diagVal: document.getElementById('diagonalInput').value,
+    d: document.getElementById('outD').textContent,
+    warn: document.getElementById('warn').textContent }));
+  check('p. v2 diagonal import: diagonal chip selected, value 664.9 restored, readouts match',
+    v2Imp.diagChip === true && v2Imp.diagVal === '664.9' && Math.abs(num(v2Imp.d) - 664.9) < 0.05 &&
+    !/failed|invalid/i.test(v2Imp.warn), JSON.stringify(v2Imp));
+
+  // ---- (q) ROUND-2: vendored Roboto fonts (§8.2)
+  const fontQ = await page.evaluate(async () => {
+    if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) { /* ignore */ } }
+    const host = document.getElementById('btnPng');
+    const mdFF = host ? getComputedStyle(host).fontFamily : '';
+    const shadowInput = document.querySelector('#wheelbaseInput') &&
+      document.querySelector('#wheelbaseInput').shadowRoot &&
+      document.querySelector('#wheelbaseInput').shadowRoot.querySelector('input');
+    const shadowFF = shadowInput ? getComputedStyle(shadowInput).fontFamily : null;
+    return {
+      robotoLoaded: document.fonts ? document.fonts.check('16px Roboto') : null,
+      mdFF, shadowFF,
+      bodyFF: getComputedStyle(document.body).fontFamily };
+  });
+  check('q. document.fonts.check(\'16px Roboto\') is true', fontQ.robotoLoaded === true,
+    JSON.stringify(fontQ));
+  check('q. rendered md-* computed font-family starts with Roboto',
+    /^["\']?Roboto["\']?,/.test(fontQ.mdFF), 'md-* font-family="' + fontQ.mdFF + '"');
+  check('q. md-outlined-text-field shadow input also Roboto',
+    !!fontQ.shadowFF && /^["\']?Roboto["\']?,/.test(fontQ.shadowFF),
+    'shadow input font-family="' + fontQ.shadowFF + '"');
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));

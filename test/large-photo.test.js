@@ -273,9 +273,18 @@ async function heapMB(page, cdp) {
     }
     done('json-export');
     if (j) {
-      check('json-export: version===1 && tool===esta-photo-tool',
-        j.version === 1 && j.tool === 'esta-photo-tool',
-        JSON.stringify({ version: j.version, tool: j.tool }));
+      check('json-export: version===2 && tool===esta-photo-tool + v2 JSON contract',
+        j.version === 2 && j.tool === 'esta-photo-tool' &&
+        typeof j.photoName === 'string' && Number.isFinite(j.wheelbaseMm) && j.wheelbaseMm > 0 &&
+        !!j.calibration && (j.calibration.source === 'wheelbase' || j.calibration.source === 'diagonal') &&
+        (j.calibration.diagonalMm === null || Number.isFinite(j.calibration.diagonalMm)) &&
+        ['rear', 'front', 'bb', 'saddle'].every(k => j.points && j.points[k] &&
+          Number.isFinite(j.points[k].x) && Number.isFinite(j.points[k].y)) &&
+        j.results && ['eSTA', 'diagonalMm', 'setbackMm', 'heightMm', 'rollDeg']
+          .every(k => Number.isFinite(j.results[k])) &&
+        !('photo' in j) && !('photoData' in j) && !('image' in j) && !('dataUrl' in j),
+        JSON.stringify({ version: j.version, tool: j.tool, photoName: j.photoName,
+          wheelbaseMm: j.wheelbaseMm, calibration: j.calibration }));
       check('json-export: four numeric points',
         ['rear', 'front', 'bb', 'saddle'].every(k => j.points && j.points[k] &&
           Number.isFinite(j.points[k].x) && Number.isFinite(j.points[k].y)),
