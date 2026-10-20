@@ -66,11 +66,40 @@
   function setWarnExtra(msg) { warnExtra = msg || ''; }
 
   // ------------------------------------------------------- geometry accessors
-  function getCal() {
-    if (!Geom) return null;
+  // The app's single calibration entry point (the only Geom.calibration call
+  // site in app.js). §4.1 computes up = {x: forward.y, y: -forward.x}, which is
+  // world-up only when the bike faces RIGHT in image coords. §2 assumes the
+  // photo is roughly upright, so screen-up is world-up: when up points down the
+  // screen (cal.up.y > 0, i.e. a left-facing bike), negate it so heights/eSTA
+  // come out positive. forward is left unchanged — for a left-facing bike
+  // rearward is +x in the image, so setback = -(d·forward) stays correct.
+  // Degenerate-axle errors from Geom.calibration propagate to the callers'
+  // existing try/catch guards (getCal, updateReadouts, demoCheck).
+  function orientedCal() {
     var p = state.points;
-    if (!p.rear || !p.front) return null;
-    try { return Geom.calibration(p.rear, p.front, state.wheelbaseMm); }
+    if (!Geom || !p.rear || !p.front) return null;
+    var cal = Geom.calibration(p.rear, p.front, state.wheelbaseMm);
+    var up = cal.up.y > 0 ? { x: -cal.up.x, y: -cal.up.y } : cal.up;
+    return {
+      mmPerPx: cal.mmPerPx,
+      pxPerMm: cal.pxPerMm,
+      forward: cal.forward,
+      up: up,
+      // Camera roll folded into (-90, 90]: a left-facing photo's raw ~180 deg
+      // reads 0.0 for a level shot. Identity for right-facing photos (their raw
+      // roll is atan2(forward.y, forward.x) with forward.x > 0, already in range).
+      rollDeg: foldRoll(cal.rollDeg)
+    };
+  }
+
+  function foldRoll(rollDeg) {
+    if (rollDeg > 90) return rollDeg - 180;
+    if (rollDeg <= -90) return rollDeg + 180;
+    return rollDeg;
+  }
+
+  function getCal() {
+    try { return orientedCal(); }
     catch (err) { return null; }
   }
 
@@ -387,10 +416,8 @@
   function updateReadouts() {
     var p = state.points;
     var cal = null, calErr = null;
-    if (Geom && p.rear && p.front) {
-      try { cal = Geom.calibration(p.rear, p.front, state.wheelbaseMm); }
-      catch (err) { calErr = err.message || String(err); }
-    }
+    try { cal = orientedCal(); }
+    catch (err) { calErr = err.message || String(err); }
     var warns = [];
     if (cal) {
       var px = Geom.len(Geom.sub(p.front, p.rear));
@@ -712,7 +739,7 @@
   function demoCheck() {
     if (!Geom) { setHTML('checkOut', 'Demo check \u2014 geometry.js missing'); return; }
     try {
-      var cal = Geom.calibration(state.points.rear, state.points.front, state.wheelbaseMm);
+      var cal = orientedCal();
       var e = Geom.eSTA(state.points.saddle, state.points.bb, cal);
       var d = Geom.distanceMm(state.points.saddle, state.points.bb, cal);
       var dE = Math.abs(e - EXPECTED_E), dD = Math.abs(d - EXPECTED_D);
