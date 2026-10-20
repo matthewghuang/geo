@@ -273,15 +273,20 @@ async function heapMB(page, cdp) {
     }
     done('json-export');
     if (j) {
-      check('json-export: version===2 && tool===esta-photo-tool + v2 JSON contract',
-        j.version === 2 && j.tool === 'esta-photo-tool' &&
+      check('json-export: version===3 && tool===esta-photo-tool + v3 JSON contract',
+        j.version === 3 && j.tool === 'esta-photo-tool' &&
         typeof j.photoName === 'string' && Number.isFinite(j.wheelbaseMm) && j.wheelbaseMm > 0 &&
         !!j.calibration && (j.calibration.source === 'wheelbase' || j.calibration.source === 'diagonal') &&
         (j.calibration.diagonalMm === null || Number.isFinite(j.calibration.diagonalMm)) &&
         ['rear', 'front', 'bb', 'saddle'].every(k => j.points && j.points[k] &&
           Number.isFinite(j.points[k].x) && Number.isFinite(j.points[k].y)) &&
+        'tip' in j.points && (j.points.tip === null ||
+          (Number.isFinite(j.points.tip.x) && Number.isFinite(j.points.tip.y))) &&
         j.results && ['eSTA', 'diagonalMm', 'setbackMm', 'heightMm', 'rollDeg']
           .every(k => Number.isFinite(j.results[k])) &&
+        'tipSetbackMm' in j.results && 'tipHeightMm' in j.results &&
+        (j.results.tipSetbackMm === null || Number.isFinite(j.results.tipSetbackMm)) &&
+        (j.results.tipHeightMm === null || Number.isFinite(j.results.tipHeightMm)) &&
         !('photo' in j) && !('photoData' in j) && !('image' in j) && !('dataUrl' in j),
         JSON.stringify({ version: j.version, tool: j.tool, photoName: j.photoName,
           wheelbaseMm: j.wheelbaseMm, calibration: j.calibration }));

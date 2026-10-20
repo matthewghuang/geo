@@ -10,8 +10,8 @@
   var state = {
     img: null,                                  // HTMLImageElement or canvas
     view: { zoom: 1, x: 0, y: 0 },              // screen = image * zoom + (x, y)
-    points: { rear: null, front: null, bb: null, saddle: null },  // image px
-    activeStep: 'rear',                         // 'rear'|'front'|'bb'|'saddle'|null
+    points: { rear: null, front: null, bb: null, saddle: null, tip: null },  // image px
+    activeStep: 'rear',                         // 'rear'|'front'|'bb'|'saddle'|'tip'|null
     selected: null,                             // point key being dragged/nudged
     wheelbaseMm: 1000,
     scaleSource: 'wheelbase',                   // 'wheelbase' | 'diagonal'
@@ -25,14 +25,15 @@
   var pointer = { x: 0, y: 0, inside: false };
   var el = {};                 // cached elements by id
 
-  var KEYS = ['rear', 'front', 'bb', 'saddle'];
-  var NEXT = { rear: 'front', front: 'bb', bb: 'saddle', saddle: null };
-  var CHIP = { rear: 'btnRear', front: 'btnFront', bb: 'btnBB', saddle: 'btnSaddle' };
-  var COLORS = { rear: '#3b82f6', front: '#3b82f6', bb: '#dc2626', saddle: '#16a34a' };
-  var LBL2 = { rear: 'RE', front: 'FR', bb: 'BB', saddle: 'SD' };
+  var KEYS = ['rear', 'front', 'bb', 'saddle', 'tip'];
+  var NEXT = { rear: 'front', front: 'bb', bb: 'saddle', saddle: 'tip', tip: null };
+  var CHIP = { rear: 'btnRear', front: 'btnFront', bb: 'btnBB', saddle: 'btnSaddle', tip: 'btnTip' };
+  var COLORS = { rear: '#3b82f6', front: '#3b82f6', bb: '#dc2626', saddle: '#16a34a', tip: '#ef7d1a' };
+  var LBL2 = { rear: 'RE', front: 'FR', bb: 'BB', saddle: 'SD', tip: 'TIP' };
   var PRESETS = [74, 76, 78, 80, 82];
   var EXPECTED_E = 77.84505830277777;   // demo fixture ground truth (deg)
   var EXPECTED_D = 664.9060083951716;   // demo fixture ground truth (mm)
+  var BBV_COLOR = '#4682b4';            // BB vertical reference line (steel blue, §9.3)
   var ZOOM_MIN = 0.05, ZOOM_MAX = 40;
   var LOUPE_PX = 120, LOUPE_ZOOM = 4, HIT_PX = 8, MAX_EXPORT_PX = 3e7;
   var FONT = "'Roboto', system-ui, sans-serif";  // matches the page/typeface tokens (vendored Roboto)
@@ -174,6 +175,15 @@
     };
   }
 
+  // §9.4: BB→tip projection {setback, height, ...}; null until the optional tip is placed.
+  // Same Geom.project contract as the saddle readouts: setback is measured from the
+  // BB vertical plane (positive = behind it), height is above the BB.
+  function tipResults() {
+    var cal = getCal(), p = state.points;
+    if (!cal || !p.bb || !p.tip) return null;
+    return Geom.project(p.tip, p.bb, cal);
+  }
+
   // ---------------------------------------------------------- view transforms
   function screenToImage(sx, sy) {
     return { x: (sx - state.view.x) / state.view.zoom, y: (sy - state.view.y) / state.view.zoom };
@@ -202,12 +212,42 @@
     ctx.drawImage(opts.image, 0, 0);
     var labels = [];
     var cal = getCal();
+    if (cal && state.points.bb) drawBBVertical(ctx, cal, opts, labels);
     if (state.protractor.on && cal && state.points.bb) drawProtractor(ctx, cal, opts, labels);
     drawMarkers(ctx, opts, labels);
     ctx.restore();
     drawLabels(ctx, labels, opts);
     if (opts.legend) drawLegend(ctx, opts);
     if (opts.loupe) drawLoupe(ctx, opts);
+  }
+
+  // §9.3: the vertical plane through the BB — the datum every setback number is
+  // measured from — seen edge-on in a side photo. Direction = the calibrated up
+  // vector (frame-vertical, perpendicular to the axle line). Spans from 350 mm
+  // below the BB to 60 mm above the highest of the saddle/tip markers.
+  // Always drawn when applicable (live canvas + PNG export share drawScene).
+  function drawBBVertical(ctx, cal, o, labels) {
+    var bb = state.points.bb, L = o.L, z = o.zoom;
+    var topMm = 60, marks = [state.points.saddle, state.points.tip], i, h;
+    for (i = 0; i < marks.length; i++) {
+      if (!marks[i]) continue;
+      h = Geom.project(marks[i], bb, cal).height;
+      if (h + 60 > topMm) topMm = h + 60;
+    }
+    var ppm = cal.pxPerMm;
+    var x0 = bb.x - cal.up.x * 350 * ppm, y0 = bb.y - cal.up.y * 350 * ppm;
+    var x1 = bb.x + cal.up.x * topMm * ppm, y1 = bb.y + cal.up.y * topMm * ppm;
+    ctx.save();
+    ctx.strokeStyle = BBV_COLOR;
+    ctx.lineWidth = 1.2 * L / z;
+    ctx.setLineDash([6 * L / z, 5 * L / z]);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.restore();
+    labels.push({ x: x1, y: y1, text: 'BB vertical', color: '#cfe1f0',
+                  outline: '#274055', size: 10, dx: 6, dy: 10 });
   }
 
   function drawProtractor(ctx, cal, o, labels) {
@@ -407,6 +447,7 @@
   function drawLegend(ctx, o) {
     var res = currentResults();
     var cal = getCal();
+    var tq = tipResults();
     var lines = [
       'eSTA photo tool \u00b7 ' + (photoName || 'untitled'),
       'eSTA ' + (res ? fmt1(res.e) + '\u00b0' : '\u2014') +
@@ -418,6 +459,9 @@
         '    roll ' + (cal ? fmt1(cal.rollDeg) + '\u00b0' : '\u2014'),
       'exported ' + new Date().toLocaleString()
     ];
+    if (tq) lines.splice(3, 0,
+      'tip setback ' + (tq.setback < 0 ? fmt1(-tq.setback) + ' mm ahead' : fmt1(tq.setback) + ' mm') +
+      '    tip height ' + fmt1(tq.height) + ' mm');
     var fs = Math.max(11, Math.round(o.h * 0.02));
     var lh = fs * 1.35, pad = fs * 0.6;
     ctx.save();
@@ -497,6 +541,10 @@
     setText('outD', res ? fmt1(res.d) : '\u2014');
     setText('outS', res ? fmt1(res.q.setback) : '\u2014');
     setText('outH', res ? fmt1(res.q.height) : '\u2014');
+    var tq = tipResults();
+    setText('outTipS', tq ? fmt1(tq.setback < 0 ? -tq.setback : tq.setback) : '\u2014');
+    setText('outTipSUnit', tq && tq.setback < 0 ? 'mm ahead' : 'mm');
+    setText('outTipH', tq ? fmt1(tq.height) : '\u2014');
     if (res) {
       if (res.e < 60 || res.e > 90) warns.push('check points');
       if (res.q.setback < 20) warns.push('saddle forward of BB?');
@@ -591,7 +639,7 @@
   function setPhoto(img, name) {
     state.img = img;
     photoName = stripExt(name);
-    state.points = { rear: null, front: null, bb: null, saddle: null };
+    state.points = { rear: null, front: null, bb: null, saddle: null, tip: null };
     state.activeStep = 'rear';
     state.selected = null;
     setWarnExtra('');
@@ -628,7 +676,7 @@
 
   // ------------------------------------------------------------- interactions
   function hitMarker(sx, sy) {
-    var order = ['saddle', 'bb', 'front', 'rear'];   // topmost drawn last, tested first
+    var order = ['tip', 'saddle', 'bb', 'front', 'rear'];   // topmost drawn last, tested first
     for (var i = 0; i < order.length; i++) {
       var p = state.points[order[i]];
       if (!p) continue;
@@ -806,6 +854,8 @@
     x.beginPath(); x.arc(500, 700, 8, 0, Math.PI * 2); x.stroke();
     x.fillStyle = '#1f9d55';
     x.beginPath(); x.arc(360, 50, 7, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#ef7d1a';
+    x.beginPath(); x.arc(410, 60, 7, 0, Math.PI * 2); x.fill();
     x.fillStyle = '#666';
     x.font = '13px ' + FONT;
     x.textAlign = 'left';
@@ -818,6 +868,9 @@
     x.fillText('wheelbase 1000 mm', 800, 690);
     x.textAlign = 'left';
     x.fillText('saddle 80 mm point (360, 50)', 375, 55);
+    x.fillStyle = '#b35c00';
+    x.fillText('saddle tip (410, 60)', 422, 82);
+    x.fillStyle = '#666';
     x.fillText('ground', 40, 692);
     return c;
   }
@@ -847,6 +900,13 @@
       var okW = cc && Math.abs(cc.delta) < 0.1;
       line += ' \u00b7 diagonal mode @ 664.9 mm \u2014 wheelbase reads ' +
         (cc ? cc.reads.toFixed(1) : '\u2014') + ' mm ' + mark(okW);
+      // §9.2: tip fixture (410, 60) vs BB (500, 700) at 1 px/mm -> setback 90.0, height 640.0
+      if (state.points.tip) {
+        var tqD = Geom.project(state.points.tip, state.points.bb, cal);
+        var okT = Math.abs(tqD.setback - 90) < 0.1 && Math.abs(tqD.height - 640) < 0.1;
+        line += ' \u00b7 tip setback ' + tqD.setback.toFixed(1) + ' / height ' +
+          tqD.height.toFixed(1) + ' mm ' + mark(okT);
+      }
       // restore wheelbase mode
       state.scaleSource = prevSource;
       state.diagonalMm = prevDiag;
@@ -871,6 +931,7 @@
     state.points.front = { x: 1100, y: 700 };
     state.points.bb = { x: 500, y: 700 };
     state.points.saddle = { x: 360, y: 50 };
+    state.points.tip = { x: 410, y: 60 };
     state.activeStep = null;
     state.selected = null;
     state.protractor.on = true;
@@ -934,11 +995,12 @@
       return;
     }
     var res = currentResults();
+    var tq = tipResults();
     var p = state.points;
     var pt = function (q) { return q ? { x: q.x, y: q.y } : null; };
     var r1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
     var data = {
-      version: 2,
+      version: 3,
       tool: 'esta-photo-tool',
       photoName: photoName,
       wheelbaseMm: state.wheelbaseMm,
@@ -946,13 +1008,16 @@
         source: state.scaleSource === 'diagonal' ? 'diagonal' : 'wheelbase',
         diagonalMm: state.diagonalMm > 0 ? state.diagonalMm : null
       },
-      points: { rear: pt(p.rear), front: pt(p.front), bb: pt(p.bb), saddle: pt(p.saddle) },
+      points: { rear: pt(p.rear), front: pt(p.front), bb: pt(p.bb),
+                saddle: pt(p.saddle), tip: pt(p.tip) },
       results: {
         eSTA: res ? r1(res.e) : null,
         diagonalMm: res ? r1(res.d) : null,
         setbackMm: res ? r1(res.q.setback) : null,
         heightMm: res ? r1(res.q.height) : null,
-        rollDeg: res ? r1(res.roll) : null
+        rollDeg: res ? r1(res.roll) : null,
+        tipSetbackMm: tq ? r1(tq.setback) : null,
+        tipHeightMm: tq ? r1(tq.height) : null
       }
     };
     var blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
@@ -967,8 +1032,9 @@
       refresh();
       return;
     }
-    if (!data || data.tool !== 'esta-photo-tool' || (data.version !== 1 && data.version !== 2)) {
-      setWarnExtra('Import failed: not an eSTA photo tool v1/v2 file');
+    if (!data || data.tool !== 'esta-photo-tool' ||
+        (data.version !== 1 && data.version !== 2 && data.version !== 3)) {
+      setWarnExtra('Import failed: not an eSTA photo tool v1/v2/v3 file');
       refresh();
       return;
     }
@@ -987,6 +1053,7 @@
     state.points.front = norm(src.front);
     state.points.bb = norm(src.bb);
     state.points.saddle = norm(src.saddle);
+    state.points.tip = norm(src.tip);   // absent (v1/v2 files) => null
     var wb = Number(data.wheelbaseMm);
     if (isFinite(wb) && wb > 0) {
       state.wheelbaseMm = wb;
@@ -1015,10 +1082,11 @@
   function cacheElements() {
     var ids = ['app', 'left', 'toolbar', 'sidebar', 'canvas', 'canvasWrap', 'drop',
                'fileInput', 'importInput', 'btnPhoto', 'btnRear', 'btnFront', 'btnBB',
-               'btnSaddle', 'btnScaleWheelbase', 'btnScaleDiagonal', 'wheelbaseInput',
+               'btnSaddle', 'btnTip', 'btnScaleWheelbase', 'btnScaleDiagonal', 'wheelbaseInput',
                'diagonalInput', 'crossCheck', 'btnProtractor', 'btnDemo', 'btnPng',
                'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'checkOut',
-               'calOut', 'outE', 'outD', 'outS', 'outH', 'warn'];
+               'calOut', 'outE', 'outD', 'outS', 'outH', 'outTipS', 'outTipSUnit',
+               'outTipH', 'warn'];
     for (var i = 0; i < ids.length; i++) el[ids[i]] = $(ids[i]);
   }
 
@@ -1038,12 +1106,11 @@
       if (f) loadPhotoFile(f);
     });
 
-    var steps = ['rear', 'front', 'bb', 'saddle'];
-    for (var i = 0; i < steps.length; i++) {
+    for (var i = 0; i < KEYS.length; i++) {
       (function (key) {
         var chip = el[CHIP[key]];
         if (chip) chip.addEventListener('click', function () { onStepClick(key); });
-      })(steps[i]);
+      })(KEYS[i]);
     }
 
     if (el.wheelbaseInput) {

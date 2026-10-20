@@ -80,6 +80,7 @@
       <md-filter-chip id="btnFront" class="step">2 &middot; Front axle</md-filter-chip>
       <md-filter-chip id="btnBB" class="step">3 &middot; Crank spindle</md-filter-chip>
       <md-filter-chip id="btnSaddle" class="step">4 &middot; Saddle 80 mm point</md-filter-chip>
+      <md-filter-chip id="btnTip" class="step">5 &middot; Saddle tip</md-filter-chip>
       <md-switch id="btnProtractor" aria-label="Protractor"></md-switch>
       <span class="lbl">Protractor</span>
       <md-text-button id="btnDemo">Demo</md-text-button>
@@ -112,6 +113,8 @@
     <div>Diagonal: <span class="val" id="outD">&mdash;</span> mm</div>
     <div>Setback: <span class="val" id="outS">&mdash;</span> mm</div>
     <div>Height: <span class="val" id="outH">&mdash;</span> mm</div>
+    <div id="tipRow">Tip setback: <span class="val" id="outTipS">&mdash;</span> <span id="outTipSUnit">mm</span></div>
+    <div>Tip height: <span class="val" id="outTipH">&mdash;</span> mm</div>
     <div id="warn" class="warn"></div>
     <h3>Protractor</h3>
     <md-slider id="thetaSlider" min="60" max="90" step="0.5" value="76"></md-slider>

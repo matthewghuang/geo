@@ -243,7 +243,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // ---- (f) EXPORT JSON (demo scene, wheelbase 1000)
   const js = await exportJSONTo(page, DEMO_JSON);
-  check('f. json version===2 && tool ok', js.version === 2 && js.tool === 'esta-photo-tool',
+  check('f. json version===3 && tool ok', js.version === 3 && js.tool === 'esta-photo-tool',
     JSON.stringify({ version: js.version, tool: js.tool }));
   check('f. calibration block: wheelbase source, diagonalMm null',
     !!js.calibration && js.calibration.source === 'wheelbase' && js.calibration.diagonalMm === null,
@@ -912,10 +912,10 @@ async function solveViewTransform(page, rect, probeJson, label) {
     Math.abs(amberCC - 902.4) < 0.5, '#crossCheck="' + amberP.cc + '"');
   await setNumberField(page, 'diagonalInput', '664.9');   // restore
 
-  // p6: JSON v2 export in diagonal mode carries the calibration block
+  // p6: JSON export in diagonal mode carries the calibration block
   const jsp = await exportJSONTo(page, '/tmp/esta-diag-export.json');
-  check('p. export v2: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
-    jsp.version === 2 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
+  check('p. export v3: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
+    jsp.version === 3 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
     jsp.calibration.diagonalMm === 664.9 && jsp.wheelbaseMm === 1000,
     JSON.stringify({ version: jsp.version, calibration: jsp.calibration, wheelbaseMm: jsp.wheelbaseMm }));
 
@@ -942,7 +942,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
     v1Imp.wbChip === true && v1Imp.diagVal === '' && !/failed|invalid/i.test(v1Imp.warn),
     JSON.stringify(v1Imp));
 
-  // p8: import the diagonal-mode v2 JSON -> diagonal mode + value restored
+  // p8: import the diagonal-mode export (current schema) -> diagonal mode + value restored
   await page.setInputFiles('#importInput', '/tmp/esta-diag-export.json');
   await page.waitForTimeout(250);
   const v2Imp = await page.evaluate(() => ({
@@ -950,7 +950,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
     diagVal: document.getElementById('diagonalInput').value,
     d: document.getElementById('outD').textContent,
     warn: document.getElementById('warn').textContent }));
-  check('p. v2 diagonal import: diagonal chip selected, value 664.9 restored, readouts match',
+  check('p. diagonal-mode import: diagonal chip selected, value 664.9 restored, readouts match',
     v2Imp.diagChip === true && v2Imp.diagVal === '664.9' && Math.abs(num(v2Imp.d) - 664.9) < 0.05 &&
     !/failed|invalid/i.test(v2Imp.warn), JSON.stringify(v2Imp));
 
@@ -975,6 +975,151 @@ async function solveViewTransform(page, rect, probeJson, label) {
   check('q. md-outlined-text-field shadow input also Roboto',
     !!fontQ.shadowFF && /^["\']?Roboto["\']?,/.test(fontQ.shadowFF),
     'shadow input font-family="' + fontQ.shadowFF + '"');
+
+  // ---- (r) ROUND-3: saddle tip marker + BB vertical plane (§9)
+  // Deterministic demo scene: BB (500,700), 1 px = 1 mm; tip fixture (410,60)
+  // -> tip setback 90.0 mm, tip height 640.0 mm.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+
+  // r1: demo tip readouts + optional-tip UI
+  const tipR1 = await page.evaluate(() => ({
+    s: document.getElementById('outTipS').textContent,
+    unit: document.getElementById('outTipSUnit').textContent,
+    h: document.getElementById('outTipH').textContent,
+    row: document.getElementById('tipRow').textContent,
+    chipTag: document.getElementById('btnTip').tagName.toLowerCase(),
+    selChips: ['btnRear', 'btnFront', 'btnBB', 'btnSaddle', 'btnTip']
+      .filter(id => document.getElementById(id).selected) }));
+  check('r. #btnTip is an md-filter-chip; demo tip setback ~90.0 / height ~640.0 (tol .1)',
+    tipR1.chipTag === 'md-filter-chip' && tipR1.unit === 'mm' &&
+    Math.abs(num(tipR1.s) - 90.0) < 0.1 && Math.abs(num(tipR1.h) - 640.0) < 0.1,
+    JSON.stringify(tipR1));
+  check('r. demo: no step chip left selected after the flow (tip optional)',
+    tipR1.selChips.length === 0, JSON.stringify(tipR1.selChips));
+
+  // r2: BB vertical line rendered — probe canvas pixels at the expected px column.
+  // The demo is level, so the calibrated up vector is image-vertical and the line
+  // runs through image x=500 (the BB). Probe 8 rows (4 above + 4 below the BB,
+  // clear of markers/labels/ground) for steel-blue pixels; a control column
+  // 60 mm to the right must stay clean, proving we detect the line itself.
+  const rectR = await getRect(page);
+  const Tr = await solveViewTransform(page, rectR, '/tmp/esta-probe-r0.json', 'demo (r)');
+  await page.click('#btnDemo');            // restore the full demo scene (view is identical)
+  await page.waitForTimeout(200);
+  const probeColumn = (imgX) => page.evaluate((args) => {
+    const c = document.getElementById('canvas');
+    const ctx = c.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    let hits = 0;
+    for (const sy of args.rows) {
+      let hit = false;
+      for (let dx = -3; dx <= 3 && !hit; dx++) {
+        const d = ctx.getImageData(Math.round((args.sx + dx) * dpr), Math.round(sy * dpr), 1, 1).data;
+        if (d[2] - d[0] > 30 && d[2] - d[1] > 10 && d[2] > 120) hit = true;  // steel-blue-ish
+      }
+      if (hit) hits++;
+    }
+    return hits;
+  }, { sx: imgX * Tr.z + Tr.tx, rows: [460, 500, 540, 600, 755, 765, 775, 785].map(y => y * Tr.z + Tr.ty) });
+  const lineHits = await probeColumn(500);
+  const ctrlHits = await probeColumn(560);
+  check('r. BB vertical line rendered through image x=500 (>=4/8 dash rows steel-blue, control column clean)',
+    lineHits >= 4 && ctrlHits <= 1, 'line ' + lineHits + '/8 rows, control ' + ctrlHits + '/8 rows');
+
+  // r3: dragging the tip updates the readout live; a tip ahead of the BB shows "ahead"
+  async function dragTipTo(imgX, imgY) {
+    const cur = await exportJSONTo(page, '/tmp/esta-r-cursor.json');
+    const sx = cur.points.tip.x * Tr.z + Tr.tx + rectR.x;
+    const sy = cur.points.tip.y * Tr.z + Tr.ty + rectR.y;
+    const tx2 = imgX * Tr.z + Tr.tx + rectR.x, ty2 = imgY * Tr.z + Tr.ty + rectR.y;
+    await page.mouse.move(sx, sy);
+    await page.mouse.down();
+    await page.mouse.move(sx + (tx2 - sx) / 3, sy + (ty2 - sy) / 3);
+    await page.mouse.move(sx + (tx2 - sx) * 2 / 3, sy + (ty2 - sy) * 2 / 3);
+    await page.mouse.move(tx2, ty2);
+    await page.mouse.up();
+    await page.waitForTimeout(150);
+    return exportJSONTo(page, '/tmp/esta-r-drag.json');
+  }
+  const readTip = () => page.evaluate(() => ({
+    s: document.getElementById('outTipS').textContent,
+    unit: document.getElementById('outTipSUnit').textContent,
+    row: document.getElementById('tipRow').textContent,
+    h: document.getElementById('outTipH').textContent }));
+  const Er2 = await dragTipTo(300, 60);
+  const tipBack = await readTip();
+  check('r. drag tip -> (300,60): readout updates live to setback 200.0 / height 640.0 (tol .15)',
+    Math.abs(Er2.points.tip.x - 300) < 1.5 && Math.abs(Er2.points.tip.y - 60) < 1.5 &&
+    Math.abs(num(tipBack.s) - 200.0) < 0.15 && tipBack.unit === 'mm' &&
+    Math.abs(num(tipBack.h) - 640.0) < 0.15,
+    JSON.stringify({ tip: Er2.points.tip, readout: tipBack }));
+  const Er3 = await dragTipTo(550, 60);   // 50 mm FORWARD of the BB vertical plane
+  const tipAhead = await readTip();
+  check('r. tip ahead of the BB vertical plane: renders "50.0 mm ahead" (magnitude, no minus sign) (tol .15)',
+    Math.abs(Er3.points.tip.x - 550) < 1.5 && Math.abs(num(tipAhead.s) - 50.0) < 0.15 &&
+    tipAhead.unit === 'mm ahead' && /ahead/.test(tipAhead.row) &&
+    !/[\u2212-]/.test(tipAhead.s) && Math.abs(num(tipAhead.h) - 640.0) < 0.15,
+    JSON.stringify({ tip: Er3.points.tip, readout: tipAhead }));
+  const Er4 = await dragTipTo(410, 60);   // restore the demo fixture position
+  const tipRestored = await readTip();
+  check('r. drag tip back to (410,60): readouts 90.0 / 640.0 restored (tol .15)',
+    Math.abs(Er4.points.tip.x - 410) < 1.5 && Math.abs(Er4.points.tip.y - 60) < 1.5 &&
+    Math.abs(num(tipRestored.s) - 90.0) < 0.15 && tipRestored.unit === 'mm' &&
+    Math.abs(num(tipRestored.h) - 640.0) < 0.15,
+    JSON.stringify({ tip: Er4.points.tip, readout: tipRestored }));
+
+  // r4: JSON v3 round-trip carries points.tip + results.tipSetbackMm/tipHeightMm
+  const jr = await exportJSONTo(page, '/tmp/esta-r-roundtrip.json');
+  check('r. export: version 3, points.tip (410,60 tol 1.5), results.tipSetbackMm ~90.0 / tipHeightMm ~640.0 (tol .15)',
+    jr.version === 3 && jr.points.tip && Number.isFinite(jr.points.tip.x) &&
+    Math.abs(jr.points.tip.x - 410) < 1.5 && Math.abs(jr.points.tip.y - 60) < 1.5 &&
+    Math.abs(jr.results.tipSetbackMm - 90.0) < 0.15 &&
+    Math.abs(jr.results.tipHeightMm - 640.0) < 0.15,
+    JSON.stringify({ version: jr.version, tip: jr.points.tip,
+      tipSetbackMm: jr.results.tipSetbackMm, tipHeightMm: jr.results.tipHeightMm }));
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  await page.setInputFiles('#importInput', '/tmp/esta-r-roundtrip.json');
+  await page.waitForTimeout(250);
+  const rtR = await readTip();
+  const rtE = num(await page.textContent('#outE'));
+  const rtWarn = await page.textContent('#warn');
+  check('r. v3 import round-trip: tip readouts 90.0/640.0 restored (tol .05), eSTA intact, warn clean',
+    Math.abs(num(rtR.s) - 90.0) < 0.05 && Math.abs(num(rtR.h) - 640.0) < 0.05 &&
+    Math.abs(rtE - 77.8) < 0.05 && !BAD_WARN.test(rtWarn),
+    JSON.stringify({ tip: rtR, e: rtE, warn: rtWarn }));
+
+  // r5: version-2 and version-1 JSONs (no tip, no tip results) still import
+  const V2R = Object.assign({}, jr, { version: 2 });
+  delete V2R.points.tip;
+  V2R.results = Object.assign({}, jr.results);
+  delete V2R.results.tipSetbackMm;
+  delete V2R.results.tipHeightMm;
+  fs.writeFileSync('/tmp/esta-r-v2.json', JSON.stringify(V2R, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-r-v2.json');
+  await page.waitForTimeout(250);
+  const v2R = await readTip();
+  const v2E = num(await page.textContent('#outE'));
+  const v2Warn = await page.textContent('#warn');
+  check('r. v2 import (no tip fields): readouts restored, tip back to em-dash, no failure text',
+    Math.abs(v2E - 77.8) < 0.05 && v2R.s === '\u2014' && v2R.unit === 'mm' &&
+    !/failed|invalid/i.test(v2Warn), JSON.stringify({ e: v2E, tip: v2R, warn: v2Warn }));
+  const V1R = Object.assign({}, V2R, { version: 1 });
+  delete V1R.calibration;
+  fs.writeFileSync('/tmp/esta-r-v1.json', JSON.stringify(V1R, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-r-v1.json');
+  await page.waitForTimeout(250);
+  const v1R = await readTip();
+  const v1E = num(await page.textContent('#outE'));
+  const v1Warn = await page.textContent('#warn');
+  check('r. v1 import (no calibration/tip): readouts restored, tip back to em-dash, no failure text',
+    Math.abs(v1E - 77.8) < 0.05 && v1R.s === '\u2014' && v1R.unit === 'mm' &&
+    !/failed|invalid/i.test(v1Warn), JSON.stringify({ e: v1E, tip: v1R, warn: v1Warn }));
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));

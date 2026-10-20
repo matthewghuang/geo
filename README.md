@@ -1,6 +1,6 @@
 # eSTA Photo Measurement Tool
 
-Measure a bike's **effective seat tube angle (eSTA)** from a single lateral (side-on) photo. Load a photo, click four points — rear axle, front axle, crank spindle (BB), and the saddle's 80 mm point — and the tool reports eSTA plus the full saddle bookkeeping: **BB→saddle diagonal, setback, and height**, all in millimetres. A built-in protractor overlay shows what *other* eSTA values would look like, including a pure-rotation preview (the saddle sliding along a constant-radius arc around the BB).
+Measure a bike's **effective seat tube angle (eSTA)** from a single lateral (side-on) photo. Load a photo, click four points — rear axle, front axle, crank spindle (BB), and the saddle's 80 mm point — and the tool reports eSTA plus the full saddle bookkeeping: **BB→saddle diagonal, setback, and height**, all in millimetres. An optional fifth click on the **saddle tip (nose)** adds the standard **nose setback** and **tip height**, measured against the **BB vertical plane** — the same datum every setback number uses, drawn on the photo as a dashed steel-blue line. A built-in protractor overlay shows what *other* eSTA values would look like, including a pure-rotation preview (the saddle sliding along a constant-radius arc around the BB).
 
 Everything runs **entirely in your browser**. There is no server, no upload, no network call. The photo is read locally (`FileReader`) and **never leaves your machine**. The UI font (Roboto, weights 400/500, latin subset) is vendored locally under `vendor/fonts/` (Apache-2.0, see `vendor/fonts/ATTRIBUTION.md`) so Material components render consistently — still fully offline, no CDN.
 
@@ -10,17 +10,26 @@ Everything runs **entirely in your browser**. There is no server, no upload, no 
 
 (If you prefer a server: `python3 -m http.server` in this folder, then open `http://localhost:8000`.)
 
-## The 4-click flow
+## The click flow (4 steps + optional tip)
 
 1. Load a photo (file picker, or drag-and-drop onto the canvas).
 2. Click **1 · Rear axle** — then click the **center of the rear axle**.
 3. Click **2 · Front axle** — then click the **center of the front axle**.
 4. Click **3 · Crank spindle** — then click the **center of the crank spindle (bottom bracket)**.
 5. Click **4 · Saddle 80 mm point** — then click the point on the saddle where its local width is **80 mm** (the Ronan McLaughlin convention — the same reference point used for all your saddle numbers).
+6. *(Optional)* Click **5 · Saddle tip** — then click the tip (nose) of the saddle to get the standard nose setback and tip height. Everything else works without it; the tip readouts show **—** until it is placed.
 
 The step buttons auto-advance as you go. Click any marker to select and drag it; **arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). **Escape** cancels the active step.
 
 The two axle points define the horizontal datum, which auto-corrects camera roll: all angles are measured relative to the axle-to-axle line, not the image frame. The sidebar shows the live calibration (`px/mm` and camera roll) so you can sanity-check it.
+
+## The BB vertical plane and the saddle tip
+
+Whenever the BB and both axles are placed, the tool draws the **vertical plane through the BB** — seen edge-on in a side photo as a thin **dashed steel-blue line** through the BB centre. Its direction comes from the calibrated frame-vertical (perpendicular to the axle line), so it is a true plumb line through the BB even if the camera was slightly tilted. It runs from 350 mm below the BB up to 60 mm above the highest saddle point, is labelled `BB vertical`, and appears in both the live view and PNG exports.
+
+**Every setback number is measured from this plane** — the 80 mm-point setback and the tip setback are just the horizontal distances from it.
+
+**Sign convention (nose setback = the standard).** The tip setback is *signed*: **positive = behind the BB vertical plane** — that is the standard nose setback framebuilders and fit tools quote. A tip *in front of* the plane (rare — usually a mis-click, or a saddle slammed way forward) renders as `X.X mm ahead` instead of a negative number. Tip height is the vertical distance above the BB. The demo scene's tip at image (410, 60) with BB (500, 700) at 1 px/mm reads **tip setback 90.0 mm · tip height 640.0 mm**.
 
 ## Calibration — scale from the wheelbase or the saddle diagonal
 
@@ -35,7 +44,7 @@ The axle clicks are **always** required — they define the horizontal datum reg
 
 **eSTA is scale-independent — calibration only sets the mm readouts (diagonal, setback, height).** The angle comes purely from the geometry of the four clicks, so switching the scale source changes the mm figures but never the eSTA. The built-in Demo self-check now exercises both modes: it verifies the fixture readouts in wheelbase mode *and* that entering the 664.9 mm fixture diagonal makes the wheelbase cross-check read 1000.0 mm.
 
-JSON exports are now **version 2** and carry a `calibration` block (`{"source": "wheelbase"|"diagonal", "diagonalMm": <number|null>}`); version-1 files still import fine (they load in wheelbase mode).
+JSON exports are now **version 3**: they carry the round-2 `calibration` block (`{"source": "wheelbase"|"diagonal", "diagonalMm": <number|null>}`) plus the optional `points.tip` and `results.tipSetbackMm` / `results.tipHeightMm` (`null` until the tip is placed). Version-1 and version-2 files still import fine (they load in wheelbase mode with no tip).
 
 ## Protractor usage
 
@@ -48,8 +57,8 @@ Toggle **Protractor** (needs both axles + BB placed). You get:
 
 ## Export / import
 
-- **PNG** — the photo with all overlays burned in, plus a legend (eSTA, diagonal, setback, height, wheelbase, px/mm, roll, photo name, date). Saved as `<photoName>-esta.png`.
-- **JSON** — the session: points, wheelbase, and the computed results. Saved as `<photoName>-esta.json`.
+- **PNG** — the photo with all overlays burned in (markers, protractor, BB vertical line), plus a legend (eSTA, diagonal, setback, height, tip setback/height when the tip is placed, wheelbase, px/mm, roll, photo name, date). Saved as `<photoName>-esta.png`.
+- **JSON** — the session (schema **version 3**): points (including the optional `tip`), wheelbase, and the computed results (including `tipSetbackMm` / `tipHeightMm`, `null` when the tip is unplaced). Saved as `<photoName>-esta.json`.
 
 **The JSON contains no photo data** (that's why the files stay small). It stores only point coordinates and numbers. **Keep the photo next to its JSON** — to restore a session later, load the photo first, then click **Import** and pick the JSON. The readouts come back identical. The tool warns if the JSON's photo name doesn't match the loaded photo.
 
@@ -106,8 +115,8 @@ Expected output ends with `10 tests passed`.
 ### Tests
 
 - **Unit tests** — `node test/geometry.test.js` (or `npm test`). 10 tests, plain Node, zero dependencies.
-- **Browser acceptance** — `node test/acceptance.js`. Loads the real `index.html` from `file://` in headless Chromium and exercises the full app: Material component upgrade, demo scene, protractor (slider/presets/switch), wheelbase scaling, PNG/JSON export, import round-trip, a real-photo click flow (load photo → 4 clicks → readouts → export → re-import), orientation invariance (the left-facing case via `testdata/bike_left.jpg` must measure identically to its right-facing mirror), interaction fidelity (a dragged marker lands where it was dropped, the readouts track the drag and restore when it's dragged back, arrow-key nudge is 1 image px / Shift = 5 px, the `#calOut` px/mm figure updates live when an axle marker moves, step-chip select / Escape cancel / no point placed on an empty click, wheel zoom about the cursor (the image point under the cursor stays fixed), drag-pan keeps markers' image-space coordinates, and the loupe inset is drawn only while a step is active), and the warning paths ("saddle forward of BB?" setback warning and the import photoName-mismatch warning). Round-2 coverage: the saddle-diagonal calibration mode (diagonal-mode px/mm, readouts, scale-invariance of eSTA across modes, the amber cross-check at a wrong diagonal), JSON v2 export + v1/v2 import compat, and the vendored-Roboto font checks (`document.fonts.check`, `md-*` computed font-family). 101 checks; exits nonzero on any failure. Needs `npm i -D playwright` once; it reuses the cached Chromium in `~/.cache/ms-playwright` (no browser download required).
-- **Large-photo robustness** — `node test/large-photo.test.js` (or `npm run test:large`). Loads a generated ~42 MP photo (8000 px wide, upscaled from `testdata/bike.jpg`), places four points, and checks the readouts, the PNG export's 30 MP downscale cap (`MAX_EXPORT_PX` — asserted both ≤ 3.1×10⁷ and ≥ 2×10⁷ px² so the big path really ran), the JSON export/import round-trip on the big image (including the version-2 JSON contract: `calibration` block, points/results/wheelbase fields, no photo data embedded), and a degenerate 8×8 image that must not break the page (the demo self-check has to PASS again afterwards). Zero console errors and zero page errors throughout. The fixtures are generated into the gitignored `testdata/` on first run — the ffmpeg commands live in the test script itself.
+- **Browser acceptance** — `node test/acceptance.js`. Loads the real `index.html` from `file://` in headless Chromium and exercises the full app: Material component upgrade, demo scene, protractor (slider/presets/switch), wheelbase scaling, PNG/JSON export, import round-trip, a real-photo click flow (load photo → 4 clicks → readouts → export → re-import), orientation invariance (the left-facing case via `testdata/bike_left.jpg` must measure identically to its right-facing mirror), interaction fidelity (a dragged marker lands where it was dropped, the readouts track the drag and restore when it's dragged back, arrow-key nudge is 1 image px / Shift = 5 px, the `#calOut` px/mm figure updates live when an axle marker moves, step-chip select / Escape cancel / no point placed on an empty click, wheel zoom about the cursor (the image point under the cursor stays fixed), drag-pan keeps markers' image-space coordinates, and the loupe inset is drawn only while a step is active), and the warning paths ("saddle forward of BB?" setback warning and the import photoName-mismatch warning). Round-2 coverage: the saddle-diagonal calibration mode (diagonal-mode px/mm, readouts, scale-invariance of eSTA across modes, the amber cross-check at a wrong diagonal), JSON v2 export + v1/v2 import compat, and the vendored-Roboto font checks (`document.fonts.check`, `md-*` computed font-family). Round-3 coverage: the optional saddle tip (demo readouts 90.0/640.0, live drag updates, the "mm ahead" rendering when the tip lands in front of the BB, JSON v3 round-trip carrying `points.tip` + `results.tipSetbackMm`/`tipHeightMm`, and v1/v2 import compat), the always-on BB vertical line (canvas pixel probe at the expected column), and the v3 schema. 111 checks; exits nonzero on any failure. Needs `npm i -D playwright` once; it reuses the cached Chromium in `~/.cache/ms-playwright` (no browser download required).
+- **Large-photo robustness** — `node test/large-photo.test.js` (or `npm run test:large`). Loads a generated ~42 MP photo (8000 px wide, upscaled from `testdata/bike.jpg`), places four points, and checks the readouts, the PNG export's 30 MP downscale cap (`MAX_EXPORT_PX` — asserted both ≤ 3.1×10⁷ and ≥ 2×10⁷ px² so the big path really ran), the JSON export/import round-trip on the big image (including the version-3 JSON contract: `calibration` block, points/results/wheelbase fields, the optional `tip` point and its `tipSetbackMm`/`tipHeightMm` results, no photo data embedded), and a degenerate 8×8 image that must not break the page (the demo self-check has to PASS again afterwards). Zero console errors and zero page errors throughout. The fixtures are generated into the gitignored `testdata/` on first run — the ffmpeg commands live in the test script itself.
 
 The `testdata/` directory (the acceptance photos `bike.jpg` / `bike_left.jpg` + `ATTRIBUTION.md`) is **gitignored** — it is test input only, not part of the shipped app. Recreate the two photos from a fresh clone (the Commons original faces left; `bike.jpg` is its mirror so the harness covers both orientations):
 
