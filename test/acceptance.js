@@ -1289,6 +1289,183 @@ async function solveViewTransform(page, rect, probeJson, label) {
   await page.click('#btnDemo');          // restore the full demo scene
   await page.waitForTimeout(200);
 
+  // ---- (t) ROUND-6: Level image / Reset rotation + ghost side profile (§12)
+  // Demo fixture 1200x800, 1 px = 1 mm, image center (600,400), roll 0. The
+  // baked bitmap text "wheelbase 1000 mm" (centered baseline (800,690), 13px,
+  // #666 on the light demo bg) is the bitmap landmark: rotating +3° about the
+  // center moves it to ~(784.5, 700) — gray text in band [750,693,830,697]
+  // proves the ROTATED bitmap is baked into the export; the LEVELED bitmap
+  // puts it back at y ≤ 690, clear of that band (the ground line y=700 is at
+  // y 699-701, also clear of the band; grid lines are too light to match the
+  // gray predicate r,g,b in [60,160] and near-neutral).
+  const rollOf = (txt) => num((String(txt).match(/roll\s*[\d.\u2212-]+\u00b0/) || [''])[0]);
+  const rotPt = (p, deg, c) => {
+    const a = deg * Math.PI / 180, cs = Math.cos(a), sn = Math.sin(a);
+    const dx = p.x - c.x, dy = p.y - c.y;
+    return { x: c.x + dx * cs - dy * sn, y: c.y + dx * sn + dy * cs };
+  };
+  const grayText = (pngPath, box) => page.evaluate(async (a) => {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('png decode')); img.src = 'data:image/png;base64,' + a.b64; });
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const x = c.getContext('2d');
+    x.drawImage(img, 0, 0);
+    const d = x.getImageData(a.box[0], a.box[1], a.box[2] - a.box[0], a.box[3] - a.box[1]).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      if (r >= 60 && r <= 160 && g >= 60 && g <= 160 && b >= 60 && b <= 160 &&
+          Math.abs(r - g) <= 12 && Math.abs(r - b) <= 25) n++;
+    }
+    return n;
+  }, { b64: fs.readFileSync(pngPath).toString('base64'), box });
+  const ROT_BAND = [750, 693, 830, 697];      // "wheelbase 1000 mm" at +3° only
+  const LEV_BOX = [745, 676, 855, 692];       // same text at its leveled baseline
+
+  // t0: demo roll is 0 -> Level image disabled; no snapshot -> Reset disabled
+  const lvl0 = await page.evaluate(() => ({
+    level: document.getElementById('btnLevel').disabled,
+    reset: document.getElementById('btnResetRot').disabled,
+    tag: document.getElementById('btnLevel').tagName.toLowerCase() }));
+  check('t. demo (roll 0, no snapshot): #btnLevel + #btnResetRot disabled (md-text-button)',
+    lvl0.level === true && lvl0.reset === true && lvl0.tag === 'md-text-button', JSON.stringify(lvl0));
+
+  // t1: the test hook rotates bitmap + points about the image center
+  await page.evaluate(() => window.rotateScene(3));
+  await page.waitForTimeout(120);
+  const roll3 = rollOf(await page.textContent('#calOut'));
+  check('t. rotateScene(3) hook: roll reads ~3.0 (tol .05)', Math.abs(roll3 - 3.0) < 0.05,
+    'roll=' + roll3);
+  const lvl1 = await page.evaluate(() => ({
+    level: document.getElementById('btnLevel').disabled,
+    reset: document.getElementById('btnResetRot').disabled }));
+  check('t. after rotateScene(3): #btnLevel enabled, #btnResetRot still disabled (no snapshot yet)',
+    lvl1.level === false && lvl1.reset === true, JSON.stringify(lvl1));
+  const EROT = await exportJSONTo(page, '/tmp/esta-t-rot.json');
+  const expBB3 = rotPt({ x: 500, y: 700 }, 3, { x: 600, y: 400 });
+  check('t. rotateScene(3): points rotated with the bitmap — BB at the exact 3° rotation of (500,700) (tol .05 px)',
+    EROT.points.bb && Math.hypot(EROT.points.bb.x - expBB3.x, EROT.points.bb.y - expBB3.y) < 0.05,
+    'bb=' + JSON.stringify(EROT.points.bb) + ' expected ' + JSON.stringify(expBB3));
+
+  // t2: the +3° bitmap is baked into the PNG export (text in the rotated band)
+  const PNG_ROT = '/tmp/esta-t-rot.png';
+  const [dlRot] = await Promise.all([page.waitForEvent('download'), page.click('#btnPng')]);
+  await dlRot.saveAs(PNG_ROT);
+  const rotBand = await grayText(PNG_ROT, ROT_BAND);
+  check('t. PNG while rotated: baked bitmap text lands in the +3° band (>5 gray px in [750,693,830,697])',
+    rotBand > 5, 'gray px=' + rotBand);
+
+  // t3: Level image — roll 0.00, all readouts invariant, BB back at (500,700)
+  await page.click('#btnLevel');
+  await page.waitForTimeout(200);
+  const lvlAfter = await page.evaluate(() => ({
+    level: document.getElementById('btnLevel').disabled,
+    reset: document.getElementById('btnResetRot').disabled,
+    cal: document.getElementById('calOut').textContent }));
+  check('t. Level image: roll reads 0.00 (tol .05), #btnLevel disabled again, #btnResetRot enabled',
+    Math.abs(rollOf(lvlAfter.cal)) < 0.05 && lvlAfter.level === true && lvlAfter.reset === false,
+    JSON.stringify(lvlAfter));
+  const ELEV = await exportJSONTo(page, '/tmp/esta-t-leveled.json');
+  check('t. Level image: BB back at (500,700) ±0.5 px',
+    ELEV.points.bb && Math.hypot(ELEV.points.bb.x - 500, ELEV.points.bb.y - 700) < 0.5,
+    'bb=' + JSON.stringify(ELEV.points.bb));
+  const levRead = await page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    h: document.getElementById('outH').textContent,
+    tip: document.getElementById('outTipS').textContent }));
+  check('t. Level image: readouts unchanged — eSTA 77.845 / diagonal 664.91 / setback 140.0 / height 664.9 / tip setback 90.0 (tol .1)',
+    Math.abs(num(levRead.e) - 77.845) < 0.1 && Math.abs(num(levRead.d) - 664.91) < 0.1 &&
+    Math.abs(num(levRead.s) - 140.0) < 0.1 && Math.abs(num(levRead.h) - 664.9) < 0.1 &&
+    Math.abs(num(levRead.tip) - 90.0) < 0.1, JSON.stringify(levRead));
+
+  // t4: PNG export after leveling carries the LEVELED bitmap: text back at
+  // its baseline box, zero gray text left in the rotated band
+  const PNG_LEV = '/tmp/esta-t-leveled.png';
+  const [dlLev] = await Promise.all([page.waitForEvent('download'), page.click('#btnPng')]);
+  await dlLev.saveAs(PNG_LEV);
+  const levBand = await grayText(PNG_LEV, ROT_BAND);
+  const levBox = await grayText(PNG_LEV, LEV_BOX);
+  check('t. PNG after leveling: leveled bitmap — >5 gray px in the baseline box, 0 left in the +3° band',
+    levBand === 0 && levBox > 5, 'band=' + levBand + ' box=' + levBox);
+
+  // t5: Reset rotation — roll ~3.0 again and the exact pre-level points back
+  await page.click('#btnResetRot');
+  await page.waitForTimeout(150);
+  const ERS = await exportJSONTo(page, '/tmp/esta-t-reset.json');
+  const rollBack = rollOf(await page.textContent('#calOut'));
+  check('t. Reset rotation: roll ~3.0 (tol .05) again + BB/saddle back at the pre-level rotated positions (tol .05 px)',
+    Math.abs(rollBack - 3.0) < 0.05 &&
+    ERS.points.bb && ERS.points.saddle &&
+    Math.hypot(ERS.points.bb.x - EROT.points.bb.x, ERS.points.bb.y - EROT.points.bb.y) < 0.05 &&
+    Math.hypot(ERS.points.saddle.x - EROT.points.saddle.x, ERS.points.saddle.y - EROT.points.saddle.y) < 0.05,
+    'roll=' + rollBack + ' bb=' + JSON.stringify(ERS.points.bb) + ' saddle=' + JSON.stringify(ERS.points.saddle));
+  const lvlBack = await page.evaluate(() => ({
+    level: document.getElementById('btnLevel').disabled,
+    reset: document.getElementById('btnResetRot').disabled }));
+  check('t. after reset: #btnResetRot disabled, #btnLevel re-enabled',
+    lvlBack.reset === true && lvlBack.level === false, JSON.stringify(lvlBack));
+
+  // t6: a fresh snapshot is taken on each Level click — level again works
+  await page.click('#btnLevel');
+  await page.waitForTimeout(150);
+  const roll2 = rollOf(await page.textContent('#calOut'));
+  check('t. can level again after reset: roll 0.0 (tol .05), #btnResetRot enabled again',
+    Math.abs(roll2) < 0.05 &&
+    (await page.evaluate(() => document.getElementById('btnResetRot').disabled)) === false,
+    'roll=' + roll2);
+  await page.click('#btnResetRot');       // back to the +3° state
+  await page.waitForTimeout(120);
+
+  // t7: ghost side profile — violet extent PERPENDICULAR to the ghost axis at
+  // the ghost 80 mm point, first-violet → last-violet along the scan (the
+  // orange eSTA ray and the gold eSTA label cross the scan inside the ghost,
+  // leaving interior non-violet gaps; the dashed border adds ~1.5 px). The
+  // old top-down footprint measured 58.15 mm there (independent measurement
+  // on HEAD; the plan's "~80 mm" holds at a scan 80 mm behind the nose), so
+  // the 25-55 mm window discriminates the ~38 mm side-profile thickness.
+  await page.click('#btnDemo');          // pristine demo, roll 0, snapshot cleared
+  await page.waitForTimeout(200);
+  await setSlider(page, 80);
+  await page.waitForTimeout(150);
+  const gT = await readGhost();
+  check('t. ghost hook at θ=80: point80 at (384.5, 45.2) ±1.5 px (probe anchor sanity)',
+    gT.hook && near(gT.hook.point80.x, 384.5, 1.5) && near(gT.hook.point80.y, 45.2, 1.5),
+    JSON.stringify(gT.hook));
+  const PNG_G = '/tmp/esta-t-ghost.png';
+  const [dlG] = await Promise.all([page.waitForEvent('download'), page.click('#btnPng')]);
+  await dlG.saveAs(PNG_G);
+  const ext = await page.evaluate(async (a) => {
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('png decode')); img.src = 'data:image/png;base64,' + a.b64; });
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    const x = c.getContext('2d');
+    x.drawImage(img, 0, 0);
+    const t80 = a.hook.point80, tip = a.hook.tip;
+    let ax = { x: t80.x - tip.x, y: t80.y - tip.y };
+    const alen = Math.hypot(ax.x, ax.y);
+    ax = { x: ax.x / alen, y: ax.y / alen };
+    const perp = { x: -ax.y, y: ax.x };   // walk both directions; sign-agnostic
+    const isViolet = (r, g, b) => b > 150 && b - g > 25 && r - g > 12;   // suite predicate
+    let minD = Infinity, maxD = -Infinity;
+    for (let d = -80; d <= 80; d += 0.25) {   // d in mm along the perpendicular (1 px = 1 mm)
+      const q = x.getImageData(Math.round(t80.x + perp.x * d),
+                               Math.round(t80.y + perp.y * d), 1, 1).data;
+      if (isViolet(q[0], q[1], q[2])) {
+        if (d < minD) minD = d;
+        if (d > maxD) maxD = d;
+      }
+    }
+    return { extentMm: maxD - minD, firstVioletAt: minD, lastVioletAt: maxD };
+  }, { b64: fs.readFileSync(PNG_G).toString('base64'), hook: gT.hook });
+  console.log('t. ghost perpendicular probe at the 80 mm point: ' + JSON.stringify(ext));
+  check('t. ghost side profile: perpendicular violet extent at the ghost 80 mm point inside 25-55 mm (old footprint 58.15 mm)',
+    ext.extentMm >= 25 && ext.extentMm <= 55,
+    'extent=' + ext.extentMm.toFixed(2) + ' mm ' + JSON.stringify(ext));
+
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
   check('a. zero pageerror events', pageErrors.length === 0, pageErrors.join(' || '));

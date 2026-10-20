@@ -20,6 +20,7 @@
   };
 
   var photoName = '';          // loaded photo base name (no extension)
+  var levelSnap = null;        // pre-level {img, points} snapshot for Reset rotation (§12.2)
   var warnExtra = '';          // transient warning (import/demo/file errors)
   var drag = null;             // {mode:'pan'|'marker', ...} during pointer capture
   var pointer = { x: 0, y: 0, inside: false };
@@ -36,11 +37,18 @@
   var BBV_COLOR = '#4682b4';            // BB vertical reference line (steel blue, §9.3)
   var GHOST_COLOR = '#8a48be';          // ghost saddle outline (violet, §10.3)
   var GHOST_FILL = 'rgba(138,72,190,0.30)';
-  // schematic nose→tail profile (half-widths in mm) for the ghost outline (§10.3):
-  // point at t=0, ~35 mm wide at the nose, exactly 80 mm at t=80 (the ghost
-  // 80 mm point), blunt tail ~92 mm past it. Deliberately schematic.
-  var GHOST_PROFILE = [[0, 0], [25, 17.5], [80, 40], [150, 38], [168, 25], [172, 0],
-                       [168, -25], [150, -38], [80, -40], [25, -17.5]];
+  // §12.3: schematic side-profile silhouette (length x THICKNESS, not width)
+  // for the ghost outline: [t, d] in mm — t along the nose→tail axis from the
+  // ghost tip, d along the axis-perpendicular "up" direction. The top edge
+  // (d = 0) runs through the ghost tip (0,0) and the ghost 80 mm point (which
+  // sits at the CURRENT tip→80 mm spacing — ~51 mm in the demo — always on
+  // the top edge), with a slight tail rise; the body hangs at d < 0
+  // (frame-down): thickness ~25 mm at t=25, 38 mm from t≈51 (the demo's ghost
+  // 80 mm point) through mid-saddle, ~48 mm near the rounded tail.
+  var GHOST_PROFILE = [[0, 0], [12, -17], [25, -25], [40, -32], [51, -38],
+                       [100, -39], [140, -41], [180, -44], [215, -47], [235, -48],
+                       [244, -40], [250, -22], [250, 6], [230, 5], [180, 2.5],
+                       [140, 1], [80, 0], [40, 0]];
   var ZOOM_MIN = 0.05, ZOOM_MAX = 40;
   var LOUPE_PX = 120, LOUPE_ZOOM = 4, HIT_PX = 8, MAX_EXPORT_PX = 3e7;
   var FONT = "'Roboto', system-ui, sans-serif";  // matches the page/typeface tokens (vendored Roboto)
@@ -397,12 +405,15 @@
     }
   }
 
-  // §10.3: schematic ghost saddle at the target eSTA — semi-transparent violet
-  // fill + dashed border, built along the tip→80 mm axis with the nose at the
-  // ghost tip (GHOST_PROFILE in mm: ~35 mm wide at the nose, exactly 80 mm at
-  // the ghost 80 mm point, tail ~92 mm past it). Drawn only when the protractor
-  // is on and cal + bb + saddle + tip are all placed (drawScene guards this);
-  // live canvas + PNG export share drawScene, so exports carry it too.
+  // §10.3/§12.3: schematic ghost saddle at the target eSTA — semi-transparent
+  // violet fill + dashed border. The outline is a SIDE-PROFILE silhouette
+  // (length x thickness, not a top-down footprint) built along the tip→80 mm
+  // axis: the top edge runs through the ghost tip and the ghost 80 mm point
+  // (~250 mm total to the tail), and the body hangs frame-down below it
+  // (GHOST_PROFILE in mm: ~25 mm at t=25, 38 mm at the ghost 80 mm point,
+  // ~48 mm near the tail). Drawn only when the protractor is on and cal + bb + saddle + tip
+  // are all placed (drawScene guards this); live canvas + PNG export share
+  // drawScene, so exports carry it too.
   function drawGhostSaddle(ctx, cal, o, labels) {
     var g = ghostData();
     if (!g) return;
@@ -411,8 +422,12 @@
     var alen = Geom.len(ax);
     if (!(alen > 0)) return;
     var axis = { x: ax.x / alen, y: ax.y / alen };      // nose -> tail, image px
+    // §12.3: positive profile d runs along the perpendicular that points
+    // frame-UP (cal.up); the body hangs at d < 0, i.e. on the frame-down side,
+    // away from cal.up. Handle the left-facing case: cal.up is folded to
+    // screen-up, so the dot picks the correct side for either orientation.
     var perp = { x: -axis.y, y: axis.x };
-    if (perp.y > 0) { perp.x = -perp.x; perp.y = -perp.y; }  // bulk of the outline above the axis
+    if (perp.x * cal.up.x + perp.y * cal.up.y < 0) { perp.x = -perp.x; perp.y = -perp.y; }
     var i, t, w, vx, vy;
     ctx.save();
     ctx.beginPath();
@@ -650,6 +665,10 @@
     if (warnExtra) warns.push(warnExtra);
     setText('warn', warns.join(' \u00b7 '));
     if (el.btnProtractor) el.btnProtractor.disabled = !(cal && p.bb);
+    // §12.2: Level image needs a calibration and a nonzero roll; Reset rotation
+    // only appears once a pre-level snapshot exists.
+    if (el.btnLevel) el.btnLevel.disabled = !(cal && Math.abs(cal.rollDeg) > 0.05);
+    if (el.btnResetRot) el.btnResetRot.disabled = !levelSnap;
     updateCrossCheck();
     updateArcOut(res);
     updateGhostOut();
@@ -758,6 +777,7 @@
   function setPhoto(img, name) {
     state.img = img;
     photoName = stripExt(name);
+    levelSnap = null;                    // a new photo invalidates the rotation undo
     state.points = { rear: null, front: null, bb: null, saddle: null, tip: null };
     state.activeStep = 'rear';
     state.selected = null;
@@ -791,6 +811,71 @@
       refresh();
     };
     reader.readAsDataURL(file);
+  }
+
+  // ------------------------------------------------------- image rotation (§12.2)
+  // Rotate the bitmap AND every stored point by deg about the image center,
+  // baking a new same-size canvas in place of state.img. Rotation preserves
+  // distances and eSTA is axle-line-relative, so every measurement is
+  // invariant — only the pixels and the point coordinates move (minor corner
+  // clipping at small angles is acceptable). The photo name is unchanged.
+  // state.img may be an HTMLImageElement or a canvas (the demo path stores
+  // one) — drawImage accepts both, and every consumer uses the
+  // naturalWidth || width pattern, so a canvas drops straight in.
+  function rotateScene(deg) {
+    if (!state.img || !isFinite(deg) || !deg) return;
+    var img = state.img;
+    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    if (!(iw > 0 && ih > 0)) return;
+    var c = document.createElement('canvas');
+    c.width = iw;
+    c.height = ih;
+    var x = c.getContext('2d');
+    if (!x) return;
+    x.fillStyle = '#23262a';             // same fill as the live/export letterbox bg
+    x.fillRect(0, 0, iw, ih);
+    var rad = deg * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+    var cx = iw / 2, cy = ih / 2;        // image center = rotation center
+    x.save();
+    x.translate(cx, cy);
+    x.rotate(rad);
+    x.drawImage(img, -cx, -cy);
+    x.restore();
+    for (var i = 0; i < KEYS.length; i++) {   // points: same center, same angle
+      var p = state.points[KEYS[i]];
+      if (!p) continue;
+      var dx = p.x - cx, dy = p.y - cy;
+      state.points[KEYS[i]] = { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+    }
+    state.img = c;
+    refresh();
+  }
+  window.rotateScene = rotateScene;   // test hook (§12.4 acceptance calls rotateScene(3))
+
+  // Level image button: snapshot the current bitmap + points (single-level
+  // undo; drags mutate points in place, so copy them), then bake the −roll
+  // rotation — the axle line ends up level, roll reads 0.0 deg, and every
+  // readout stays identical.
+  function levelImage() {
+    var cal = getCal();
+    if (!cal) return;
+    var pts = {}, i, p;
+    for (i = 0; i < KEYS.length; i++) {
+      p = state.points[KEYS[i]];
+      pts[KEYS[i]] = p ? { x: p.x, y: p.y } : null;
+    }
+    levelSnap = { img: state.img, points: pts };
+    rotateScene(-cal.rollDeg);
+  }
+
+  // Reset rotation button: restore the pre-level bitmap + points. A fresh
+  // snapshot is taken on each Level click, so the image can be leveled again.
+  function resetRotation() {
+    if (!levelSnap) return;
+    state.img = levelSnap.img;
+    state.points = levelSnap.points;
+    levelSnap = null;
+    refresh();
   }
 
   // ------------------------------------------------------------- interactions
@@ -1204,7 +1289,8 @@
     var ids = ['app', 'left', 'toolbar', 'sidebar', 'canvas', 'canvasWrap', 'drop',
                'fileInput', 'importInput', 'btnPhoto', 'btnRear', 'btnFront', 'btnBB',
                'btnSaddle', 'btnTip', 'btnScaleWheelbase', 'btnScaleDiagonal', 'wheelbaseInput',
-               'diagonalInput', 'crossCheck', 'btnProtractor', 'btnDemo', 'btnPng',
+               'diagonalInput', 'crossCheck', 'btnProtractor', 'btnLevel', 'btnResetRot',
+               'btnDemo', 'btnPng',
                'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'ghostOut', 'checkOut',
                'calOut', 'outE', 'outD', 'outS', 'outH', 'outTipS', 'outTipSUnit',
                'outTipH', 'warn'];
@@ -1258,6 +1344,8 @@
       state.protractor.on = !!(e.target && e.target.selected);
       refresh();
     });
+    if (el.btnLevel) el.btnLevel.addEventListener('click', levelImage);
+    if (el.btnResetRot) el.btnResetRot.addEventListener('click', resetRotation);
     if (el.thetaSlider) el.thetaSlider.addEventListener('input', function (e) {
       setTheta(parseFloat(String(e.target && e.target.value)));
     });

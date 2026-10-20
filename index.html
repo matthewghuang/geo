@@ -59,6 +59,7 @@
   #crossCheck{color:#40484d;min-height:1.2em}
   #crossCheck.amber{color:#b06a00;font-weight:600}
   #calCaption{color:#5a646b;font-size:12px;margin-top:4px}
+  #levelRow{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 4px}
   #ghostOut{white-space:pre-line;min-height:1.2em}
   #presets{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
   md-filter-chip{--md-filter-chip-selected-container-color:#dbe6ee;--md-filter-chip-selected-label-text-color:#10222e}
@@ -107,6 +108,10 @@
       <md-outlined-text-field id="diagonalInput" type="number" label="saddle diagonal (mm)" placeholder="e.g. 650" min="1" step="0.1"></md-outlined-text-field>
     </div>
     <div id="calOut">&mdash;</div>
+    <div id="levelRow">
+      <md-text-button id="btnLevel">Level image</md-text-button>
+      <md-text-button id="btnResetRot">Reset rotation</md-text-button>
+    </div>
     <div id="crossCheck"></div>
     <div id="calCaption">eSTA is scale-independent &mdash; calibration only sets the mm readouts (diagonal, setback, height).</div>
     <h3>Saddle vs BB</h3>
