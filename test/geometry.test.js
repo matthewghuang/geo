@@ -1,0 +1,61 @@
+// test/geometry.test.js — plain Node, zero deps. Run: node test/geometry.test.js
+'use strict';
+const assert = require('assert');
+const G = require('../geometry.js');
+
+let passed = 0;
+function ok(name, fn) { fn(); passed++; console.log('PASS ' + name); }
+function approx(a, b, eps) {
+  eps = eps || 1e-9;
+  assert.ok(Math.abs(a - b) < eps, a + ' !~= ' + b + ' (eps ' + eps + ')');
+}
+function rotate(p, deg) {
+  const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  return { x: p.x * c - p.y * s, y: p.x * s + p.y * c };
+}
+
+const rear = { x: 100, y: 700 }, front = { x: 1100, y: 700 };
+const bb = { x: 500, y: 700 }, saddle = { x: 360, y: 50 };
+const cal = G.calibration(rear, front, 1000);
+const E_STA = 77.84505830277777, DIAG = 664.9060083951716;
+
+ok('scale: 1000 px over 1000 mm', () => {
+  approx(cal.mmPerPx, 1); approx(cal.pxPerMm, 1);
+});
+ok('project: setback 140 / height 650', () => {
+  const q = G.project(saddle, bb, cal);
+  approx(q.setback, 140); approx(q.height, 650);
+});
+ok('eSTA = atan2(650, 140)', () => {
+  approx(G.eSTA(saddle, bb, cal), E_STA, 1e-9);
+});
+ok('diagonal distance', () => {
+  approx(G.distanceMm(saddle, bb, cal), DIAG, 1e-9);
+});
+ok('roll invariance (rotate scene 3 deg)', () => {
+  const r2 = G.calibration(rotate(rear, 3), rotate(front, 3), 1000);
+  approx(G.eSTA(rotate(saddle, 3), rotate(bb, 3), r2), E_STA, 1e-6);
+  approx(G.distanceMm(rotate(saddle, 3), rotate(bb, 3), r2), DIAG, 1e-6);
+});
+ok('theta=90 lands directly above BB', () => {
+  const p = G.pointAtAngle(bb, cal, 90, 100);
+  approx(p.x, 500, 1e-9); approx(p.y, 600, 1e-9);
+});
+ok('theta=0 lands directly rearward', () => {
+  const p = G.pointAtAngle(bb, cal, 0, 100);
+  approx(p.x, 400, 1e-9); approx(p.y, 700, 1e-9);
+});
+ok('arc components round-trip', () => {
+  const c = G.arcComponents(DIAG, E_STA);
+  approx(c.setback, 140, 1e-6); approx(c.height, 650, 1e-6);
+});
+ok('scale change: same angle, doubled distance', () => {
+  const cal2 = G.calibration(rear, front, 2000);
+  approx(G.eSTA(saddle, bb, cal2), E_STA, 1e-9);
+  approx(G.distanceMm(saddle, bb, cal2), DIAG * 2, 1e-6);
+});
+ok('degenerate axle points throw', () => {
+  assert.throws(() => G.calibration(rear, { x: 100.5, y: 700 }, 1000));
+});
+
+console.log('\n' + passed + ' tests passed');
