@@ -15,6 +15,8 @@ const DEMO_PNG = '/tmp/esta-demo-export.png';
 const DEMO_JSON = '/tmp/esta-demo-export.json';
 const PROBE_JSON = '/tmp/esta-probe.json';
 const BLANK_JSON = '/tmp/esta-blank-points.json';   // all-null points: clears markers w/o touching the view
+const N_DEMO_JSON = '/tmp/esta-demo-export-n.json';  // fresh demo export used by section (n)
+const MISMATCH_JSON = '/tmp/esta-demo-mismatch.json'; // same demo JSON, photoName rewritten (Task 9)
 
 // photo geometry (ffprobe-verified) and vision-derived landmarks (testdata/ATTRIBUTION.md)
 const IMG_W = 2816, IMG_H = 1880;
@@ -716,6 +718,99 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const lh3 = await canvasHash(page);
   check('m. loupe: hash at same position differs with vs without an active step (inset only while a step is active)',
     lh3 !== lh1, 'with step=' + lh1 + ' without step=' + lh3);
+
+  // ---- (n) WARNING PATHS — plan §5 Task 7 ("setback < 20 -> saddle forward
+  // of BB?") and Task 9 ("warn if photoName differs from the loaded photo"),
+  // the only plan-specified branches never yet executed in a browser.
+  // Deterministic Demo scene: image 1200x800, 1 px = 1 mm, saddle (360,50),
+  // BB (500,700), wheelbase 1000. BLANK_JSON is written by section (m).
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  const rectN = await getRect(page);
+  const Tn = await solveViewTransform(page, rectN, '/tmp/esta-probe-n0.json', 'demo (n)');
+  await page.click('#btnDemo');            // restore the full demo scene (view is identical)
+  await page.waitForTimeout(200);
+  const N0 = await exportJSONTo(page, N_DEMO_JSON);
+
+  // ---- n1-n2: SETBACK WARNING — drag the saddle forward to image x=490:
+  // setback -> ~10 mm (< 20 fires the warning) while height stays ~650 mm, so
+  // eSTA = atan2(650,10) ~ 89.1 deg stays inside the 60-90 band and
+  // "check points" must NOT fire.
+  const saddleN = { x: N0.points.saddle.x * Tn.z + Tn.tx + rectN.x,
+                    y: N0.points.saddle.y * Tn.z + Tn.ty + rectN.y };
+  const fwdN = { x: 490 * Tn.z + Tn.tx + rectN.x, y: 50 * Tn.z + Tn.ty + rectN.y };
+  await page.mouse.move(saddleN.x, saddleN.y);
+  await page.mouse.down();
+  await page.mouse.move(saddleN.x + (fwdN.x - saddleN.x) / 3, saddleN.y + (fwdN.y - saddleN.y) / 3);
+  await page.mouse.move(saddleN.x + (fwdN.x - saddleN.x) * 2 / 3, saddleN.y + (fwdN.y - saddleN.y) * 2 / 3);
+  await page.mouse.move(fwdN.x, fwdN.y);
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const Nfwd = await exportJSONTo(page, '/tmp/esta-n-fwd.json');
+  check('n. drag: saddle lands at image (490,50) tol 1.5 img px',
+    Math.abs(Nfwd.points.saddle.x - 490) < 1.5 && Math.abs(Nfwd.points.saddle.y - 50) < 1.5,
+    'saddle (' + Nfwd.points.saddle.x.toFixed(2) + ',' + Nfwd.points.saddle.y.toFixed(2) + ')');
+  const fwdLive = await page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    s: document.getElementById('outS').textContent,
+    warn: document.getElementById('warn').textContent }));
+  check('n. setback < 20 fires "saddle forward of BB?" and NOT "check points" (eSTA ~89.1, in 60-90 band)',
+    num(fwdLive.s) > 0 && num(fwdLive.s) < 20 &&
+    /saddle forward of BB\?/.test(fwdLive.warn) && !/check points/.test(fwdLive.warn) &&
+    Math.abs(num(fwdLive.e) - 89.1) < 0.3,
+    'setback=' + fwdLive.s + ' eSTA=' + fwdLive.e + ' warn="' + fwdLive.warn + '"');
+
+  // drag back to (360,50): the warning clears and the demo readouts return
+  await page.mouse.move(fwdN.x, fwdN.y);
+  await page.mouse.down();
+  await page.mouse.move(saddleN.x + (fwdN.x - saddleN.x) * 2 / 3, saddleN.y + (fwdN.y - saddleN.y) * 2 / 3);
+  await page.mouse.move(saddleN.x + (fwdN.x - saddleN.x) / 3, saddleN.y + (fwdN.y - saddleN.y) / 3);
+  await page.mouse.move(saddleN.x, saddleN.y);
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const Nback = await exportJSONTo(page, '/tmp/esta-n-back.json');
+  const backN = { e: num(await page.textContent('#outE')), d: num(await page.textContent('#outD')),
+                  s: num(await page.textContent('#outS')), h: num(await page.textContent('#outH')),
+                  warn: await page.textContent('#warn') };
+  check('n. drag back to (360,50): #warn empty + readouts back to 77.8/664.9/140.0/650.0 (tol .1)',
+    backN.warn === '' &&
+    Math.abs(backN.e - 77.8) < 0.1 && Math.abs(backN.d - 664.9) < 0.1 &&
+    Math.abs(backN.s - 140.0) < 0.1 && Math.abs(backN.h - 650.0) < 0.1 &&
+    Math.hypot(Nback.points.saddle.x - 360, Nback.points.saddle.y - 50) < 1.5,
+    'warn="' + backN.warn + '" e ' + backN.e + ' d ' + backN.d + ' s ' + backN.s + ' h ' + backN.h +
+    ', saddle (' + Nback.points.saddle.x.toFixed(2) + ',' + Nback.points.saddle.y.toFixed(2) + ')');
+
+  // ---- n3-n5: IMPORT photoName MISMATCH (Task 9) — demo JSON with photoName
+  // rewritten to "someOtherBike"; import must restore the points/results AND
+  // warn that the JSON's photo differs from the loaded one; re-importing the
+  // unmodified JSON must clear the mismatch text.
+  fs.writeFileSync(MISMATCH_JSON, JSON.stringify(
+    Object.assign({}, N0, { photoName: 'someOtherBike' }), null, 2));
+  await page.setInputFiles('#importInput', MISMATCH_JSON);
+  await page.waitForTimeout(250);
+  const mism = await page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    h: document.getElementById('outH').textContent,
+    warn: document.getElementById('warn').textContent }));
+  check('n. import photoName mismatch: #warn contains "but the loaded photo is"',
+    /but the loaded photo is/.test(mism.warn) && /someOtherBike/.test(mism.warn),
+    'warn="' + mism.warn + '"');
+  check('n. mismatch import: readouts still match the imported results (tol .05)',
+    Math.abs(num(mism.e) - N0.results.eSTA) < 0.05 &&
+    Math.abs(num(mism.d) - N0.results.diagonalMm) < 0.05 &&
+    Math.abs(num(mism.s) - N0.results.setbackMm) < 0.05 &&
+    Math.abs(num(mism.h) - N0.results.heightMm) < 0.05,
+    JSON.stringify(mism) + ' vs ' + JSON.stringify(N0.results));
+  await page.setInputFiles('#importInput', N_DEMO_JSON);
+  await page.waitForTimeout(250);
+  const cleanWarn = await page.textContent('#warn');
+  check('n. re-import unmodified demo JSON: mismatch text gone ("Imported demo" remains)',
+    !/but the loaded photo is/.test(cleanWarn) && /Imported demo/.test(cleanWarn),
+    'warn="' + cleanWarn + '"');
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
