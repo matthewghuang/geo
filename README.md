@@ -93,4 +93,12 @@ Expected output ends with `10 tests passed`.
 - **Unit tests** — `node test/geometry.test.js` (or `npm test`). 10 tests, plain Node, zero dependencies.
 - **Browser acceptance** — `node test/acceptance.js`. Loads the real `index.html` from `file://` in headless Chromium and exercises the full app: Material component upgrade, demo scene, protractor (slider/presets/switch), wheelbase scaling, PNG/JSON export, import round-trip, a real-photo click flow (load photo → 4 clicks → readouts → export → re-import), and orientation invariance (the left-facing case via `testdata/bike_left.jpg` must measure identically to its right-facing mirror). Exits nonzero on any failure. Needs `npm i -D playwright` once; it reuses the cached Chromium in `~/.cache/ms-playwright` (no browser download required).
 
-The `testdata/` directory (the acceptance photos `bike.jpg` / `bike_left.jpg` + `ATTRIBUTION.md`) is **gitignored** — it is test input only, not part of the shipped app.
+The `testdata/` directory (the acceptance photos `bike.jpg` / `bike_left.jpg` + `ATTRIBUTION.md`) is **gitignored** — it is test input only, not part of the shipped app. Recreate the two photos from a fresh clone (the Commons original faces left; `bike.jpg` is its mirror so the harness covers both orientations):
+
+```
+mkdir -p testdata && cd testdata
+curl -L -o bike_left.jpg "https://commons.wikimedia.org/wiki/Special:FilePath/Columbia_ITT_bicycle.jpg"   # original orientation: front wheel LEFT
+ffmpeg -v error -i bike_left.jpg -vf hflip -q:v 2 -y bike.jpg                                            # mirrored: front wheel RIGHT
+```
+
+Attribution/licence (CC BY-SA 3.0, Thomas Ducroquet) and the landmark table live in `testdata/ATTRIBUTION.md`; the harness assumes this specific photo — a verified near-lateral side view with both axle centers, the crank spindle and the saddle visible as click targets.
