@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>eSTA Photo Tool</title>
+<style>
+  /* ---- Material 3 theme: small neutral token set (no baseline purple) ---- */
+  :root {
+    --md-sys-color-primary: #2f4858;
+    --md-sys-color-on-primary: #ffffff;
+    --md-sys-color-primary-container: #dbe6ee;
+    --md-sys-color-on-primary-container: #10222e;
+    --md-sys-color-secondary: #4c5c66;
+    --md-sys-color-secondary-container: #e5eaed;
+    --md-sys-color-on-secondary-container: #1b262c;
+    --md-sys-color-surface: #fafbfc;
+    --md-sys-color-on-surface: #1a1f22;
+    --md-sys-color-on-surface-variant: #40484d;
+    --md-sys-color-surface-container: #eef1f3;
+    --md-sys-color-outline: #97a2a9;
+    --md-sys-color-outline-variant: #d7dce0;
+  }
+
+  html,body{margin:0;height:100%;font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+  #app{display:flex;height:100%}
+  #left{flex:1;display:flex;flex-direction:column;min-width:0}
+  #toolbar{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #d7dce0;background:#f4f6f7;flex-wrap:wrap}
+  #toolbar .lbl{color:#40484d;white-space:nowrap}
+  #brand{font-weight:700;color:#2f4858;margin-right:4px;white-space:nowrap}
+  #wheelbaseInput{width:120px}
+  md-slider{width:150px;display:inline-block;vertical-align:middle}
+  md-switch{--md-switch-selected-track-color:#2f4858;--md-switch-selected-handle-color:#2f4858}
+  #canvasWrap{flex:1;position:relative;overflow:hidden;background:#222}
+  #canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+  #drop{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#e8eaec;background:rgba(20,22,24,.55);padding:10px 16px;border-radius:8px;pointer-events:none;font-size:14px}
+  #sidebar{width:290px;border-left:1px solid #d7dce0;padding:10px;overflow:auto;background:#fafbfc}
+  #presets{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
+  md-filter-chip{--md-filter-chip-selected-container-color:#dbe6ee;--md-filter-chip-selected-label-text-color:#10222e}
+  /* belt-and-braces: the .on class is toggled by app.js on the active step chip */
+  md-filter-chip.step.on{outline:2px solid #2f4858;outline-offset:1px}
+  .val{font-weight:600}
+  .warn{color:#b00;min-height:1.2em}
+  .fail{color:#c62828}
+  h3{margin:12px 0 4px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <div id="toolbar">
+      <span id="brand">eSTA</span>
+      <md-filled-button id="btnPhoto">Load photo</md-filled-button>
+      <input type="file" id="fileInput" accept="image/*" hidden>
+      <md-filter-chip id="btnRear" class="step">1 &middot; Rear axle</md-filter-chip>
+      <md-filter-chip id="btnFront" class="step">2 &middot; Front axle</md-filter-chip>
+      <md-filter-chip id="btnBB" class="step">3 &middot; Crank spindle</md-filter-chip>
+      <md-filter-chip id="btnSaddle" class="step">4 &middot; Saddle 80 mm point</md-filter-chip>
+      <span class="lbl">wheelbase</span>
+      <md-outlined-text-field id="wheelbaseInput" type="number" label="mm" value="1000" min="100" step="1"></md-outlined-text-field>
+      <md-switch id="btnProtractor" aria-label="Protractor"></md-switch>
+      <span class="lbl">Protractor</span>
+      <md-text-button id="btnDemo">Demo</md-text-button>
+      <md-filled-button id="btnPng">PNG</md-filled-button>
+      <md-outlined-button id="btnJson">JSON</md-outlined-button>
+      <md-outlined-button id="btnImport">Import</md-outlined-button>
+      <input type="file" id="importInput" accept=".json,application/json" hidden>
+    </div>
+    <div id="canvasWrap">
+      <canvas id="canvas"></canvas>
+      <div id="drop">Drop a photo here, or use Load photo above</div>
+    </div>
+  </div>
+  <div id="sidebar">
+    <h3>Calibration</h3>
+    <div id="calOut">&mdash;</div>
+    <h3>Saddle vs BB</h3>
+    <div>eSTA: <span class="val" id="outE">&mdash;</span></div>
+    <div>Diagonal: <span class="val" id="outD">&mdash;</span> mm</div>
+    <div>Setback: <span class="val" id="outS">&mdash;</span> mm</div>
+    <div>Height: <span class="val" id="outH">&mdash;</span> mm</div>
+    <div id="warn" class="warn"></div>
+    <h3>Protractor</h3>
+    <md-slider id="thetaSlider" min="60" max="90" step="0.5" value="76"></md-slider>
+    <div id="presets"></div>
+    <div id="arcOut">&mdash;</div>
+    <div id="checkOut"></div>
+  </div>
+</div>
+<script src="vendor/material.js"></script>
+<script src="geometry.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

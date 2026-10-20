@@ -1,0 +1,959 @@
+/* app.js — DOM, events, and canvas rendering for the eSTA photo tool.
+   Classic script (no modules). Requires geometry.js (window.Geom) loaded first.
+   Points are stored in image pixels; the canvas view is translate+scale. */
+(function () {
+  'use strict';
+
+  var Geom = window.Geom || null;
+
+  // ------------------------------------------------------------------ state
+  var state = {
+    img: null,                                  // HTMLImageElement or canvas
+    view: { zoom: 1, x: 0, y: 0 },              // screen = image * zoom + (x, y)
+    points: { rear: null, front: null, bb: null, saddle: null },  // image px
+    activeStep: 'rear',                         // 'rear'|'front'|'bb'|'saddle'|null
+    selected: null,                             // point key being dragged/nudged
+    wheelbaseMm: 1000,
+    protractor: { on: false, theta: 76 }
+  };
+
+  var photoName = '';          // loaded photo base name (no extension)
+  var warnExtra = '';          // transient warning (import/demo/file errors)
+  var drag = null;             // {mode:'pan'|'marker', ...} during pointer capture
+  var pointer = { x: 0, y: 0, inside: false };
+  var el = {};                 // cached elements by id
+
+  var KEYS = ['rear', 'front', 'bb', 'saddle'];
+  var NEXT = { rear: 'front', front: 'bb', bb: 'saddle', saddle: null };
+  var CHIP = { rear: 'btnRear', front: 'btnFront', bb: 'btnBB', saddle: 'btnSaddle' };
+  var COLORS = { rear: '#3b82f6', front: '#3b82f6', bb: '#dc2626', saddle: '#16a34a' };
+  var LBL2 = { rear: 'RE', front: 'FR', bb: 'BB', saddle: 'SD' };
+  var PRESETS = [74, 76, 78, 80, 82];
+  var EXPECTED_E = 77.84505830277777;   // demo fixture ground truth (deg)
+  var EXPECTED_D = 664.9060083951716;   // demo fixture ground truth (mm)
+  var ZOOM_MIN = 0.05, ZOOM_MAX = 40;
+  var LOUPE_PX = 120, LOUPE_ZOOM = 4, HIT_PX = 8, MAX_EXPORT_PX = 3e7;
+
+  // --------------------------------------------------------------- utilities
+  function $(id) { return document.getElementById(id); }
+  function setText(id, txt) { var n = el[id] || $(id); if (n) n.textContent = txt; }
+  function setHTML(id, html) { var n = el[id] || $(id); if (n) n.innerHTML = html; }
+  function fmt1(v) { return v.toFixed(1).replace('-', '\u2212'); }
+  function fmtSigned(v) { return (v < 0 ? '\u2212' : '+') + Math.abs(v).toFixed(1); }
+  function fmtTheta(v) { return v.toFixed(2).replace(/\.?0+$/, '').replace('-', '\u2212'); }
+  function stripExt(name) { return String(name || '').replace(/\.[^.]*$/, ''); }
+  function safeName(name) { return (String(name || '').replace(/[\\/:*?"<>|]+/g, '-') || 'photo'); }
+
+  function download(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+
+  function typingInField() {
+    var ae = document.activeElement;
+    if (!ae) return false;
+    var node = (ae.shadowRoot && ae.shadowRoot.activeElement) || ae;
+    var tag = (node.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!node.isContentEditable;
+  }
+
+  function setWarnExtra(msg) { warnExtra = msg || ''; }
+
+  // ------------------------------------------------------- geometry accessors
+  function getCal() {
+    if (!Geom) return null;
+    var p = state.points;
+    if (!p.rear || !p.front) return null;
+    try { return Geom.calibration(p.rear, p.front, state.wheelbaseMm); }
+    catch (err) { return null; }
+  }
+
+  // eSTA/diagonal/setback/height bundle, or null when inputs are incomplete.
+  function currentResults() {
+    var cal = getCal(), p = state.points;
+    if (!cal || !p.bb || !p.saddle) return null;
+    return {
+      e: Geom.eSTA(p.saddle, p.bb, cal),
+      d: Geom.distanceMm(p.saddle, p.bb, cal),
+      q: Geom.project(p.saddle, p.bb, cal),
+      roll: cal.rollDeg,
+      cal: cal
+    };
+  }
+
+  // ---------------------------------------------------------- view transforms
+  function screenToImage(sx, sy) {
+    return { x: (sx - state.view.x) / state.view.zoom, y: (sy - state.view.y) / state.view.zoom };
+  }
+
+  function fitView() {
+    var canvas = el.canvas, img = state.img;
+    if (!canvas || !img) return;
+    var dpr = window.devicePixelRatio || 1;
+    var w = canvas.width / dpr, h = canvas.height / dpr;
+    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    if (!(iw > 0 && ih > 0) || !(w > 0 && h > 0)) return;
+    var zoom = Math.min(w / iw, h / ih) * 0.98;
+    state.view.zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom));
+    state.view.x = (w - iw * state.view.zoom) / 2;
+    state.view.y = (h - ih * state.view.zoom) / 2;
+  }
+
+  // ----------------------------------------------------------------- drawing
+  // drawScene renders image + overlay; shared by the live canvas and PNG export.
+  // opts: { tx, ty, zoom, w, h, image, legend, loupe, L } (L = screen-size scale)
+  function drawScene(ctx, opts) {
+    ctx.save();
+    ctx.translate(opts.tx, opts.ty);
+    ctx.scale(opts.zoom, opts.zoom);
+    ctx.drawImage(opts.image, 0, 0);
+    var labels = [];
+    var cal = getCal();
+    if (state.protractor.on && cal && state.points.bb) drawProtractor(ctx, cal, opts, labels);
+    drawMarkers(ctx, opts, labels);
+    ctx.restore();
+    drawLabels(ctx, labels, opts);
+    if (opts.legend) drawLegend(ctx, opts);
+    if (opts.loupe) drawLoupe(ctx, opts);
+  }
+
+  function drawProtractor(ctx, cal, o, labels) {
+    var bb = state.points.bb;
+    var L = o.L, z = o.zoom;
+    var Rmm = state.points.saddle ? Geom.distanceMm(state.points.saddle, bb, cal) : null;
+    var rayMm = Math.max(state.wheelbaseMm * 0.55, Rmm ? Rmm * 1.1 : 0);
+    var a, end, lp;
+
+    // faint rays every 1 deg
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(70,80,90,0.5)';
+    ctx.lineWidth = 1 * L / z;
+    ctx.beginPath();
+    for (a = 60; a <= 90; a++) {
+      if (a % 5 === 0) continue;
+      end = Geom.pointAtAngle(bb, cal, a, rayMm);
+      ctx.moveTo(bb.x, bb.y);
+      ctx.lineTo(end.x, end.y);
+    }
+    ctx.stroke();
+    // extended rays every 5 deg
+    ctx.strokeStyle = 'rgba(55,65,75,0.7)';
+    ctx.lineWidth = 1.2 * L / z;
+    ctx.beginPath();
+    for (a = 60; a <= 90; a += 5) {
+      end = Geom.pointAtAngle(bb, cal, a, rayMm * 1.1);
+      ctx.moveTo(bb.x, bb.y);
+      ctx.lineTo(end.x, end.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    for (a = 60; a <= 90; a += 5) {
+      lp = Geom.pointAtAngle(bb, cal, a, rayMm * 1.17);
+      labels.push({ x: lp.x, y: lp.y, text: a + '\u00b0', color: '#f4f6f7', outline: '#2b3238', size: 11 });
+    }
+
+    // current actual eSTA ray, thicker, labelled with its value
+    if (Rmm != null) {
+      var eNow = Geom.eSTA(state.points.saddle, bb, cal);
+      end = Geom.pointAtAngle(bb, cal, eNow, rayMm * 1.1);
+      ctx.save();
+      ctx.strokeStyle = '#cf7018';
+      ctx.lineWidth = 2.5 * L / z;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bb.x, bb.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+      ctx.restore();
+      labels.push({
+        x: state.points.saddle.x, y: state.points.saddle.y,
+        text: 'eSTA ' + eNow.toFixed(1) + '\u00b0',
+        color: '#ffd9a8', outline: '#5b3608', dx: 10, dy: -10
+      });
+
+      // constant-radius arc (pure-rotation model)
+      var Rpx = Rmm * cal.pxPerMm;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(207,112,24,0.85)';
+      ctx.lineWidth = 1.5 * L / z;
+      ctx.setLineDash([6 * L / z, 5 * L / z]);
+      ctx.beginPath();
+      ctx.arc(bb.x, bb.y, Rpx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // ghost dots on the arc at the preset angles
+      var g, gp;
+      for (g = 0; g < PRESETS.length; g++) {
+        gp = Geom.pointAtAngle(bb, cal, PRESETS[g], Rmm);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(105,112,118,0.95)';
+        ctx.lineWidth = 1.2 * L / z;
+        ctx.beginPath();
+        ctx.arc(gp.x, gp.y, 3.5 * L / z, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+        lp = Geom.pointAtAngle(bb, cal, PRESETS[g], Rmm * 1.055);
+        labels.push({ x: lp.x, y: lp.y, text: String(PRESETS[g]), color: '#eef0f1', outline: '#2b3238', size: 10 });
+      }
+
+      // pure-rotation preview at theta
+      var th = state.protractor.theta;
+      var pp = Geom.pointAtAngle(bb, cal, th, Rmm);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(224,123,0,0.95)';
+      ctx.lineWidth = 1.6 * L / z;
+      ctx.setLineDash([4 * L / z, 4 * L / z]);
+      ctx.beginPath();
+      ctx.moveTo(bb.x, bb.y);
+      ctx.lineTo(pp.x, pp.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#e07b00';
+      ctx.beginPath();
+      ctx.arc(pp.x, pp.y, 5 * L / z, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      lp = Geom.pointAtAngle(bb, cal, th, Rmm * 1.05);
+      labels.push({ x: lp.x, y: lp.y, text: fmtTheta(th) + '\u00b0', color: '#ffd08a', outline: '#5b3608' });
+    }
+  }
+
+  function drawMarkers(ctx, o, labels) {
+    var L = o.L, z = o.zoom;
+    for (var i = 0; i < KEYS.length; i++) {
+      var k = KEYS[i], p = state.points[k];
+      if (!p) continue;
+      var col = COLORS[k];
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.5 * L / z;
+      var arm = 7 * L / z;
+      ctx.beginPath();
+      ctx.moveTo(p.x - arm, p.y); ctx.lineTo(p.x + arm, p.y);
+      ctx.moveTo(p.x, p.y - arm); ctx.lineTo(p.x, p.y + arm);
+      ctx.stroke();
+      if (state.selected === k) {
+        ctx.setLineDash([3 * L / z, 3 * L / z]);
+        ctx.lineWidth = 1 * L / z;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 10 * L / z, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.5 * L / z, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      labels.push({ x: p.x, y: p.y, text: LBL2[k], color: col, dx: 9, dy: -8 });
+    }
+  }
+
+  // Labels are drawn in screen space so text stays crisp at any zoom.
+  function drawLabels(ctx, labels, o) {
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (var i = 0; i < labels.length; i++) {
+      var s = labels[i];
+      var sx = s.x * o.zoom + o.tx + (s.dx || 0) * o.L;
+      var sy = s.y * o.zoom + o.ty + (s.dy || 0) * o.L;
+      ctx.font = '600 ' + ((s.size || 12) * o.L).toFixed(1) + 'px system-ui, sans-serif';
+      ctx.strokeStyle = s.outline || 'rgba(0,0,0,0.75)';
+      ctx.lineWidth = 3 * o.L;
+      ctx.strokeText(s.text, sx, sy);
+      ctx.fillStyle = s.color || '#ffffff';
+      ctx.fillText(s.text, sx, sy);
+    }
+    ctx.restore();
+  }
+
+  // 4x loupe inset, follows the cursor while a step is active.
+  function drawLoupe(ctx, o) {
+    if (!state.activeStep || !state.img || !pointer.inside) return;
+    var L = o.L;
+    var size = LOUPE_PX * L;
+    var x0 = o.w - size - 10 * L, y0 = 10 * L;
+    var cx = x0 + size / 2, cy = y0 + size / 2;
+    var imgPt = screenToImage(pointer.x, pointer.y);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, y0, size, size);
+    ctx.clip();
+    ctx.fillStyle = '#1b1d1f';
+    ctx.fillRect(x0, y0, size, size);
+    var lz = o.zoom * LOUPE_ZOOM;
+    ctx.translate(cx, cy);
+    ctx.scale(lz, lz);
+    ctx.translate(-imgPt.x, -imgPt.y);
+    ctx.drawImage(state.img, 0, 0);
+    ctx.restore();
+    // center crosshair + frame + caption
+    ctx.save();
+    var ca = 8 * L;
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 1 * L;
+    ctx.beginPath();
+    ctx.moveTo(cx - ca, cy); ctx.lineTo(cx + ca, cy);
+    ctx.moveTo(cx, cy - ca); ctx.lineTo(cx, cy + ca);
+    ctx.stroke();
+    ctx.strokeStyle = '#888f95';
+    ctx.strokeRect(x0 + 0.5 * L, y0 + 0.5 * L, size - L, size - L);
+    ctx.font = '600 ' + (10 * L) + 'px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(LOUPE_ZOOM + '\u00d7', x0 + size - 3 * L, y0 + size - 3 * L);
+    ctx.restore();
+  }
+
+  // Legend box bottom-left of exported PNG.
+  function drawLegend(ctx, o) {
+    var res = currentResults();
+    var cal = getCal();
+    var lines = [
+      'eSTA photo tool \u00b7 ' + (photoName || 'untitled'),
+      'eSTA ' + (res ? fmt1(res.e) + '\u00b0' : '\u2014') +
+        '    diagonal ' + (res ? fmt1(res.d) + ' mm' : '\u2014'),
+      'setback ' + (res ? fmt1(res.q.setback) + ' mm' : '\u2014') +
+        '    height ' + (res ? fmt1(res.q.height) + ' mm' : '\u2014'),
+      'wheelbase ' + state.wheelbaseMm + ' mm    ' +
+        (cal ? cal.pxPerMm.toFixed(3) + ' px/mm' : '\u2014') +
+        '    roll ' + (cal ? fmt1(cal.rollDeg) + '\u00b0' : '\u2014'),
+      'exported ' + new Date().toLocaleString()
+    ];
+    var fs = Math.max(11, Math.round(o.h * 0.02));
+    var lh = fs * 1.35, pad = fs * 0.6;
+    ctx.save();
+    ctx.font = '600 ' + fs + 'px system-ui, sans-serif';
+    var maxw = 0, i;
+    for (i = 0; i < lines.length; i++) maxw = Math.max(maxw, ctx.measureText(lines[i]).width);
+    var bw = maxw + pad * 2, bh = lines.length * lh + pad;
+    var bx = fs, by = o.h - bh - fs;
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = Math.max(1, fs * 0.08);
+    ctx.beginPath();
+    ctx.rect(bx, by, bw, bh);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1c2126';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (i = 0; i < lines.length; i++) ctx.fillText(lines[i], bx + pad, by + pad * 0.6 + i * lh);
+    ctx.restore();
+  }
+
+  function redraw() {
+    var canvas = el.canvas;
+    if (!canvas || !canvas.getContext) return;
+    var ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    var dpr = window.devicePixelRatio || 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var w = canvas.width / dpr, h = canvas.height / dpr;
+    ctx.fillStyle = '#23262a';
+    ctx.fillRect(0, 0, w, h);
+    if (!state.img) return;
+    drawScene(ctx, {
+      tx: state.view.x, ty: state.view.y, zoom: state.view.zoom,
+      w: w, h: h, image: state.img, legend: false, loupe: true, L: 1
+    });
+  }
+
+  function resize() {
+    var canvas = el.canvas, wrap = el.canvasWrap;
+    if (!canvas || !wrap) return;
+    var dpr = window.devicePixelRatio || 1;
+    var w = Math.max(1, Math.round(wrap.clientWidth * dpr));
+    var h = Math.max(1, Math.round(wrap.clientHeight * dpr));
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    canvas.style.width = (w / dpr) + 'px';
+    canvas.style.height = (h / dpr) + 'px';
+    redraw();
+  }
+
+  // --------------------------------------------------------------- readouts
+  function updateReadouts() {
+    var p = state.points;
+    var cal = null, calErr = null;
+    if (Geom && p.rear && p.front) {
+      try { cal = Geom.calibration(p.rear, p.front, state.wheelbaseMm); }
+      catch (err) { calErr = err.message || String(err); }
+    }
+    var warns = [];
+    if (cal) {
+      var px = Geom.len(Geom.sub(p.front, p.rear));
+      setText('calOut', state.wheelbaseMm + ' mm = ' + fmt1(px) + ' px \u2192 ' +
+        cal.pxPerMm.toFixed(3) + ' px/mm \u00b7 roll ' + fmt1(cal.rollDeg) + '\u00b0');
+    } else {
+      setText('calOut', '\u2014');
+      if (calErr) warns.push(calErr);
+    }
+    var res = currentResults();
+    setText('outE', res ? fmt1(res.e) + '\u00b0' : '\u2014');
+    setText('outD', res ? fmt1(res.d) : '\u2014');
+    setText('outS', res ? fmt1(res.q.setback) : '\u2014');
+    setText('outH', res ? fmt1(res.q.height) : '\u2014');
+    if (res) {
+      if (res.e < 60 || res.e > 90) warns.push('check points');
+      if (res.q.setback < 20) warns.push('saddle forward of BB?');
+    }
+    if (warnExtra) warns.push(warnExtra);
+    setText('warn', warns.join(' \u00b7 '));
+    if (el.btnProtractor) el.btnProtractor.disabled = !(cal && p.bb);
+    updateArcOut(res);
+  }
+
+  function updateArcOut(res) {
+    var txt = '\u2014';
+    if (state.protractor.on && res) {
+      var c = Geom.arcComponents(res.d, state.protractor.theta);
+      txt = 'at ' + fmtTheta(state.protractor.theta) + '\u00b0: setback ' + fmt1(c.setback) +
+        ', height ' + fmt1(c.height) + ' \u00b7 \u0394 vs now: ' +
+        fmtSigned(c.setback - res.q.setback) + ' / ' + fmtSigned(c.height - res.q.height) + ' mm';
+    }
+    setText('arcOut', txt);
+  }
+
+  function updateCursor() {
+    var canvas = el.canvas;
+    if (!canvas) return;
+    var cur = 'default';
+    if (state.img) {
+      if (drag) cur = 'grabbing';
+      else if (state.activeStep) cur = 'crosshair';
+      else cur = 'grab';
+    }
+    canvas.style.cursor = cur;
+  }
+
+  function refresh() {
+    updateReadouts();
+    updateCursor();
+    redraw();
+  }
+
+  // ------------------------------------------------------------- UI syncing
+  function syncStepChips() {
+    for (var i = 0; i < KEYS.length; i++) {
+      var chip = el[CHIP[KEYS[i]]];
+      if (!chip) continue;
+      var on = state.activeStep === KEYS[i];
+      chip.selected = on;
+      if (on) chip.classList.add('on');
+      else chip.classList.remove('on');
+      chip.disabled = !state.img;
+    }
+  }
+
+  function syncPresets() {
+    var host = el.presets;
+    if (!host) return;
+    var chips = host.querySelectorAll('md-filter-chip');
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].selected = Math.abs(state.protractor.theta - Number(chips[i].getAttribute('data-theta'))) < 0.251;
+    }
+  }
+
+  function setTheta(v) {
+    if (!isFinite(v)) return;
+    state.protractor.theta = Math.min(90, Math.max(60, v));
+    if (el.thetaSlider) el.thetaSlider.value = state.protractor.theta;
+    syncPresets();
+    refresh();
+  }
+
+  function buildPresets() {
+    var host = el.presets;
+    if (!host) return;
+    for (var i = 0; i < PRESETS.length; i++) {
+      (function (v) {
+        var chip = document.createElement('md-filter-chip');
+        chip.setAttribute('data-theta', String(v));
+        chip.textContent = v + '\u00b0';
+        chip.addEventListener('click', function () { setTheta(v); });
+        host.appendChild(chip);
+      })(PRESETS[i]);
+    }
+    syncPresets();
+  }
+
+  // -------------------------------------------------------------- photo load
+  function setPhoto(img, name) {
+    state.img = img;
+    photoName = stripExt(name);
+    state.points = { rear: null, front: null, bb: null, saddle: null };
+    state.activeStep = 'rear';
+    state.selected = null;
+    setWarnExtra('');
+    if (el.drop) el.drop.style.display = 'none';
+    setText('checkOut', '');
+    syncStepChips();
+    fitView();
+    refresh();
+  }
+
+  function loadPhotoFile(file) {
+    if (!file) return;
+    if (!file.type || file.type.indexOf('image/') !== 0) {
+      setWarnExtra('Not an image file: ' + file.name);
+      refresh();
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () { setPhoto(img, file.name); };
+      img.onerror = function () {
+        setWarnExtra('Could not decode image: ' + file.name);
+        refresh();
+      };
+      img.src = String(reader.result);
+    };
+    reader.onerror = function () {
+      setWarnExtra('Could not read file: ' + file.name);
+      refresh();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // ------------------------------------------------------------- interactions
+  function hitMarker(sx, sy) {
+    var order = ['saddle', 'bb', 'front', 'rear'];   // topmost drawn last, tested first
+    for (var i = 0; i < order.length; i++) {
+      var p = state.points[order[i]];
+      if (!p) continue;
+      var x = p.x * state.view.zoom + state.view.x;
+      var y = p.y * state.view.zoom + state.view.y;
+      if (Math.hypot(x - sx, y - sy) <= HIT_PX) return order[i];
+    }
+    return null;
+  }
+
+  function canvasPos(e) {
+    var rect = el.canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  function onPointerDown(e) {
+    if (!el.canvas || !state.img) return;
+    var s = canvasPos(e);
+    pointer = { x: s.x, y: s.y, inside: true };
+    var hit = hitMarker(s.x, s.y);
+    if (hit) {
+      state.selected = hit;
+      drag = { mode: 'marker', key: hit };
+    } else if (state.activeStep) {
+      var ip = screenToImage(s.x, s.y);
+      var key = state.activeStep;
+      state.points[key] = { x: ip.x, y: ip.y };
+      state.selected = key;
+      state.activeStep = NEXT[key];
+      setWarnExtra('');
+      drag = { mode: 'marker', key: key };   // allow immediate fine-drag of the fresh point
+      syncStepChips();
+    } else {
+      drag = { mode: 'pan', sx: s.x, sy: s.y, vx: state.view.x, vy: state.view.y };
+    }
+    try { el.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    refresh();
+  }
+
+  function onPointerMove(e) {
+    if (!el.canvas) return;
+    var s = canvasPos(e);
+    pointer = { x: s.x, y: s.y, inside: true };
+    if (drag && drag.mode === 'marker') {
+      var p = state.points[drag.key];
+      if (p) {
+        var ip = screenToImage(s.x, s.y);
+        p.x = ip.x;
+        p.y = ip.y;
+        setWarnExtra('');
+      }
+      refresh();
+      return;
+    }
+    if (drag && drag.mode === 'pan') {
+      state.view.x = drag.vx + (s.x - drag.sx);
+      state.view.y = drag.vy + (s.y - drag.sy);
+      refresh();
+      return;
+    }
+    if (state.activeStep && state.img) refresh();   // loupe follows the cursor
+  }
+
+  function onPointerUp() {
+    if (!drag) return;
+    drag = null;
+    refresh();
+  }
+
+  function onPointerLeave() {
+    pointer.inside = false;
+    refresh();
+  }
+
+  function onWheel(e) {
+    if (!state.img) return;
+    e.preventDefault();
+    var s = canvasPos(e);
+    var before = screenToImage(s.x, s.y);
+    var z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, state.view.zoom * Math.exp(-e.deltaY * 0.001)));
+    state.view.zoom = z;
+    state.view.x = s.x - before.x * z;
+    state.view.y = s.y - before.y * z;
+    refresh();
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape') {
+      if (state.activeStep) {
+        state.activeStep = null;
+        syncStepChips();
+        refresh();
+      }
+      return;
+    }
+    if (!state.selected || !state.points[state.selected] || typingInField()) return;
+    var step = e.shiftKey ? 5 : 1;
+    var dx = 0, dy = 0;
+    if (e.key === 'ArrowLeft') dx = -step;
+    else if (e.key === 'ArrowRight') dx = step;
+    else if (e.key === 'ArrowUp') dy = -step;
+    else if (e.key === 'ArrowDown') dy = step;
+    else return;
+    e.preventDefault();
+    var p = state.points[state.selected];
+    p.x += dx;
+    p.y += dy;
+    setWarnExtra('');
+    refresh();
+  }
+
+  function onStepClick(key) {
+    if (!state.img) return;
+    state.activeStep = (state.activeStep === key) ? null : key;
+    syncStepChips();
+    refresh();
+  }
+
+  function onWheelbaseInput(e) {
+    var v = parseFloat(String(e.target && e.target.value != null ? e.target.value : ''));
+    if (isFinite(v) && v > 0) {
+      state.wheelbaseMm = v;
+      setWarnExtra('');
+    } else {
+      setWarnExtra('wheelbase must be a number > 0');
+    }
+    refresh();
+  }
+
+  // ----------------------------------------------------------- demo self-test
+  function buildDemoCanvas() {
+    var c = document.createElement('canvas');
+    c.width = 1200;
+    c.height = 800;
+    var x = c.getContext('2d');
+    var g;
+    x.fillStyle = '#f4f4f1';
+    x.fillRect(0, 0, 1200, 800);
+    x.strokeStyle = 'rgba(0,0,0,0.07)';
+    x.lineWidth = 1;
+    x.beginPath();
+    for (g = 100; g < 1200; g += 100) { x.moveTo(g, 0); x.lineTo(g, 800); }
+    for (g = 100; g < 800; g += 100) { x.moveTo(0, g); x.lineTo(1200, g); }
+    x.stroke();
+    x.strokeStyle = 'rgba(0,0,0,0.55)';
+    x.lineWidth = 2;
+    x.beginPath();
+    x.moveTo(30, 700);
+    x.lineTo(1170, 700);
+    x.stroke();
+    x.fillStyle = '#222';
+    x.beginPath(); x.arc(100, 700, 6, 0, Math.PI * 2); x.fill();
+    x.beginPath(); x.arc(1100, 700, 6, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = '#d32f2f';
+    x.lineWidth = 3;
+    x.beginPath();
+    x.moveTo(488, 700); x.lineTo(512, 700);
+    x.moveTo(500, 688); x.lineTo(500, 712);
+    x.stroke();
+    x.beginPath(); x.arc(500, 700, 8, 0, Math.PI * 2); x.stroke();
+    x.fillStyle = '#1f9d55';
+    x.beginPath(); x.arc(360, 50, 7, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#666';
+    x.font = '13px system-ui, sans-serif';
+    x.textAlign = 'left';
+    x.textBaseline = 'alphabetic';
+    x.fillText('rear axle (100, 700)', 80, 680);
+    x.textAlign = 'right';
+    x.fillText('front axle (1100, 700)', 1125, 680);
+    x.textAlign = 'center';
+    x.fillText('BB (500, 700)', 500, 735);
+    x.fillText('wheelbase 1000 mm', 800, 690);
+    x.textAlign = 'left';
+    x.fillText('saddle 80 mm point (360, 50)', 375, 55);
+    x.fillText('ground', 40, 692);
+    return c;
+  }
+
+  function demoCheck() {
+    if (!Geom) { setHTML('checkOut', 'Demo check \u2014 geometry.js missing'); return; }
+    try {
+      var cal = Geom.calibration(state.points.rear, state.points.front, state.wheelbaseMm);
+      var e = Geom.eSTA(state.points.saddle, state.points.bb, cal);
+      var d = Geom.distanceMm(state.points.saddle, state.points.bb, cal);
+      var dE = Math.abs(e - EXPECTED_E), dD = Math.abs(d - EXPECTED_D);
+      var okE = dE < 0.1, okD = dD < 0.5;
+      var mark = function (ok) { return ok ? '<b>PASS</b>' : '<b class="fail">FAIL</b>'; };
+      setHTML('checkOut',
+        'Demo check \u2014 eSTA ' + e.toFixed(2) + '\u00b0 vs expected ' + EXPECTED_E.toFixed(3) +
+        '\u00b0 (\u0394 ' + dE.toFixed(2) + '\u00b0) ' + mark(okE) +
+        ' \u00b7 diagonal ' + d.toFixed(1) + ' vs ' + EXPECTED_D.toFixed(2) + ' mm ' + mark(okD));
+    } catch (err) {
+      setHTML('checkOut', 'Demo check failed: ' + (err.message || err));
+    }
+  }
+
+  function runDemo() {
+    setPhoto(buildDemoCanvas(), 'demo');
+    state.wheelbaseMm = 1000;
+    if (el.wheelbaseInput) el.wheelbaseInput.value = '1000';
+    state.points.rear = { x: 100, y: 700 };
+    state.points.front = { x: 1100, y: 700 };
+    state.points.bb = { x: 500, y: 700 };
+    state.points.saddle = { x: 360, y: 50 };
+    state.activeStep = null;
+    state.selected = null;
+    state.protractor.on = true;
+    if (el.btnProtractor) el.btnProtractor.selected = true;
+    demoCheck();
+    setTheta(77.845);
+    syncStepChips();
+    fitView();
+    refresh();
+  }
+
+  // --------------------------------------------------------- export / import
+  function exportPNG() {
+    if (!state.img) {
+      setWarnExtra('Load a photo first');
+      refresh();
+      return;
+    }
+    var img = state.img;
+    var iw = img.naturalWidth || img.width || 0;
+    var ih = img.naturalHeight || img.height || 0;
+    if (!(iw > 0 && ih > 0)) {
+      setWarnExtra('Photo has no size');
+      refresh();
+      return;
+    }
+    var scale = Math.min(1, Math.sqrt(MAX_EXPORT_PX / (iw * ih)));
+    var w = Math.max(1, Math.round(iw * scale));
+    var h = Math.max(1, Math.round(ih * scale));
+    try {
+      var c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      var x = c.getContext('2d');
+      if (!x) throw new Error('no 2d context');
+      x.fillStyle = '#23262a';
+      x.fillRect(0, 0, w, h);
+      drawScene(x, {
+        tx: 0, ty: 0, zoom: scale, w: w, h: h, image: img,
+        legend: true, loupe: false, L: Math.max(1, h / 900)
+      });
+      if (!c.toBlob) throw new Error('canvas.toBlob unavailable');
+      c.toBlob(function (blob) {
+        if (!blob) {
+          setWarnExtra('PNG export failed');
+          refresh();
+          return;
+        }
+        download(blob, safeName(photoName) + '-esta.png');
+      }, 'image/png');
+    } catch (err) {
+      setWarnExtra('PNG export failed: ' + (err.message || err));
+      refresh();
+    }
+  }
+
+  function exportJSON() {
+    if (!state.img) {
+      setWarnExtra('Load a photo first');
+      refresh();
+      return;
+    }
+    var res = currentResults();
+    var p = state.points;
+    var pt = function (q) { return q ? { x: q.x, y: q.y } : null; };
+    var r1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
+    var data = {
+      version: 1,
+      tool: 'esta-photo-tool',
+      photoName: photoName,
+      wheelbaseMm: state.wheelbaseMm,
+      points: { rear: pt(p.rear), front: pt(p.front), bb: pt(p.bb), saddle: pt(p.saddle) },
+      results: {
+        eSTA: res ? r1(res.e) : null,
+        diagonalMm: res ? r1(res.d) : null,
+        setbackMm: res ? r1(res.q.setback) : null,
+        heightMm: res ? r1(res.q.height) : null,
+        rollDeg: res ? r1(res.roll) : null
+      }
+    };
+    var blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
+    download(blob, safeName(photoName) + '-esta.json');
+  }
+
+  function importJSON(text) {
+    var data;
+    try { data = JSON.parse(String(text)); }
+    catch (err) {
+      setWarnExtra('Import failed: not valid JSON');
+      refresh();
+      return;
+    }
+    if (!data || data.tool !== 'esta-photo-tool' || data.version !== 1) {
+      setWarnExtra('Import failed: not an eSTA photo tool v1 file');
+      refresh();
+      return;
+    }
+    if (!state.img) {
+      setWarnExtra('Import: load the matching photo first');
+      refresh();
+      return;
+    }
+    var norm = function (q) {
+      if (!q) return null;
+      var x = Number(q.x), y = Number(q.y);
+      return isFinite(x) && isFinite(y) ? { x: x, y: y } : null;
+    };
+    var src = data.points || {};
+    state.points.rear = norm(src.rear);
+    state.points.front = norm(src.front);
+    state.points.bb = norm(src.bb);
+    state.points.saddle = norm(src.saddle);
+    var wb = Number(data.wheelbaseMm);
+    if (isFinite(wb) && wb > 0) {
+      state.wheelbaseMm = wb;
+      if (el.wheelbaseInput) el.wheelbaseInput.value = String(wb);
+    }
+    state.activeStep = null;
+    state.selected = null;
+    syncStepChips();
+    if (data.photoName && photoName && stripExt(data.photoName) !== photoName) {
+      setWarnExtra('Imported points are for "' + stripExt(data.photoName) +
+        '" but the loaded photo is "' + photoName + '"');
+    } else {
+      setWarnExtra('Imported ' + stripExt(data.photoName || 'session'));
+    }
+    refresh();
+  }
+
+  // ------------------------------------------------------------------- wiring
+  function cacheElements() {
+    var ids = ['app', 'left', 'toolbar', 'sidebar', 'canvas', 'canvasWrap', 'drop',
+               'fileInput', 'importInput', 'btnPhoto', 'btnRear', 'btnFront', 'btnBB',
+               'btnSaddle', 'wheelbaseInput', 'btnProtractor', 'btnDemo', 'btnPng',
+               'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'checkOut',
+               'calOut', 'outE', 'outD', 'outS', 'outH', 'warn'];
+    for (var i = 0; i < ids.length; i++) el[ids[i]] = $(ids[i]);
+  }
+
+  function wireEvents() {
+    if (el.btnPhoto) el.btnPhoto.addEventListener('click', function () {
+      if (el.fileInput) el.fileInput.click();
+    });
+    if (el.fileInput) el.fileInput.addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (f) loadPhotoFile(f);
+    });
+    document.addEventListener('dragover', function (e) { e.preventDefault(); });
+    document.addEventListener('drop', function (e) {
+      e.preventDefault();
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) loadPhotoFile(f);
+    });
+
+    var steps = ['rear', 'front', 'bb', 'saddle'];
+    for (var i = 0; i < steps.length; i++) {
+      (function (key) {
+        var chip = el[CHIP[key]];
+        if (chip) chip.addEventListener('click', function () { onStepClick(key); });
+      })(steps[i]);
+    }
+
+    if (el.wheelbaseInput) {
+      el.wheelbaseInput.addEventListener('input', onWheelbaseInput);
+      el.wheelbaseInput.addEventListener('change', onWheelbaseInput);
+    }
+    if (el.btnProtractor) el.btnProtractor.addEventListener('change', function (e) {
+      state.protractor.on = !!(e.target && e.target.selected);
+      refresh();
+    });
+    if (el.thetaSlider) el.thetaSlider.addEventListener('input', function (e) {
+      setTheta(parseFloat(String(e.target && e.target.value)));
+    });
+    if (el.btnDemo) el.btnDemo.addEventListener('click', runDemo);
+    if (el.btnPng) el.btnPng.addEventListener('click', exportPNG);
+    if (el.btnJson) el.btnJson.addEventListener('click', exportJSON);
+    if (el.btnImport) el.btnImport.addEventListener('click', function () {
+      if (el.importInput) el.importInput.click();
+    });
+    if (el.importInput) el.importInput.addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      var reader = new FileReader();
+      reader.onload = function () { importJSON(String(reader.result)); };
+      reader.onerror = function () {
+        setWarnExtra('Import failed: could not read file');
+        refresh();
+      };
+      reader.readAsText(f);
+    });
+
+    if (el.canvas) {
+      el.canvas.addEventListener('pointerdown', onPointerDown);
+      el.canvas.addEventListener('pointermove', onPointerMove);
+      el.canvas.addEventListener('pointerup', onPointerUp);
+      el.canvas.addEventListener('pointercancel', onPointerUp);
+      el.canvas.addEventListener('pointerleave', onPointerLeave);
+      el.canvas.addEventListener('wheel', onWheel, { passive: false });
+    }
+    window.addEventListener('keydown', onKeyDown);
+  }
+
+  function init() {
+    cacheElements();
+    wireEvents();
+    buildPresets();
+    if (!Geom) setWarnExtra('geometry.js missing \u2014 measurements unavailable');
+    resize();
+    syncStepChips();
+    refresh();
+    if (window.ResizeObserver && el.canvasWrap) {
+      try { new ResizeObserver(function () { resize(); }).observe(el.canvasWrap); }
+      catch (err) { /* window resize fallback below */ }
+    }
+    window.addEventListener('resize', resize);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
