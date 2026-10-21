@@ -10,8 +10,9 @@
   var state = {
     img: null,                                  // HTMLImageElement or canvas
     view: { zoom: 1, x: 0, y: 0 },              // screen = image * zoom + (x, y)
-    points: { rear: null, front: null, bb: null, saddle: null, tip: null },  // image px
-    activeStep: 'rear',                         // 'rear'|'front'|'bb'|'saddle'|'tip'|null
+    points: { rear: null, front: null, bb: null, saddle: null, tip: null,
+              headtube: null, bar: null },      // image px
+    activeStep: 'rear',                         // 'rear'|'front'|'bb'|'saddle'|'tip'|'headtube'|'bar'|null
     selected: null,                             // point key being dragged/nudged
     wheelbaseMm: 1000,
     scaleSource: 'wheelbase',                   // 'wheelbase' | 'diagonal'
@@ -26,11 +27,18 @@
   var pointer = { x: 0, y: 0, inside: false };
   var el = {};                 // cached elements by id
 
-  var KEYS = ['rear', 'front', 'bb', 'saddle', 'tip'];
-  var NEXT = { rear: 'front', front: 'bb', bb: 'saddle', saddle: 'tip', tip: null };
-  var CHIP = { rear: 'btnRear', front: 'btnFront', bb: 'btnBB', saddle: 'btnSaddle', tip: 'btnTip' };
-  var COLORS = { rear: '#3b82f6', front: '#3b82f6', bb: '#dc2626', saddle: '#16a34a', tip: '#ef7d1a' };
-  var LBL2 = { rear: 'RE', front: 'FR', bb: 'BB', saddle: 'SD', tip: 'TIP' };
+  // §13.1: headtube (top center of the head tube, teal) + bar (handlebar
+  // reference point, magenta) are OPTIONAL — every feature keeps working
+  // without them and their readouts show — until placed.
+  var KEYS = ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'];
+  var NEXT = { rear: 'front', front: 'bb', bb: 'saddle', saddle: 'tip',
+               tip: 'headtube', headtube: 'bar', bar: null };
+  var CHIP = { rear: 'btnRear', front: 'btnFront', bb: 'btnBB', saddle: 'btnSaddle',
+               tip: 'btnTip', headtube: 'btnHeadtube', bar: 'btnBar' };
+  var COLORS = { rear: '#3b82f6', front: '#3b82f6', bb: '#dc2626', saddle: '#16a34a',
+                 tip: '#ef7d1a', headtube: '#0d9488', bar: '#c026d3' };
+  var LBL2 = { rear: 'RE', front: 'FR', bb: 'BB', saddle: 'SD', tip: 'TIP',
+               headtube: 'HT', bar: 'HB' };
   var PRESETS = [74, 76, 78, 80, 82];
   var EXPECTED_E = 77.84505830277777;   // demo fixture ground truth (deg)
   var EXPECTED_D = 664.9060083951716;   // demo fixture ground truth (mm)
@@ -202,6 +210,21 @@
     var q = Geom.project(p.tip, p.bb, cal);
     q.dist = Geom.distanceMm(p.tip, p.bb, cal);
     return q;
+  }
+
+  // §13.2: stack/reach of an optional point (headtube/bar) relative to the BB —
+  // the STANDARD vertical/horizontal convention, NOT the round-5 diagonal one
+  // (that applies only to the saddle/tip Height rows). stack = projection of
+  // (point − BB) onto the calibrated frame-up vector (mm, vertical above the
+  // BB); reach = forward projection = −Geom.project(...).setback (mm, forward
+  // of the BB vertical plane, signed: negative = below / behind the plane).
+  // Both come from the calibrated up/forward vectors, so they are rotation
+  // invariant. Null until the point (and a calibration + BB) exist.
+  function stackReachResults(key) {
+    var cal = getCal(), p = state.points;
+    if (!cal || !p.bb || !p[key]) return null;
+    var q = Geom.project(p[key], p.bb, cal);
+    return { stack: q.height, reach: -q.setback };
   }
 
   // §10.2 model (level-saddle translation): changing eSTA on the same bike
@@ -575,6 +598,13 @@
     if (tq) lines.splice(3, 0,
       'tip setback ' + (tq.setback < 0 ? fmt1(-tq.setback) + ' mm ahead' : fmt1(tq.setback) + ' mm') +
       '    tip height ' + fmt1(tq.dist) + ' mm');
+    // §13.4: head tube / handlebar stack+reach rows when those points are placed
+    var li = 3 + (tq ? 1 : 0), sr = stackReachResults('headtube');
+    if (sr) lines.splice(li++, 0,
+      'head tube stack ' + fmt1(sr.stack) + ' mm    reach ' + fmt1(sr.reach) + ' mm');
+    sr = stackReachResults('bar');
+    if (sr) lines.splice(li++, 0,
+      'handlebar stack ' + fmt1(sr.stack) + ' mm    reach ' + fmt1(sr.reach) + ' mm');
     var fs = Math.max(11, Math.round(o.h * 0.02));
     var lh = fs * 1.35, pad = fs * 0.6;
     ctx.save();
@@ -658,6 +688,19 @@
     setText('outTipS', tq ? fmt1(tq.setback < 0 ? -tq.setback : tq.setback) : '\u2014');
     setText('outTipSUnit', tq && tq.setback < 0 ? 'mm ahead' : 'mm');
     setText('outTipH', tq ? fmt1(tq.dist) : '\u2014');
+    // §13.2: head tube / handlebar stack & reach vs the BB (vertical/horizontal
+    // convention — NOT the round-5 diagonal). Both optional: — until placed.
+    var ht = stackReachResults('headtube'), hb = stackReachResults('bar');
+    setText('outHT', 'Head tube: ' + (ht
+      ? 'stack ' + fmt1(ht.stack) + ' \u00b7 reach ' + fmt1(ht.reach) + ' mm'
+      : 'stack \u2014 \u00b7 reach \u2014 mm'));
+    setText('outBar', 'Handlebar: ' + (hb
+      ? 'stack ' + fmt1(hb.stack) + ' \u00b7 reach ' + fmt1(hb.reach) + ' mm'
+      : 'stack \u2014 \u00b7 reach \u2014 mm'));
+    setText('outBarVsHT', ht && hb
+      ? 'Bar vs head tube: ' + fmtSigned(hb.reach - ht.reach) + ' reach / ' +
+        fmtSigned(hb.stack - ht.stack) + ' stack'
+      : '');
     if (res) {
       if (res.e < 60 || res.e > 90) warns.push('check points');
       if (res.q.setback < 20) warns.push('saddle forward of BB?');
@@ -734,6 +777,14 @@
       else chip.classList.remove('on');
       chip.disabled = !state.img;
     }
+    // §13.3: the tool menu highlights the same active tool as the chips
+    if (el.toolMenu) {
+      var items = el.toolMenu.querySelectorAll('[data-step]');
+      for (i = 0; i < items.length; i++) {
+        if (state.activeStep === items[i].getAttribute('data-step')) items[i].classList.add('on');
+        else items[i].classList.remove('on');
+      }
+    }
   }
 
   function syncPresets() {
@@ -778,7 +829,8 @@
     state.img = img;
     photoName = stripExt(name);
     levelSnap = null;                    // a new photo invalidates the rotation undo
-    state.points = { rear: null, front: null, bb: null, saddle: null, tip: null };
+    state.points = { rear: null, front: null, bb: null, saddle: null, tip: null,
+                     headtube: null, bar: null };
     state.activeStep = 'rear';
     state.selected = null;
     setWarnExtra('');
@@ -880,7 +932,8 @@
 
   // ------------------------------------------------------------- interactions
   function hitMarker(sx, sy) {
-    var order = ['tip', 'saddle', 'bb', 'front', 'rear'];   // topmost drawn last, tested first
+    // §13.1: bar/headtube are drawn last (KEYS order) -> topmost -> tested first
+    var order = ['bar', 'headtube', 'tip', 'saddle', 'bb', 'front', 'rear'];   // topmost drawn last, tested first
     for (var i = 0; i < order.length; i++) {
       var p = state.points[order[i]];
       if (!p) continue;
@@ -898,6 +951,7 @@
 
   function onPointerDown(e) {
     if (!el.canvas || !state.img) return;
+    if (e.button !== 0) return;   // §13.3: right/middle buttons never mark/pan (contextmenu owns the right one)
     var s = canvasPos(e);
     pointer = { x: s.x, y: s.y, inside: true };
     var hit = hitMarker(s.x, s.y);
@@ -969,6 +1023,9 @@
 
   function onKeyDown(e) {
     if (e.key === 'Escape') {
+      // §13.3: with the tool menu open, Escape closes ONLY the menu — the
+      // active marking tool is left unchanged.
+      if (toolMenuOpen()) { closeToolMenu(); return; }
       if (state.activeStep) {
         state.activeStep = null;
         syncStepChips();
@@ -997,6 +1054,35 @@
     state.activeStep = (state.activeStep === key) ? null : key;
     syncStepChips();
     refresh();
+  }
+
+  // ------------------------------------------------ §13.3 right-click tool menu
+  // Small absolutely-positioned list inside #canvasWrap, opened by the canvas'
+  // contextmenu event at the cursor. Selecting an item is identical to
+  // clicking the toolbar chip (same onStepClick state); closes on selection,
+  // Escape, or a pointerdown anywhere outside the menu.
+  function toolMenuOpen() { return !!(el.toolMenu && !el.toolMenu.hidden); }
+
+  function closeToolMenu() {
+    if (el.toolMenu) el.toolMenu.hidden = true;
+  }
+
+  function openToolMenu(sx, sy) {
+    if (!el.toolMenu || !el.canvasWrap) return;
+    el.toolMenu.hidden = false;
+    var wrap = el.canvasWrap.getBoundingClientRect();
+    var mw = el.toolMenu.offsetWidth, mh = el.toolMenu.offsetHeight;
+    var x = Math.max(2, Math.min(sx, wrap.width - mw - 4));
+    var y = Math.max(2, Math.min(sy, wrap.height - mh - 4));
+    el.toolMenu.style.left = x + 'px';
+    el.toolMenu.style.top = y + 'px';
+  }
+
+  function onContextMenu(e) {
+    if (!el.canvas) return;
+    e.preventDefault();
+    var rect = el.canvasWrap.getBoundingClientRect();
+    openToolMenu(e.clientX - rect.left, e.clientY - rect.top);
   }
 
   function onWheelbaseInput(e) {
@@ -1060,6 +1146,10 @@
     x.beginPath(); x.arc(360, 50, 7, 0, Math.PI * 2); x.fill();
     x.fillStyle = '#ef7d1a';
     x.beginPath(); x.arc(410, 60, 7, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#0d9488';   // §13.1: head tube fixture dot (teal)
+    x.beginPath(); x.arc(880, 160, 7, 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#c026d3';   // §13.1: handlebar fixture dot (magenta)
+    x.beginPath(); x.arc(970, 90, 7, 0, Math.PI * 2); x.fill();
     x.fillStyle = '#666';
     x.font = '13px ' + FONT;
     x.textAlign = 'left';
@@ -1074,6 +1164,10 @@
     x.fillText('saddle 80 mm point (360, 50)', 375, 55);
     x.fillStyle = '#b35c00';
     x.fillText('saddle tip (410, 60)', 422, 82);
+    x.fillStyle = '#0d9488';   // §13.1: head tube fixture label
+    x.fillText('head tube (880, 160)', 895, 185);
+    x.fillStyle = '#c026d3';   // §13.1: handlebar fixture label
+    x.fillText('handlebar (970, 90)', 855, 120);
     x.fillStyle = '#666';
     x.fillText('ground', 40, 692);
     return c;
@@ -1138,6 +1232,10 @@
     state.points.bb = { x: 500, y: 700 };
     state.points.saddle = { x: 360, y: 50 };
     state.points.tip = { x: 410, y: 60 };
+    // §13.1 demo fixture: head tube (880,160) -> stack 540.0 / reach 380.0;
+    // handlebar (970,90) -> stack 610.0 / reach 470.0 (BB (500,700), 1 px = 1 mm)
+    state.points.headtube = { x: 880, y: 160 };
+    state.points.bar = { x: 970, y: 90 };
     state.activeStep = null;
     state.selected = null;
     state.protractor.on = true;
@@ -1202,11 +1300,12 @@
     }
     var res = currentResults();
     var tq = tipResults();
+    var ht = stackReachResults('headtube'), hb = stackReachResults('bar');
     var p = state.points;
     var pt = function (q) { return q ? { x: q.x, y: q.y } : null; };
     var r1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
     var data = {
-      version: 4,
+      version: 5,
       tool: 'esta-photo-tool',
       photoName: photoName,
       wheelbaseMm: state.wheelbaseMm,
@@ -1215,7 +1314,8 @@
         diagonalMm: state.diagonalMm > 0 ? state.diagonalMm : null
       },
       points: { rear: pt(p.rear), front: pt(p.front), bb: pt(p.bb),
-                saddle: pt(p.saddle), tip: pt(p.tip) },
+                saddle: pt(p.saddle), tip: pt(p.tip),
+                headtube: pt(p.headtube), bar: pt(p.bar) },
       results: {
         eSTA: res ? r1(res.e) : null,
         diagonalMm: res ? r1(res.d) : null,
@@ -1223,7 +1323,11 @@
         heightMm: res ? r1(res.d) : null,
         rollDeg: res ? r1(res.roll) : null,
         tipSetbackMm: tq ? r1(tq.setback) : null,
-        tipHeightMm: tq ? r1(tq.dist) : null
+        tipHeightMm: tq ? r1(tq.dist) : null,
+        headtubeStackMm: ht ? r1(ht.stack) : null,   // §13.4 (v5)
+        headtubeReachMm: ht ? r1(ht.reach) : null,
+        barStackMm: hb ? r1(hb.stack) : null,
+        barReachMm: hb ? r1(hb.reach) : null
       }
     };
     var blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
@@ -1239,8 +1343,9 @@
       return;
     }
     if (!data || data.tool !== 'esta-photo-tool' ||
-        (data.version !== 1 && data.version !== 2 && data.version !== 3 && data.version !== 4)) {
-      setWarnExtra('Import failed: not an eSTA photo tool v1/v2/v3/v4 file');
+        (data.version !== 1 && data.version !== 2 && data.version !== 3 &&
+         data.version !== 4 && data.version !== 5)) {
+      setWarnExtra('Import failed: not an eSTA photo tool v1/v2/v3/v4/v5 file');
       refresh();
       return;
     }
@@ -1260,6 +1365,8 @@
     state.points.bb = norm(src.bb);
     state.points.saddle = norm(src.saddle);
     state.points.tip = norm(src.tip);   // absent (v1/v2 files) => null
+    state.points.headtube = norm(src.headtube);   // absent (pre-v5 files) => null
+    state.points.bar = norm(src.bar);
     var wb = Number(data.wheelbaseMm);
     if (isFinite(wb) && wb > 0) {
       state.wheelbaseMm = wb;
@@ -1288,12 +1395,13 @@
   function cacheElements() {
     var ids = ['app', 'left', 'toolbar', 'sidebar', 'canvas', 'canvasWrap', 'drop',
                'fileInput', 'importInput', 'btnPhoto', 'btnRear', 'btnFront', 'btnBB',
-               'btnSaddle', 'btnTip', 'btnScaleWheelbase', 'btnScaleDiagonal', 'wheelbaseInput',
+               'btnSaddle', 'btnTip', 'btnHeadtube', 'btnBar', 'toolMenu',
+               'btnScaleWheelbase', 'btnScaleDiagonal', 'wheelbaseInput',
                'diagonalInput', 'crossCheck', 'btnProtractor', 'btnLevel', 'btnResetRot',
                'btnDemo', 'btnPng',
                'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'ghostOut', 'checkOut',
                'calOut', 'outE', 'outD', 'outS', 'outH', 'outTipS', 'outTipSUnit',
-               'outTipH', 'warn'];
+               'outTipH', 'outHT', 'outBar', 'outBarVsHT', 'warn'];
     for (var i = 0; i < ids.length; i++) el[ids[i]] = $(ids[i]);
   }
 
@@ -1319,6 +1427,24 @@
         if (chip) chip.addEventListener('click', function () { onStepClick(key); });
       })(KEYS[i]);
     }
+
+    // §13.3: right-click tool menu — items behave exactly like the toolbar
+    // chips; the menu closes on selection and on any outside pointerdown.
+    if (el.toolMenu) {
+      var menuItems = el.toolMenu.querySelectorAll('[data-step]');
+      for (i = 0; i < menuItems.length; i++) {
+        (function (item) {
+          item.addEventListener('click', function () {
+            closeToolMenu();
+            onStepClick(item.getAttribute('data-step'));
+          });
+        })(menuItems[i]);
+      }
+    }
+    if (el.canvas) el.canvas.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('pointerdown', function (e) {
+      if (toolMenuOpen() && !(el.toolMenu && el.toolMenu.contains(e.target))) closeToolMenu();
+    }, true);
 
     if (el.wheelbaseInput) {
       el.wheelbaseInput.addEventListener('input', onWheelbaseInput);

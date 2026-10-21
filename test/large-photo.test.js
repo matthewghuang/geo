@@ -273,8 +273,8 @@ async function heapMB(page, cdp) {
     }
     done('json-export');
     if (j) {
-      check('json-export: version===4 && tool===esta-photo-tool + v4 JSON contract',
-        j.version === 4 && j.tool === 'esta-photo-tool' &&
+      check('json-export: version===5 && tool===esta-photo-tool + v5 JSON contract',
+        j.version === 5 && j.tool === 'esta-photo-tool' &&
         typeof j.photoName === 'string' && Number.isFinite(j.wheelbaseMm) && j.wheelbaseMm > 0 &&
         !!j.calibration && (j.calibration.source === 'wheelbase' || j.calibration.source === 'diagonal') &&
         (j.calibration.diagonalMm === null || Number.isFinite(j.calibration.diagonalMm)) &&
@@ -282,11 +282,17 @@ async function heapMB(page, cdp) {
           Number.isFinite(j.points[k].x) && Number.isFinite(j.points[k].y)) &&
         'tip' in j.points && (j.points.tip === null ||
           (Number.isFinite(j.points.tip.x) && Number.isFinite(j.points.tip.y))) &&
+        'headtube' in j.points && (j.points.headtube === null ||
+          (Number.isFinite(j.points.headtube.x) && Number.isFinite(j.points.headtube.y))) &&
+        'bar' in j.points && (j.points.bar === null ||
+          (Number.isFinite(j.points.bar.x) && Number.isFinite(j.points.bar.y))) &&
         j.results && ['eSTA', 'diagonalMm', 'setbackMm', 'heightMm', 'rollDeg']
           .every(k => Number.isFinite(j.results[k])) &&
         'tipSetbackMm' in j.results && 'tipHeightMm' in j.results &&
         (j.results.tipSetbackMm === null || Number.isFinite(j.results.tipSetbackMm)) &&
         (j.results.tipHeightMm === null || Number.isFinite(j.results.tipHeightMm)) &&
+        ['headtubeStackMm', 'headtubeReachMm', 'barStackMm', 'barReachMm']   // §13.4 (v5)
+          .every(k => k in j.results && (j.results[k] === null || Number.isFinite(j.results[k]))) &&
         !('photo' in j) && !('photoData' in j) && !('image' in j) && !('dataUrl' in j),
         JSON.stringify({ version: j.version, tool: j.tool, photoName: j.photoName,
           wheelbaseMm: j.wheelbaseMm, calibration: j.calibration }));

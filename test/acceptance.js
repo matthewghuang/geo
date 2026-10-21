@@ -252,7 +252,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // ---- (f) EXPORT JSON (demo scene, wheelbase 1000)
   const js = await exportJSONTo(page, DEMO_JSON);
-  check('f. json version===4 && tool ok', js.version === 4 && js.tool === 'esta-photo-tool',
+  check('f. json version===5 && tool ok', js.version === 5 && js.tool === 'esta-photo-tool',
     JSON.stringify({ version: js.version, tool: js.tool }));
   check('f. calibration block: wheelbase source, diagonalMm null',
     !!js.calibration && js.calibration.source === 'wheelbase' && js.calibration.diagonalMm === null,
@@ -271,6 +271,17 @@ async function solveViewTransform(page, rect, probeJson, label) {
     Math.abs(r.tipHeightMm - 646.3) <= 0.15,
     JSON.stringify({ heightMm: r.heightMm, diagonalMm: r.diagonalMm,
       tipSetbackMm: r.tipSetbackMm, tipHeightMm: r.tipHeightMm }));
+  // §13.4 (v5): head tube / handlebar points + stack/reach results
+  check('f. v5 points: headtube (880,160) + bar (970,90) (tol .5 px)',
+    js.points.headtube && js.points.bar &&
+    Math.hypot(js.points.headtube.x - 880, js.points.headtube.y - 160) < 0.5 &&
+    Math.hypot(js.points.bar.x - 970, js.points.bar.y - 90) < 0.5,
+    JSON.stringify({ headtube: js.points.headtube, bar: js.points.bar }));
+  check('f. v5 results: headtubeStackMm 540.0 / headtubeReachMm 380.0 / barStackMm 610.0 / barReachMm 470.0 (tol .15)',
+    Math.abs(r.headtubeStackMm - 540.0) <= 0.15 && Math.abs(r.headtubeReachMm - 380.0) <= 0.15 &&
+    Math.abs(r.barStackMm - 610.0) <= 0.15 && Math.abs(r.barReachMm - 470.0) <= 0.15,
+    JSON.stringify({ headtubeStackMm: r.headtubeStackMm, headtubeReachMm: r.headtubeReachMm,
+      barStackMm: r.barStackMm, barReachMm: r.barReachMm }));
 
   // ---- (g) EXPORT PNG
   {
@@ -928,8 +939,8 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // p6: JSON export in diagonal mode carries the calibration block
   const jsp = await exportJSONTo(page, '/tmp/esta-diag-export.json');
-  check('p. export v4: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
-    jsp.version === 4 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
+  check('p. export v5: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
+    jsp.version === 5 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
     jsp.calibration.diagonalMm === 664.9 && jsp.wheelbaseMm === 1000,
     JSON.stringify({ version: jsp.version, calibration: jsp.calibration, wheelbaseMm: jsp.wheelbaseMm }));
 
@@ -1087,10 +1098,10 @@ async function solveViewTransform(page, rect, probeJson, label) {
     Math.abs(num(tipRestored.h) - 646.3) < 0.15,
     JSON.stringify({ tip: Er4.points.tip, readout: tipRestored }));
 
-  // r4: JSON v4 round-trip carries points.tip + results.tipSetbackMm/tipHeightMm
+  // r4: JSON v5 round-trip carries points.tip + results.tipSetbackMm/tipHeightMm
   const jr = await exportJSONTo(page, '/tmp/esta-r-roundtrip.json');
-  check('r. export: version 4, points.tip (410,60 tol 1.5), results.tipSetbackMm ~90.0 / tipHeightMm ~646.3 (tol .15)',
-    jr.version === 4 && jr.points.tip && Number.isFinite(jr.points.tip.x) &&
+  check('r. export: version 5, points.tip (410,60 tol 1.5), results.tipSetbackMm ~90.0 / tipHeightMm ~646.3 (tol .15)',
+    jr.version === 5 && jr.points.tip && Number.isFinite(jr.points.tip.x) &&
     Math.abs(jr.points.tip.x - 410) < 1.5 && Math.abs(jr.points.tip.y - 60) < 1.5 &&
     Math.abs(jr.results.tipSetbackMm - 90.0) < 0.15 &&
     Math.abs(jr.results.tipHeightMm - 646.3) < 0.15,
@@ -1105,7 +1116,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const rtR = await readTip();
   const rtE = num(await page.textContent('#outE'));
   const rtWarn = await page.textContent('#warn');
-  check('r. v4 import round-trip: tip readouts 90.0/646.3 restored (tol .05), eSTA intact, warn clean',
+  check('r. v5 import round-trip: tip readouts 90.0/646.3 restored (tol .05), eSTA intact, warn clean',
     Math.abs(num(rtR.s) - 90.0) < 0.05 && Math.abs(num(rtR.h) - 646.3) < 0.05 &&
     Math.abs(rtE - 77.8) < 0.05 && !BAD_WARN.test(rtWarn),
     JSON.stringify({ tip: rtR, e: rtE, warn: rtWarn }));
@@ -1270,13 +1281,21 @@ async function solveViewTransform(page, rect, probeJson, label) {
     JSON.stringify({ before: g74.hook, after: g5.hook, offX, offY, hdx, hdy }));
   await dragTipTo(410, 60);              // restore the demo fixture tip
 
-  // s6: tip missing -> ghost off + the hint text (v2 import drops points.tip)
+  // s6: tip missing -> ghost off + the hint text (v2 import drops points.tip);
+  // §13.1/§13.5: the same pre-v5 file also has no headtube/bar -> their
+  // stack/reach readouts must be back to em-dash.
   const JDem = await exportJSONTo(page, '/tmp/esta-s-demo.json');
   const JNoTip = Object.assign({}, JDem, { version: 2 });
   delete JNoTip.points.tip;
+  delete JNoTip.points.headtube;
+  delete JNoTip.points.bar;
   JNoTip.results = Object.assign({}, JDem.results);
   delete JNoTip.results.tipSetbackMm;
   delete JNoTip.results.tipHeightMm;
+  delete JNoTip.results.headtubeStackMm;
+  delete JNoTip.results.headtubeReachMm;
+  delete JNoTip.results.barStackMm;
+  delete JNoTip.results.barReachMm;
   fs.writeFileSync('/tmp/esta-s-v2.json', JSON.stringify(JNoTip, null, 2));
   await page.setInputFiles('#importInput', '/tmp/esta-s-v2.json');
   await page.waitForTimeout(250);
@@ -1286,6 +1305,14 @@ async function solveViewTransform(page, rect, probeJson, label) {
     gNoTip.hook === null && gNoTip.raw === 'Place the saddle tip to enable the ghost saddle.' &&
     gNoTip.protractorOn === true && tipGone === '\u2014',
     JSON.stringify({ hook: gNoTip.hook, raw: gNoTip.raw, on: gNoTip.protractorOn, tip: tipGone }));
+  const sGone = await page.evaluate(() => ({
+    ht: document.getElementById('outHT').textContent,
+    bar: document.getElementById('outBar').textContent,
+    delta: document.getElementById('outBarVsHT').textContent }));
+  check('s. headtube/bar missing (v2 import): stack/reach readouts em-dash, delta line empty',
+    sGone.ht === 'Head tube: stack \u2014 \u00b7 reach \u2014 mm' &&
+    sGone.bar === 'Handlebar: stack \u2014 \u00b7 reach \u2014 mm' && sGone.delta === '',
+    JSON.stringify(sGone));
   await page.click('#btnDemo');          // restore the full demo scene
   await page.waitForTimeout(200);
 
@@ -1465,6 +1492,248 @@ async function solveViewTransform(page, rect, probeJson, label) {
   check('t. ghost side profile: perpendicular violet extent at the ghost 80 mm point inside 25-55 mm (old footprint 58.15 mm)',
     ext.extentMm >= 25 && ext.extentMm <= 55,
     'extent=' + ext.extentMm.toFixed(2) + ' mm ' + JSON.stringify(ext));
+
+  // ---- (u) ROUND-7: head tube + handlebar stack/reach + right-click tool menu (§13)
+  // Demo fixture: rear (100,700) / front (1100,700) / BB (500,700) at wheelbase
+  // 1000 mm -> 1 px = 1 mm, up = (0,-1). Head tube (880,160) -> stack 540.0 /
+  // reach 380.0; handlebar (970,90) -> stack 610.0 / reach 470.0; bar-vs-HT
+  // delta +90.0 reach / +70.0 stack.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  const readHB = () => page.evaluate(() => ({
+    ht: document.getElementById('outHT').textContent,
+    bar: document.getElementById('outBar').textContent,
+    delta: document.getElementById('outBarVsHT').textContent }));
+  const hb0 = await readHB();
+  check('u. demo: #outHT "Head tube: stack 540.0 · reach 380.0 mm"',
+    hb0.ht === 'Head tube: stack 540.0 \u00b7 reach 380.0 mm', hb0.ht);
+  check('u. demo: #outBar "Handlebar: stack 610.0 · reach 470.0 mm"',
+    hb0.bar === 'Handlebar: stack 610.0 \u00b7 reach 470.0 mm', hb0.bar);
+  check('u. demo: #outBarVsHT "+90.0 reach / +70.0 stack"',
+    hb0.delta === 'Bar vs head tube: +90.0 reach / +70.0 stack', hb0.delta);
+
+  // u1: solve the demo view transform (probe clicks), then restore the demo
+  const rectU = await getRect(page);
+  const Tu = await solveViewTransform(page, rectU, '/tmp/esta-probe-u0.json', 'demo (u)');
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+
+  // u2: v5 JSON export carries the new points + stack/reach results, and a
+  // v5 import round-trips them
+  const ju = await exportJSONTo(page, '/tmp/esta-u-v5.json');
+  check('u. export v5: points.headtube (880,160 tol .5 px) + points.bar (970,90 tol .5 px)',
+    ju.version === 5 && ju.points.headtube && ju.points.bar &&
+    Math.hypot(ju.points.headtube.x - 880, ju.points.headtube.y - 160) < 0.5 &&
+    Math.hypot(ju.points.bar.x - 970, ju.points.bar.y - 90) < 0.5,
+    JSON.stringify({ version: ju.version, headtube: ju.points.headtube, bar: ju.points.bar }));
+  check('u. export v5: results.headtubeStackMm 540.0 / headtubeReachMm 380.0 / barStackMm 610.0 / barReachMm 470.0 (tol .15)',
+    Math.abs(ju.results.headtubeStackMm - 540.0) <= 0.15 &&
+    Math.abs(ju.results.headtubeReachMm - 380.0) <= 0.15 &&
+    Math.abs(ju.results.barStackMm - 610.0) <= 0.15 &&
+    Math.abs(ju.results.barReachMm - 470.0) <= 0.15,
+    JSON.stringify({ headtubeStackMm: ju.results.headtubeStackMm,
+      headtubeReachMm: ju.results.headtubeReachMm,
+      barStackMm: ju.results.barStackMm, barReachMm: ju.results.barReachMm }));
+  await page.setInputFiles('#importInput', '/tmp/esta-u-v5.json');
+  await page.waitForTimeout(250);
+  const uRt = await readHB();
+  check('u. v5 import round-trip: head tube / handlebar stack+reach readouts restored (tol .15)',
+    /stack 540\.0/.test(uRt.ht) && /reach 380\.0/.test(uRt.ht) &&
+    /stack 610\.0/.test(uRt.bar) && /reach 470\.0/.test(uRt.bar) &&
+    uRt.delta === 'Bar vs head tube: +90.0 reach / +70.0 stack',
+    JSON.stringify(uRt));
+
+  // u3: v4 import (no headtube/bar anywhere) -> both readouts back to em-dash,
+  // delta line empty, every other check still green
+  const V4U = Object.assign({}, ju, { version: 4, points: Object.assign({}, ju.points) });
+  delete V4U.points.headtube;
+  delete V4U.points.bar;
+  V4U.results = Object.assign({}, ju.results);
+  delete V4U.results.headtubeStackMm;
+  delete V4U.results.headtubeReachMm;
+  delete V4U.results.barStackMm;
+  delete V4U.results.barReachMm;
+  fs.writeFileSync('/tmp/esta-u-v4.json', JSON.stringify(V4U, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-u-v4.json');
+  await page.waitForTimeout(250);
+  const u4 = await readHB();
+  const u4E = num(await page.textContent('#outE'));
+  const u4Warn = await page.textContent('#warn');
+  check('u. v4 import (no headtube/bar): stack/reach readouts em-dash, delta line empty, eSTA intact, no failure text',
+    u4.ht === 'Head tube: stack \u2014 \u00b7 reach \u2014 mm' &&
+    u4.bar === 'Handlebar: stack \u2014 \u00b7 reach \u2014 mm' && u4.delta === '' &&
+    Math.abs(u4E - 77.8) < 0.05 && !/failed|invalid/i.test(u4Warn),
+    JSON.stringify({ ht: u4.ht, bar: u4.bar, delta: u4.delta, e: u4E, warn: u4Warn }));
+  await page.click('#btnDemo');          // restore the full demo scene
+  await page.waitForTimeout(200);
+
+  // u4: LEFT-FACING (horizontally mirrored) demo — orientedCal's up-folding
+  // must reproduce the right-facing values exactly (raw image x/y math fails
+  // here: image x now measures REARWARD, so reach would flip sign)
+  const MIR = Object.assign({}, ju, {
+    points: Object.assign({}, ju.points, {
+      rear: { x: 1100, y: 700 }, front: { x: 100, y: 700 }, bb: { x: 700, y: 700 },
+      saddle: { x: 840, y: 50 }, tip: { x: 790, y: 60 },
+      headtube: { x: 320, y: 160 }, bar: { x: 230, y: 90 } }) });
+  fs.writeFileSync('/tmp/esta-u-mirror.json', JSON.stringify(MIR, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-u-mirror.json');
+  await page.waitForTimeout(250);
+  const uM = await readHB();
+  const uMRoll = rollOf(await page.textContent('#calOut'));
+  check('u. left-facing mirrored demo: HT 540.0/380.0, bar 610.0/470.0, deltas +90.0/+70.0 (tol .15), roll ~0',
+    /stack 540\.0/.test(uM.ht) && /reach 380\.0/.test(uM.ht) &&
+    /stack 610\.0/.test(uM.bar) && /reach 470\.0/.test(uM.bar) &&
+    uM.delta === 'Bar vs head tube: +90.0 reach / +70.0 stack' && Math.abs(uMRoll) < 0.05,
+    JSON.stringify({ readouts: uM, roll: uMRoll }));
+  await page.click('#btnDemo');          // restore the full demo scene
+  await page.waitForTimeout(200);
+
+  // u5: dragging the head tube marker updates the stack/reach readouts live
+  // (880,160)->(920,220): stack 540->480, reach 380->420; deltas +50.0/+130.0
+  const htScreen = { x: 880 * Tu.z + Tu.tx + rectU.x, y: 160 * Tu.z + Tu.ty + rectU.y };
+  const htDrop = { x: 920 * Tu.z + Tu.tx + rectU.x, y: 220 * Tu.z + Tu.ty + rectU.y };
+  await page.mouse.move(htScreen.x, htScreen.y);
+  await page.mouse.down();
+  await page.mouse.move(htScreen.x + (htDrop.x - htScreen.x) / 3, htScreen.y + (htDrop.y - htScreen.y) / 3);
+  await page.mouse.move(htScreen.x + (htDrop.x - htScreen.x) * 2 / 3, htScreen.y + (htDrop.y - htScreen.y) * 2 / 3);
+  await page.mouse.move(htDrop.x, htDrop.y);
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const Eht = await exportJSONTo(page, '/tmp/esta-u-ht-drag.json');
+  const htDragged = await readHB();
+  check('u. drag head tube -> image (920,220) tol 1.5 px: readouts live to stack 480.0 / reach 420.0, deltas +50.0 reach / +130.0 stack',
+    Eht.points.headtube && Math.hypot(Eht.points.headtube.x - 920, Eht.points.headtube.y - 220) < 1.5 &&
+    /stack 480\.0/.test(htDragged.ht) && /reach 420\.0/.test(htDragged.ht) &&
+    htDragged.delta === 'Bar vs head tube: +50.0 reach / +130.0 stack',
+    JSON.stringify({ pt: Eht.points.headtube, readout: htDragged }));
+  await page.mouse.move(htDrop.x, htDrop.y);
+  await page.mouse.down();
+  await page.mouse.move(htScreen.x + (htDrop.x - htScreen.x) / 3, htScreen.y + (htDrop.y - htScreen.y) / 3);
+  await page.mouse.move(htScreen.x, htScreen.y);
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  const htBack = await readHB();
+  check('u. drag head tube back to (880,160): stack 540.0 / reach 380.0 restored (tol .15)',
+    /stack 540\.0/.test(htBack.ht) && /reach 380\.0/.test(htBack.ht), JSON.stringify(htBack));
+
+  // u6: ROTATION INVARIANCE — stack/reach are measured on the calibrated
+  // up/forward vectors, so rotating the scene about the image center must
+  // NOT change them (round-6 rotateScene hook; reset afterwards)
+  await page.evaluate(() => window.rotateScene(3));
+  await page.waitForTimeout(150);
+  const uRot = await readHB();
+  check('u. rotateScene(3): HT/bar stack & reach unchanged — 540.0/380.0, 610.0/470.0 (tol .15), delta unchanged',
+    /stack 540\.0/.test(uRot.ht) && /reach 380\.0/.test(uRot.ht) &&
+    /stack 610\.0/.test(uRot.bar) && /reach 470\.0/.test(uRot.bar) &&
+    uRot.delta === 'Bar vs head tube: +90.0 reach / +70.0 stack',
+    JSON.stringify(uRot));
+  await page.evaluate(() => window.rotateScene(-3));   // reset the rotation
+  await page.waitForTimeout(150);
+  const uRotBack = await readHB();
+  check('u. rotateScene(-3) reset: stack/reach still 540.0/380.0 and 610.0/470.0 (tol .15)',
+    /stack 540\.0/.test(uRotBack.ht) && /reach 380\.0/.test(uRotBack.ht) &&
+    /stack 610\.0/.test(uRotBack.bar) && /reach 470\.0/.test(uRotBack.bar),
+    JSON.stringify(uRotBack));
+
+  // u7: RIGHT-CLICK TOOL MENU — opens at the cursor with all 7 tools,
+  // highlights the active one, never marks/pans, Escape closes ONLY the menu,
+  // and selecting "Head tube" works exactly like the toolbar chip
+  await page.click('#btnSaddle');               // an active tool, for the Escape check
+  await page.waitForTimeout(100);
+  const rcCentre = { x: rectU.x + rectU.w * 0.5, y: rectU.y + rectU.h * 0.5 };   // (484,412)-class point
+  const Eu0 = await exportJSONTo(page, '/tmp/esta-u-rc0.json');   // baseline points
+  const Rc0 = await page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    h: document.getElementById('outH').textContent,
+    cal: document.getElementById('calOut').textContent }));
+  await page.mouse.click(rcCentre.x, rcCentre.y, { button: 'right' });
+  await page.waitForTimeout(120);
+  const menu1 = await page.evaluate(() => {
+    const m = document.getElementById('toolMenu');
+    const items = Array.prototype.map.call(m.querySelectorAll('[data-step]'),
+      n => ({ step: n.getAttribute('data-step'), text: n.textContent, on: n.classList.contains('on') }));
+    return { hidden: m.hidden, w: m.offsetWidth, items };
+  });
+  check('u. right-click on canvas: #toolMenu opens with all 7 tools in chip order',
+    menu1.hidden === false && menu1.w > 0 &&
+    JSON.stringify(menu1.items.map(i => i.step)) ===
+      JSON.stringify(['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar']) &&
+    menu1.items.map(i => i.text).join('|') ===
+      'Rear axle|Front axle|Crank spindle|Saddle 80 mm point|Saddle tip|Head tube|Handlebar',
+    JSON.stringify(menu1));
+  check('u. right-click: the active tool (saddle) is the only highlighted menu item',
+    menu1.items.filter(i => i.step === 'saddle' && i.on).length === 1 &&
+    menu1.items.filter(i => i.on).length === 1,
+    JSON.stringify(menu1.items));
+  const Rc1 = await page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    h: document.getElementById('outH').textContent,
+    cal: document.getElementById('calOut').textContent,
+    saddleChip: document.getElementById('btnSaddle').selected }));
+  check('u. right-click with a tool active: no marker placed, tool unchanged, #outE/#outD/#outS/#outH/#calOut byte-identical to baseline',
+    Rc1.e === Rc0.e && Rc1.d === Rc0.d && Rc1.s === Rc0.s && Rc1.h === Rc0.h &&
+    Rc1.cal === Rc0.cal && Rc1.saddleChip === true,
+    JSON.stringify({ before: Rc0, after: Rc1 }));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(120);
+  const menu2 = await page.evaluate(() => ({
+    hidden: document.getElementById('toolMenu').hidden,
+    saddleChip: document.getElementById('btnSaddle').selected,
+    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
+  check('u. Escape closes ONLY the menu — #btnSaddle still selected, cursor still crosshair',
+    menu2.hidden === true && menu2.saddleChip === true && menu2.cursor === 'crosshair',
+    JSON.stringify(menu2));
+  const Eu1 = await exportJSONTo(page, '/tmp/esta-u-rc1.json');   // after right-click + Escape
+  check('u. right-click + Escape placed/panned nothing: every demo point unchanged (tol .01)',
+    ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'].every(k =>
+      Eu1.points[k] && Eu0.points[k] &&
+      Math.abs(Eu1.points[k].x - Eu0.points[k].x) < 0.01 &&
+      Math.abs(Eu1.points[k].y - Eu0.points[k].y) < 0.01),
+    JSON.stringify({ before: Eu0.points, after: Eu1.points }));
+  // right-button DRAG must not pan the view (no active step -> no loupe, so
+  // the canvas hash is a clean pan detector)
+  await page.keyboard.press('Escape');         // clear the step (existing chip behavior)
+  await page.waitForTimeout(120);
+  const panH0 = await canvasHash(page);
+  await page.mouse.move(rcCentre.x, rcCentre.y);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(rcCentre.x + 60, rcCentre.y - 35);
+  await page.mouse.move(rcCentre.x + 120, rcCentre.y - 70);
+  await page.mouse.up({ button: 'right' });
+  await page.waitForTimeout(150);
+  const panH1 = await canvasHash(page);
+  check('u. right-button drag: canvas hash unchanged — no pan, no zoom, no mark',
+    panH0 === panH1, 'before=' + panH0 + ' after=' + panH1);
+  // reopen the menu and pick "Head tube" -> active tool, next click places HT
+  await page.mouse.click(rcCentre.x, rcCentre.y, { button: 'right' });
+  await page.waitForTimeout(120);
+  await page.click('#toolMenu [data-step="headtube"]');
+  await page.waitForTimeout(120);
+  const uSel = await page.evaluate(() => ({
+    hidden: document.getElementById('toolMenu').hidden,
+    htChip: document.getElementById('btnHeadtube').selected,
+    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
+  check('u. menu item "Head tube": menu closed, #btnHeadtube selected, cursor crosshair (same state as the chip)',
+    uSel.hidden === true && uSel.htChip === true && uSel.cursor === 'crosshair',
+    JSON.stringify(uSel));
+  const placeAt = { x: 700 * Tu.z + Tu.tx + rectU.x, y: 300 * Tu.z + Tu.ty + rectU.y };
+  await clickXY(page, placeAt.x, placeAt.y);
+  await page.waitForTimeout(150);
+  const Eplace = await exportJSONTo(page, '/tmp/esta-u-place.json');
+  check('u. next canvas click places the head tube at the clicked point (image (700,300) tol 1.5 px)',
+    Eplace.points.headtube && Math.hypot(Eplace.points.headtube.x - 700, Eplace.points.headtube.y - 300) < 1.5,
+    JSON.stringify(Eplace.points.headtube));
+  const uPlaced = await readHB();
+  check('u. readouts follow the placed head tube: stack 400.0 / reach 200.0 (tol .5)',
+    /stack 400\.0/.test(uPlaced.ht) && /reach 200\.0/.test(uPlaced.ht), uPlaced.ht);
+  await page.click('#btnDemo');          // restore the full demo scene
+  await page.waitForTimeout(200);
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
