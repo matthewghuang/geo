@@ -10,6 +10,14 @@ const G = require('../geometry.js');
 const ROOT = path.resolve(__dirname, '..');
 const PAGE_URL = 'file://' + path.join(ROOT, 'index.html');
 const PHOTO = path.join(ROOT, 'testdata', 'bike.jpg');
+// Round-10 level-import fixtures (plan §16) — REQUIRED testdata, hard-required
+// like the photos above (missing => immediate failure, no skip): two exports
+// of the SAME PXL_20261020_172714014 photo (4080x3072), one leveled
+// (imageRotationDeg -2.66), one not (0), identical results block.
+const LEVEL_UNROT = path.join(ROOT, 'testdata', 'levelbug-unrotated.json');
+const LEVEL_ROT = path.join(ROOT, 'testdata', 'levelbug-rotated.json');
+const LB_UNROT = JSON.parse(fs.readFileSync(LEVEL_UNROT, 'utf8'));
+const LB_ROT = JSON.parse(fs.readFileSync(LEVEL_ROT, 'utf8'));
 const SHOT = '/tmp/esta-acceptance.png';
 const DEMO_PNG = '/tmp/esta-demo-export.png';
 const DEMO_JSON = '/tmp/esta-demo-export.json';
@@ -2097,6 +2105,168 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const x6Warn = await page.textContent('#warn');
   check('x. version 7 rejected: warn lists the accepted versions v1/v2/v3/v4/v5/v6',
     /v1\/v2\/v3\/v4\/v5\/v6/.test(x6Warn) && /failed/i.test(x6Warn), x6Warn);
+
+  // ---- (y) ROUND-10 level-import fixtures (plan §16): two exports of the
+  // SAME user photo (PXL_20261020_172714014: 4080x3072; the level transform
+  // is a pure rotation about (2040,1536), the image center). The import
+  // mapping depends only on bitmap dimensions + stored angles, not pixels, so
+  // the photo is a synthetic BLANK 4080x3072 PNG named to match the fixture
+  // photoName — NOT the demo (1200x800): a different center would give a
+  // spurious mismatch. HEAD maps by R(current − file); §16.1's residual
+  // figures (56.6/115.4/100.3 px) belong to the §15.4 TEXT (file − current),
+  // not to the shipped code.
+  const LB_W = 4080, LB_H = 3072;
+  const LB_CTR = { x: LB_W / 2, y: LB_H / 2 };   // (2040,1536) — same as rotateScene uses
+  const LB_RES = { e: 73.6, d: 640, s: 181, tipS: 36.5, tipH: 601.9,
+                   htS: 539.2, htR: 376, barS: 616.2, barR: 597.3 };
+  const LB_KEYS = ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'];
+  const lbRotPt = (p, deg) => {               // same center + convention as rotateScene
+    const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    const dx = p.x - LB_CTR.x, dy = p.y - LB_CTR.y;
+    return { x: LB_CTR.x + dx * c - dy * s, y: LB_CTR.y + dx * s + dy * c };
+  };
+  const readAll = () => page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    tipS: document.getElementById('outTipS').textContent,
+    tipH: document.getElementById('outTipH').textContent,
+    ht: document.getElementById('outHT').textContent,
+    bar: document.getElementById('outBar').textContent }));
+  const nums = t => (String(t).match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+  // every readout vs the fixture results block at the app's display precision
+  const resDev = r => ({
+    e: Math.abs(num(r.e) - LB_RES.e), d: Math.abs(num(r.d) - LB_RES.d),
+    s: Math.abs(num(r.s) - LB_RES.s),
+    tipS: Math.abs(num(r.tipS) - LB_RES.tipS), tipH: Math.abs(num(r.tipH) - LB_RES.tipH),
+    htS: Math.abs(nums(r.ht)[0] - LB_RES.htS), htR: Math.abs(nums(r.ht)[1] - LB_RES.htR),
+    barS: Math.abs(nums(r.bar)[0] - LB_RES.barS), barR: Math.abs(nums(r.bar)[1] - LB_RES.barR) });
+  const resOK = dev => Object.keys(dev).every(k => dev[k] < 0.15);
+  const bigUrl = await page.evaluate(() => {   // synthetic blank 4080x3072 bitmap
+    const c = document.createElement('canvas');
+    c.width = 4080; c.height = 3072;
+    const x = c.getContext('2d');
+    x.fillStyle = '#404040'; x.fillRect(0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  });
+  const LB_PHOTO = '/tmp/PXL_20261020_172714014.png';   // name = fixture photoName
+  fs.writeFileSync(LB_PHOTO, Buffer.from(String(bigUrl).split(',')[1], 'base64'));
+
+  // ---- y1: FRESH unrotated photo (rotation 0) + the LEVELED export: every
+  // point must land on the unrotated fixture coords and every readout must
+  // equal the shared results block.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await loadPhoto(page, LB_PHOTO);
+  await page.setInputFiles('#importInput', LEVEL_ROT);
+  await page.waitForTimeout(250);
+  const Y1 = await exportJSONTo(page, '/tmp/esta-y1-rot-import.json');
+  const dY1 = worstDev(Y1.points, LB_UNROT.points);
+  check('y. leveled file onto unrotated photo: all 7 points land on levelbug-unrotated.json coords (tol 0.5 px)',
+    LB_KEYS.every(k => Y1.points[k]) && dY1.worst < 0.5,
+    devDetail('y1', dY1, Y1.points, LB_UNROT.points));
+  const y1Read = await readAll();
+  const y1Dev = resDev(y1Read);
+  check('y. y1 readouts eSTA 73.6 / diagonal 640 / setback 181 (tol .15)',
+    [y1Dev.e, y1Dev.d, y1Dev.s].every(v => v < 0.15),
+    JSON.stringify({ readouts: { e: y1Read.e, d: y1Read.d, s: y1Read.s }, dev: y1Dev }));
+  check('y. y1 readouts tip setback 36.5 / tip height 601.9 (tol .15)',
+    [y1Dev.tipS, y1Dev.tipH].every(v => v < 0.15),
+    JSON.stringify({ readouts: { tipS: y1Read.tipS, tipH: y1Read.tipH }, dev: y1Dev }));
+  check('y. y1 readouts HT stack 539.2 / reach 376 + bar stack 616.2 / reach 597.3 (tol .15)',
+    [y1Dev.htS, y1Dev.htR, y1Dev.barS, y1Dev.barR].every(v => v < 0.15),
+    JSON.stringify({ readouts: { ht: y1Read.ht, bar: y1Read.bar }, dev: y1Dev }));
+  const y1Warn = await page.textContent('#warn');
+  check('y. y1 import warn clean (photoName matches, no measurement warnings)',
+    !BAD_WARN.test(y1Warn), 'warn=' + JSON.stringify(y1Warn));
+
+  // ---- y2: the USER's flow — fresh unrotated photo -> import the UNROTATED
+  // file first (axles exist -> roll 2.7 -> #btnLevel enabled) -> Level ->
+  // re-import the same file: every point must equal R(currentRotationDeg −
+  // 0)·p_file, where currentRotationDeg is read from an export taken right
+  // after Leveling (exact — no guessing how roll is rounded).
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await loadPhoto(page, LB_PHOTO);
+  await page.setInputFiles('#importInput', LEVEL_UNROT);
+  await page.waitForTimeout(250);
+  const y2Cal = await page.textContent('#calOut');
+  const y2LvDisabled = await page.evaluate(() => document.getElementById('btnLevel').disabled);
+  check('y. unrotated fixture on fresh photo: #calOut shows roll 2.7 and #btnLevel enabled',
+    /roll 2\.7/.test(y2Cal) && y2LvDisabled === false,
+    'calOut=' + JSON.stringify(y2Cal) + ' disabled=' + y2LvDisabled);
+  await page.click('#btnLevel');
+  await page.waitForTimeout(250);
+  const Y2 = await exportJSONTo(page, '/tmp/esta-y2-leveled-export.json');
+  const curRot = Y2.imageRotationDeg;
+  const expRoll = Math.atan2(LB_UNROT.points.front.y - LB_UNROT.points.rear.y,
+    LB_UNROT.points.front.x - LB_UNROT.points.rear.x) * 180 / Math.PI;   // +2.659599785…
+  check('y. export right after Level: imageRotationDeg = −roll at FULL precision (tol 1e-9, not 3-dp rounded)',
+    Number.isFinite(curRot) && Math.abs(curRot + expRoll) < 1e-9 &&
+      Math.abs(curRot - Math.round(curRot * 1000) / 1000) > 1e-9,
+    JSON.stringify({ imageRotationDeg: curRot, negRoll: -expRoll,
+      rounded3: Math.round(curRot * 1000) / 1000 }));
+  await page.setInputFiles('#importInput', LEVEL_UNROT);
+  await page.waitForTimeout(250);
+  const Y2b = await exportJSONTo(page, '/tmp/esta-y2-mapped.json');
+  const want2 = {};
+  for (const k of LB_KEYS) want2[k] = lbRotPt(LB_UNROT.points[k], curRot);   // current − file = curRot − 0
+  const dY2 = worstDev(Y2b.points, want2);
+  check('y. leveled photo + unleveled file: every point = R(currentRotationDeg − 0)·p_file (tol 0.5 px)',
+    LB_KEYS.every(k => Y2b.points[k]) && dY2.worst < 0.5,
+    devDetail('y2', dY2, Y2b.points, want2));
+  const dY2r = worstDev(Y2b.points, LB_ROT.points);
+  check('y. y2 points coincide with levelbug-rotated.json coords (cross-check, tol 0.1 px)',
+    dY2r.worst < 0.1, devDetail('y2rot', dY2r, Y2b.points, LB_ROT.points));
+  const y2Dev = resDev(await readAll());
+  check('y. y2 readouts still equal the results block after Level + re-import (tol .15)',
+    resOK(y2Dev), JSON.stringify(y2Dev));
+
+  // ---- y3: same-orientation import stays the exact identity (fixture-based
+  // re-assert alongside the round-9 demo identity checks in section (x)).
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await loadPhoto(page, LB_PHOTO);
+  await page.setInputFiles('#importInput', LEVEL_UNROT);
+  await page.waitForTimeout(250);
+  const Y3 = await exportJSONTo(page, '/tmp/esta-y3-identity.json');
+  const dY3 = worstDev(Y3.points, LB_UNROT.points);
+  check('y. same-orientation import is the identity: unrotated file onto unrotated photo, every point verbatim (tol .01 px)',
+    LB_KEYS.every(k => Y3.points[k]) && dY3.worst < 0.01,
+    devDetail('y3', dY3, Y3.points, LB_UNROT.points));
+
+  // ---- y4: export/import round trip at a NON-ZERO rotation reproduces the
+  // measurements (identity re-import in the rotated frame, then a fresh
+  // session maps the rotated export back onto the original photo).
+  await page.evaluate(() => window.rotateScene(3));
+  await page.waitForTimeout(200);
+  const Y4 = await exportJSONTo(page, '/tmp/esta-y4-rot3.json');
+  check('y. round trip: export at rotation 3 carries full-precision imageRotationDeg ≈ 3 (tol .001)',
+    Number.isFinite(Y4.imageRotationDeg) && Math.abs(Y4.imageRotationDeg - 3) < 0.001,
+    JSON.stringify({ imageRotationDeg: Y4.imageRotationDeg }));
+  await page.setInputFiles('#importInput', '/tmp/esta-y4-rot3.json');
+  await page.waitForTimeout(250);
+  const Y4b = await exportJSONTo(page, '/tmp/esta-y4-rot3-reimport.json');
+  const dY4 = worstDev(Y4b.points, Y4.points);
+  check('y. round trip: same-display re-import of the 3° export is the identity (tol .01 px)',
+    LB_KEYS.every(k => Y4b.points[k]) && dY4.worst < 0.01,
+    devDetail('y4', dY4, Y4b.points, Y4.points));
+  const y4Dev = resDev(await readAll());
+  check('y. round trip at rotation 3: readouts reproduce the results block (tol .15)',
+    resOK(y4Dev), JSON.stringify(y4Dev));
+  await page.reload({ waitUntil: 'load' });   // fresh session: original photo orientation
+  await page.waitForTimeout(400);
+  await loadPhoto(page, LB_PHOTO);
+  await page.setInputFiles('#importInput', '/tmp/esta-y4-rot3.json');
+  await page.waitForTimeout(250);
+  const Y4c = await exportJSONTo(page, '/tmp/esta-y4-back.json');
+  const dY4c = worstDev(Y4c.points, LB_UNROT.points);
+  check('y. round trip: 3° export imported onto the fresh photo maps back to the unrotated fixture coords (tol 0.5 px)',
+    LB_KEYS.every(k => Y4c.points[k]) && dY4c.worst < 0.5,
+    devDetail('y4c', dY4c, Y4c.points, LB_UNROT.points));
+  const y4cDev = resDev(await readAll());
+  check('y. round trip: fresh-session readouts reproduce the results block (tol .15)',
+    resOK(y4cDev), JSON.stringify(y4cDev));
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));

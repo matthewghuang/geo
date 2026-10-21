@@ -1365,9 +1365,11 @@
       version: 6,
       tool: 'esta-photo-tool',
       photoName: photoName,
-      // §15.4: net bitmap rotation vs the photo as loaded — lets an import
+      // §15.4/§16.2: net bitmap rotation vs the photo as loaded, stored at
+      // FULL precision (never rounded to 3 dp) so repeated
+      // level/export/import cycles cannot accumulate drift — lets an import
       // map the points below into whatever orientation the display is in.
-      imageRotationDeg: Math.round(norm180(state.rotationDeg) * 1000) / 1000,
+      imageRotationDeg: norm180(state.rotationDeg),
       wheelbaseMm: state.wheelbaseMm,
       calibration: {
         source: state.scaleSource === 'diagonal' ? 'diagonal' : 'wheelbase',
