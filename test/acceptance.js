@@ -252,7 +252,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // ---- (f) EXPORT JSON (demo scene, wheelbase 1000)
   const js = await exportJSONTo(page, DEMO_JSON);
-  check('f. json version===5 && tool ok', js.version === 5 && js.tool === 'esta-photo-tool',
+  check('f. json version===6 && tool ok', js.version === 6 && js.tool === 'esta-photo-tool',
     JSON.stringify({ version: js.version, tool: js.tool }));
   check('f. calibration block: wheelbase source, diagonalMm null',
     !!js.calibration && js.calibration.source === 'wheelbase' && js.calibration.diagonalMm === null,
@@ -939,8 +939,8 @@ async function solveViewTransform(page, rect, probeJson, label) {
 
   // p6: JSON export in diagonal mode carries the calibration block
   const jsp = await exportJSONTo(page, '/tmp/esta-diag-export.json');
-  check('p. export v5: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
-    jsp.version === 5 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
+  check('p. export v6: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
+    jsp.version === 6 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
     jsp.calibration.diagonalMm === 664.9 && jsp.wheelbaseMm === 1000,
     JSON.stringify({ version: jsp.version, calibration: jsp.calibration, wheelbaseMm: jsp.wheelbaseMm }));
 
@@ -1098,10 +1098,10 @@ async function solveViewTransform(page, rect, probeJson, label) {
     Math.abs(num(tipRestored.h) - 646.3) < 0.15,
     JSON.stringify({ tip: Er4.points.tip, readout: tipRestored }));
 
-  // r4: JSON v5 round-trip carries points.tip + results.tipSetbackMm/tipHeightMm
+  // r4: JSON (v6) round-trip carries points.tip + results.tipSetbackMm/tipHeightMm
   const jr = await exportJSONTo(page, '/tmp/esta-r-roundtrip.json');
-  check('r. export: version 5, points.tip (410,60 tol 1.5), results.tipSetbackMm ~90.0 / tipHeightMm ~646.3 (tol .15)',
-    jr.version === 5 && jr.points.tip && Number.isFinite(jr.points.tip.x) &&
+  check('r. export: version 6, points.tip (410,60 tol 1.5), results.tipSetbackMm ~90.0 / tipHeightMm ~646.3 (tol .15)',
+    jr.version === 6 && jr.points.tip && Number.isFinite(jr.points.tip.x) &&
     Math.abs(jr.points.tip.x - 410) < 1.5 && Math.abs(jr.points.tip.y - 60) < 1.5 &&
     Math.abs(jr.results.tipSetbackMm - 90.0) < 0.15 &&
     Math.abs(jr.results.tipHeightMm - 646.3) < 0.15,
@@ -1116,7 +1116,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const rtR = await readTip();
   const rtE = num(await page.textContent('#outE'));
   const rtWarn = await page.textContent('#warn');
-  check('r. v5 import round-trip: tip readouts 90.0/646.3 restored (tol .05), eSTA intact, warn clean',
+  check('r. v6 import round-trip: tip readouts 90.0/646.3 restored (tol .05), eSTA intact, warn clean',
     Math.abs(num(rtR.s) - 90.0) < 0.05 && Math.abs(num(rtR.h) - 646.3) < 0.05 &&
     Math.abs(rtE - 77.8) < 0.05 && !BAD_WARN.test(rtWarn),
     JSON.stringify({ tip: rtR, e: rtE, warn: rtWarn }));
@@ -1520,11 +1520,11 @@ async function solveViewTransform(page, rect, probeJson, label) {
   await page.click('#btnDemo');
   await page.waitForTimeout(200);
 
-  // u2: v5 JSON export carries the new points + stack/reach results, and a
-  // v5 import round-trips them
+  // u2: v6 JSON export carries the new points + stack/reach results, and a
+  // v6 import round-trips them
   const ju = await exportJSONTo(page, '/tmp/esta-u-v5.json');
-  check('u. export v5: points.headtube (880,160 tol .5 px) + points.bar (970,90 tol .5 px)',
-    ju.version === 5 && ju.points.headtube && ju.points.bar &&
+  check('u. export v6: points.headtube (880,160 tol .5 px) + points.bar (970,90 tol .5 px)',
+    ju.version === 6 && ju.points.headtube && ju.points.bar &&
     Math.hypot(ju.points.headtube.x - 880, ju.points.headtube.y - 160) < 0.5 &&
     Math.hypot(ju.points.bar.x - 970, ju.points.bar.y - 90) < 0.5,
     JSON.stringify({ version: ju.version, headtube: ju.points.headtube, bar: ju.points.bar }));
@@ -1539,7 +1539,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   await page.setInputFiles('#importInput', '/tmp/esta-u-v5.json');
   await page.waitForTimeout(250);
   const uRt = await readHB();
-  check('u. v5 import round-trip: head tube / handlebar stack+reach readouts restored (tol .15)',
+  check('u. v6 import round-trip: head tube / handlebar stack+reach readouts restored (tol .15)',
     /stack 540\.0/.test(uRt.ht) && /reach 380\.0/.test(uRt.ht) &&
     /stack 610\.0/.test(uRt.bar) && /reach 470\.0/.test(uRt.bar) &&
     uRt.delta === 'Bar vs head tube: +90.0 reach / +70.0 stack',
@@ -1909,6 +1909,194 @@ async function solveViewTransform(page, rect, probeJson, label) {
     Math.hypot(Ev6.points.headtube.x - expQ.x, Ev6.points.headtube.y - expQ.y) < 1.5 &&
     chip6 === true,
     JSON.stringify({ got: Ev6.points.headtube, want: expQ, barChip: chip6 }));
+
+  // ---- (x) ROUND-9: rotation-aware JSON (plan §15) — the file carries
+  // imageRotationDeg and import maps the incoming points across display
+  // orientations (rotation delta about the current image center, same
+  // convention as rotateScene) so they land on the SAME physical features.
+  // Demo fixture: 1200x800, center (600,400), 1 px = 1 mm — rear (100,700),
+  // front (1100,700), BB (500,700), saddle (360,50), tip (410,60),
+  // headtube (880,160), bar (970,90).
+  const FIXTURE = {
+    rear: { x: 100, y: 700 }, front: { x: 1100, y: 700 }, bb: { x: 500, y: 700 },
+    saddle: { x: 360, y: 50 }, tip: { x: 410, y: 60 },
+    headtube: { x: 880, y: 160 }, bar: { x: 970, y: 90 } };
+  const FIX_KEYS = ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'];
+  const CTR6 = { x: 600, y: 400 };
+  const read4 = () => page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    h: document.getElementById('outH').textContent }));
+  // worst point-to-target distance over every fixture coordinate
+  const worstDev = (pts, want) => {
+    let worst = 0, k = '';
+    for (const key of Object.keys(want)) {
+      const p = pts && pts[key];
+      const d = p ? Math.hypot(p.x - want[key].x, p.y - want[key].y) : Infinity;
+      if (d > worst) { worst = d; k = key; }
+    }
+    return { worst, k };
+  };
+  const devDetail = (label, res, pts, want) =>
+    label + ' worst=' + (Number.isFinite(res.worst) ? res.worst.toFixed(3) + ' px at ' + res.k : res.k) +
+    ' got=' + JSON.stringify(pts && pts[res.k]) + ' want=' + JSON.stringify(want[res.k]);
+
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  // view transform for the on-screen assertions (probe-click solve; the demo
+  // restore below resets the view to the identical fitView result)
+  const rectX = await getRect(page);
+  const Tx = await solveViewTransform(page, rectX, '/tmp/esta-probe-x0.json', 'demo (x)');
+  await page.click('#btnDemo');            // restore the full demo scene (view identical)
+  await page.waitForTimeout(200);
+  const preRead = await read4();           // pre-rotation readouts (x fresh-session baseline)
+
+  // ---- x1: SAME SESSION — rotateScene(3) -> export -> import: every point
+  // stays at its on-screen position and the readouts are unchanged. The file
+  // and display share the same frame here, so this holds pre-fix too (guard);
+  // what is NEW is the export carrying imageRotationDeg ≈ 3.
+  await page.evaluate(() => window.rotateScene(3));
+  await page.waitForTimeout(150);
+  const X1 = await exportJSONTo(page, '/tmp/esta-x1-rot.json');
+  const scrX = p => ({ x: p.x * Tx.z + Tx.tx + rectX.x, y: p.y * Tx.z + Tx.ty + rectX.y });
+  const scrBefore = FIX_KEYS.map(k => scrX(X1.points[k]));
+  const rotRead = await read4();           // readouts right after the rotation
+  await page.setInputFiles('#importInput', '/tmp/esta-x1-rot.json');
+  await page.waitForTimeout(250);
+  const X1b = await exportJSONTo(page, '/tmp/esta-x1-rot-after.json');
+  let worstScr = 0;
+  for (let i = 0; i < FIX_KEYS.length; i++) {
+    const a = scrX(X1b.points[FIX_KEYS[i]]), b = scrBefore[i];
+    worstScr = Math.max(worstScr, Math.hypot(a.x - b.x, a.y - b.y));
+  }
+  check('x. same-session round-trip after rotateScene(3): all 7 points back at their on-screen positions (tol 0.5 px) — worst ' + worstScr.toFixed(3) + ' px',
+    worstScr < 0.5, 'worst=' + worstScr.toFixed(3) + ' screen px');
+  const x1Read = await read4();
+  check('x. same-session import: readouts #outE/#outD/#outS/#outH unchanged (tol .05)',
+    ['e', 'd', 's', 'h'].every(k => Math.abs(num(x1Read[k]) - num(rotRead[k])) < 0.05),
+    JSON.stringify({ before: rotRead, after: x1Read }));
+  check('x. rotated export: version 6 + imageRotationDeg ≈ 3 (tol .001)',
+    X1.version === 6 && Number.isFinite(X1.imageRotationDeg) &&
+      Math.abs(X1.imageRotationDeg - 3) < 0.001,
+    JSON.stringify({ version: X1.version, imageRotationDeg: X1.imageRotationDeg }));
+
+  // ---- x2: FRESH SESSION (the reported bug) — the 3° export imported onto
+  // the ORIGINAL photo must land on the same physical features (fixture
+  // coords, tol 1 px) with the pre-rotation readouts.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  await page.setInputFiles('#importInput', '/tmp/esta-x1-rot.json');
+  await page.waitForTimeout(250);
+  const X2 = await exportJSONTo(page, '/tmp/esta-x2-fresh.json');
+  const d2 = worstDev(X2.points, FIXTURE);
+  check('x. FRESH SESSION: 3° export imported onto the original photo lands on the fixture coords (tol 1 px)',
+    d2.worst < 1, devDetail('x2', d2, X2.points, FIXTURE));
+  const x2Read = await read4();
+  check('x. fresh import: eSTA/diagonal match the pre-rotation values (tol .05)',
+    Math.abs(num(x2Read.e) - num(preRead.e)) < 0.05 &&
+      Math.abs(num(x2Read.d) - num(preRead.d)) < 0.05,
+    JSON.stringify({ pre: { e: preRead.e, d: preRead.d }, post: { e: x2Read.e, d: x2Read.d } }));
+
+  // ---- x3: REVERSE — pristine (0°) export imported onto a +3° display: the
+  // points rotate INTO the rotated frame, i.e. onto the same features the
+  // rotated bitmap shows. BB must hit the exact +3° rotation of (500,700).
+  await page.reload({ waitUntil: 'load' });   // self-contained: pristine demo, not x2's state
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  const X3 = await exportJSONTo(page, '/tmp/esta-x3-pristine.json');   // original photo, rot 0
+  check('x. pristine export: version 6 + imageRotationDeg === 0 (tol 1e-9)',
+    X3.version === 6 && Number.isFinite(X3.imageRotationDeg) &&
+      Math.abs(X3.imageRotationDeg) < 1e-9,
+    JSON.stringify({ version: X3.version, imageRotationDeg: X3.imageRotationDeg }));
+  await page.evaluate(() => window.rotateScene(3));
+  await page.waitForTimeout(150);
+  await page.setInputFiles('#importInput', '/tmp/esta-x3-pristine.json');
+  await page.waitForTimeout(250);
+  const X3b = await exportJSONTo(page, '/tmp/esta-x3-mapped.json');
+  const wantRot3 = {};
+  for (const k of FIX_KEYS) wantRot3[k] = rotPt(FIXTURE[k], 3, CTR6);
+  const d3 = worstDev(X3b.points, wantRot3);
+  check('x. REVERSE: 0° export imported onto the +3° display lands at fixture rotated +3° (BB (484.436, 694.355), tol 1 px)',
+    d3.worst < 1, devDetail('x3', d3, X3b.points, wantRot3));
+
+  // ---- x4: THE USER'S FLOW with the real Level button — rotate +3°, Level
+  // (roll 3 -> 0), then a NON-cancelling rotateScene(2): the export must
+  // carry imageRotationDeg ≈ 2, and a fresh session must land on the fixture.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.rotateScene(3));
+  await page.waitForTimeout(150);
+  await page.click('#btnLevel');            // roll 3.0 -> 0 (button enabled at roll 3.0)
+  await page.waitForTimeout(200);
+  await page.evaluate(() => window.rotateScene(2));
+  await page.waitForTimeout(150);
+  const X4 = await exportJSONTo(page, '/tmp/esta-x4-level.json');
+  check('x. rotateScene(3) -> #btnLevel -> rotateScene(2): export carries imageRotationDeg ≈ 2 (tol .001)',
+    Number.isFinite(X4.imageRotationDeg) && Math.abs(X4.imageRotationDeg - 2) < 0.001,
+    JSON.stringify({ version: X4.version, imageRotationDeg: X4.imageRotationDeg }));
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  await page.setInputFiles('#importInput', '/tmp/esta-x4-level.json');
+  await page.waitForTimeout(250);
+  const X4b = await exportJSONTo(page, '/tmp/esta-x4-fresh.json');
+  const d4 = worstDev(X4b.points, FIXTURE);
+  check('x. FRESH SESSION: leveled+2° export imported onto the original photo lands on the fixture coords (tol 1 px)',
+    d4.worst < 1, devDetail('x4', d4, X4b.points, FIXTURE));
+
+  // ---- x5: v6 round-trip keeps imageRotationDeg (same orientation => every
+  // point identical), and a v5 file with NO rotation field behaves as
+  // rotation 0 — its points map into the current rotated frame. (The existing
+  // p/r/s/u sections keep importing their v1–v4 legacy fixtures unchanged.)
+  await page.reload({ waitUntil: 'load' });   // self-contained: pristine demo, not x4's state
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  const X5 = await exportJSONTo(page, '/tmp/esta-x5-v6.json');
+  check('x. v6 round-trip: export has version 6 + finite imageRotationDeg ≈ 0 (tol 1e-9)',
+    X5.version === 6 && Number.isFinite(X5.imageRotationDeg) &&
+      Math.abs(X5.imageRotationDeg) < 1e-9,
+    JSON.stringify({ version: X5.version, imageRotationDeg: X5.imageRotationDeg }));
+  await page.setInputFiles('#importInput', '/tmp/esta-x5-v6.json');   // same orientation -> identity
+  await page.waitForTimeout(250);
+  const X5b = await exportJSONTo(page, '/tmp/esta-x5-v6-after.json');
+  check('x. v6 same-orientation round-trip: every point identical (tol .01 px)',
+    FIX_KEYS.every(k => X5b.points[k] && X5.points[k] &&
+      Math.hypot(X5b.points[k].x - X5.points[k].x, X5b.points[k].y - X5.points[k].y) < 0.01),
+    JSON.stringify({ before: X5.points, after: X5b.points }));
+  const V5FILE = JSON.parse(JSON.stringify(X5));
+  V5FILE.version = 5;
+  delete V5FILE.imageRotationDeg;           // legacy v5 file: no rotation field => rotation 0
+  fs.writeFileSync('/tmp/esta-x5-v5-norot.json', JSON.stringify(V5FILE, null, 2));
+  await page.evaluate(() => window.rotateScene(3));   // display rotated, file says rotation 0
+  await page.waitForTimeout(150);
+  await page.setInputFiles('#importInput', '/tmp/esta-x5-v5-norot.json');
+  await page.waitForTimeout(250);
+  const X5c = await exportJSONTo(page, '/tmp/esta-x5-v5-mapped.json');
+  const d5 = worstDev(X5c.points, wantRot3);
+  const x5Warn = await page.textContent('#warn');
+  check('x. v5 file (no rotation field => rotation 0) imported onto the +3° display lands at fixture rotated +3° (tol 1 px), warn clean',
+    d5.worst < 1 && !BAD_WARN.test(x5Warn),
+    devDetail('x5', d5, X5c.points, wantRot3) + ' warn=' + JSON.stringify(x5Warn));
+
+  // ---- x6: the version guard accepts 1–6; a version-7 file is rejected with
+  // the error text naming every accepted version.
+  const V7 = Object.assign({}, X5, { version: 7 });
+  fs.writeFileSync('/tmp/esta-x6-v7.json', JSON.stringify(V7, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-x6-v7.json');
+  await page.waitForTimeout(250);
+  const x6Warn = await page.textContent('#warn');
+  check('x. version 7 rejected: warn lists the accepted versions v1/v2/v3/v4/v5/v6',
+    /v1\/v2\/v3\/v4\/v5\/v6/.test(x6Warn) && /failed/i.test(x6Warn), x6Warn);
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));

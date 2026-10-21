@@ -17,6 +17,7 @@
     wheelbaseMm: 1000,
     scaleSource: 'wheelbase',                   // 'wheelbase' | 'diagonal'
     diagonalMm: null,                           // saddle diagonal reference (mm); null = not entered
+    rotationDeg: 0,                             // net bitmap rotation vs the photo as loaded (§15.4)
     protractor: { on: false, theta: 76 }
   };
 
@@ -833,6 +834,7 @@
     state.img = img;
     photoName = stripExt(name);
     levelSnap = null;                    // a new photo invalidates the rotation undo
+    state.rotationDeg = 0;               // fresh photo = the original orientation (§15.4)
     state.points = { rear: null, front: null, bb: null, saddle: null, tip: null,
                      headtube: null, bar: null };
     state.activeStep = 'rear';
@@ -878,6 +880,13 @@
   // state.img may be an HTMLImageElement or a canvas (the demo path stores
   // one) — drawImage accepts both, and every consumer uses the
   // naturalWidth || width pattern, so a canvas drops straight in.
+  // §15.4: fold an angle into (−180, 180] so the tracked net rotation stays
+  // bounded no matter how many rotate/level/reset calls accumulate.
+  function norm180(deg) {
+    var d = ((deg + 180) % 360 + 360) % 360 - 180;
+    return d <= -180 ? 180 : d;
+  }
+
   function rotateScene(deg) {
     if (!state.img || !isFinite(deg) || !deg) return;
     var img = state.img;
@@ -904,6 +913,7 @@
       state.points[KEYS[i]] = { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
     }
     state.img = c;
+    state.rotationDeg = norm180(state.rotationDeg + deg);   // net rotation vs the original (§15.4)
     refresh();
   }
   window.rotateScene = rotateScene;   // test hook (§12.4 acceptance calls rotateScene(3))
@@ -920,16 +930,18 @@
       p = state.points[KEYS[i]];
       pts[KEYS[i]] = p ? { x: p.x, y: p.y } : null;
     }
-    levelSnap = { img: state.img, points: pts };
+    levelSnap = { img: state.img, points: pts, rot: state.rotationDeg };   // + the rotation to undo (§15.4)
     rotateScene(-cal.rollDeg);
   }
 
-  // Reset rotation button: restore the pre-level bitmap + points. A fresh
-  // snapshot is taken on each Level click, so the image can be leveled again.
+  // Reset rotation button: restore the pre-level bitmap + points + tracked
+  // rotation. A fresh snapshot is taken on each Level click, so the image can
+  // be leveled again.
   function resetRotation() {
     if (!levelSnap) return;
     state.img = levelSnap.img;
     state.points = levelSnap.points;
+    state.rotationDeg = norm180(levelSnap.rot || 0);
     levelSnap = null;
     refresh();
   }
@@ -1350,9 +1362,12 @@
     var pt = function (q) { return q ? { x: q.x, y: q.y } : null; };
     var r1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
     var data = {
-      version: 5,
+      version: 6,
       tool: 'esta-photo-tool',
       photoName: photoName,
+      // §15.4: net bitmap rotation vs the photo as loaded — lets an import
+      // map the points below into whatever orientation the display is in.
+      imageRotationDeg: Math.round(norm180(state.rotationDeg) * 1000) / 1000,
       wheelbaseMm: state.wheelbaseMm,
       calibration: {
         source: state.scaleSource === 'diagonal' ? 'diagonal' : 'wheelbase',
@@ -1389,8 +1404,8 @@
     }
     if (!data || data.tool !== 'esta-photo-tool' ||
         (data.version !== 1 && data.version !== 2 && data.version !== 3 &&
-         data.version !== 4 && data.version !== 5)) {
-      setWarnExtra('Import failed: not an eSTA photo tool v1/v2/v3/v4/v5 file');
+         data.version !== 4 && data.version !== 5 && data.version !== 6)) {
+      setWarnExtra('Import failed: not an eSTA photo tool v1/v2/v3/v4/v5/v6 file');
       refresh();
       return;
     }
@@ -1404,14 +1419,40 @@
       var x = Number(q.x), y = Number(q.y);
       return isFinite(x) && isFinite(y) ? { x: x, y: y } : null;
     };
+    // §15.4: the file's points are in the frame of the bitmap at EXPORT time
+    // (imageRotationDeg; v5-and-earlier files have no field => 0). Map them
+    // across the rotation DELTA into the CURRENT display frame — same image
+    // center and same convention as rotateScene — so they land on the same
+    // physical features at any orientation. Same orientation => delta 0 =>
+    // points copy verbatim. Import never rotates the bitmap, so
+    // state.rotationDeg is left unchanged.
+    var fileRot = Number(data.imageRotationDeg) || 0;
+    var delta = norm180(state.rotationDeg - fileRot);
+    var rot = null;
+    if (Math.abs(delta) > 1e-9) {
+      var iw = state.img.naturalWidth || state.img.width;
+      var ih = state.img.naturalHeight || state.img.height;
+      if (iw > 0 && ih > 0) {
+        var rad = delta * Math.PI / 180, cs = Math.cos(rad), sn = Math.sin(rad);
+        var cx = iw / 2, cy = ih / 2;
+        rot = function (p) {
+          var dx = p.x - cx, dy = p.y - cy;
+          return { x: cx + dx * cs - dy * sn, y: cy + dx * sn + dy * cs };
+        };
+      }
+    }
+    var mapPt = function (q) {
+      var p = norm(q);
+      return p && rot ? rot(p) : p;
+    };
     var src = data.points || {};
-    state.points.rear = norm(src.rear);
-    state.points.front = norm(src.front);
-    state.points.bb = norm(src.bb);
-    state.points.saddle = norm(src.saddle);
-    state.points.tip = norm(src.tip);   // absent (v1/v2 files) => null
-    state.points.headtube = norm(src.headtube);   // absent (pre-v5 files) => null
-    state.points.bar = norm(src.bar);
+    state.points.rear = mapPt(src.rear);
+    state.points.front = mapPt(src.front);
+    state.points.bb = mapPt(src.bb);
+    state.points.saddle = mapPt(src.saddle);
+    state.points.tip = mapPt(src.tip);   // absent (v1/v2 files) => null
+    state.points.headtube = mapPt(src.headtube);   // absent (pre-v5 files) => null
+    state.points.bar = mapPt(src.bar);
     var wb = Number(data.wheelbaseMm);
     if (isFinite(wb) && wb > 0) {
       state.wheelbaseMm = wb;
