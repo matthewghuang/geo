@@ -23,6 +23,8 @@ Everything runs **entirely in your browser**. There is no server, no upload, no 
 
 The step buttons auto-advance as you go. Click any marker to select and drag it; **arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). **Escape** cancels the active step.
 
+**Hold Space to pan.** Press and hold **Space** and left-drag anywhere on the canvas to pan the photo (the cursor turns into a hand). While Space is held the left button **never places or moves a point** — even with a marking tool active — and the active tool/step chip stays exactly as it was, so marking resumes as soon as you release Space. If the window loses focus while Space is down, the pan mode is dropped automatically — it can never get stuck.
+
 **Right-click marking-tool menu.** Right-clicking the canvas opens a small tool menu at the cursor listing all seven marking tools (Rear axle, Front axle, Crank spindle, Saddle 80 mm point, Saddle tip, Head tube, Handlebar), with the currently-active tool highlighted. Picking an item activates that tool exactly like clicking the toolbar chip; the toolbar chips keep working as-is. The menu closes on selection, on **Escape** (which closes *only* the menu — the active tool is left unchanged), or on clicking anywhere else. A right-click never places a marker and never pans the view.
 
 The two axle points define the horizontal datum, which auto-corrects camera roll: all angles are measured relative to the axle-to-axle line, not the image frame. The sidebar shows the live calibration (`px/mm` and camera roll) so you can sanity-check it.

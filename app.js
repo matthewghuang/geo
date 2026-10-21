@@ -25,6 +25,7 @@
   var warnExtra = '';          // transient warning (import/demo/file errors)
   var drag = null;             // {mode:'pan'|'marker', ...} during pointer capture
   var pointer = { x: 0, y: 0, inside: false };
+  var spaceDown = false;       // §14.2: Space held -> temporary pan modifier
   var el = {};                 // cached elements by id
 
   // §13.1: headtube (top center of the head tube, teal) + bar (handlebar
@@ -753,7 +754,10 @@
     if (!canvas) return;
     var cur = 'default';
     if (state.img) {
-      if (drag) cur = 'grabbing';
+      // §14.2: while Space is held the canvas is a hand tool (grab / grabbing
+      // during the space-pan drag); without Space the logic is unchanged.
+      if (spaceDown) cur = drag ? 'grabbing' : 'grab';
+      else if (drag) cur = 'grabbing';
       else if (state.activeStep) cur = 'crosshair';
       else cur = 'grab';
     }
@@ -954,21 +958,28 @@
     if (e.button !== 0) return;   // §13.3: right/middle buttons never mark/pan (contextmenu owns the right one)
     var s = canvasPos(e);
     pointer = { x: s.x, y: s.y, inside: true };
-    var hit = hitMarker(s.x, s.y);
-    if (hit) {
-      state.selected = hit;
-      drag = { mode: 'marker', key: hit };
-    } else if (state.activeStep) {
-      var ip = screenToImage(s.x, s.y);
-      var key = state.activeStep;
-      state.points[key] = { x: ip.x, y: ip.y };
-      state.selected = key;
-      state.activeStep = NEXT[key];
-      setWarnExtra('');
-      drag = { mode: 'marker', key: key };   // allow immediate fine-drag of the fresh point
-      syncStepChips();
-    } else {
+    if (spaceDown) {
+      // §14.2: Space held -> ALWAYS start a pan drag, over a marker or empty
+      // space and with any active step: no point is placed, no marker moves,
+      // state.activeStep is untouched (marking resumes on release).
       drag = { mode: 'pan', sx: s.x, sy: s.y, vx: state.view.x, vy: state.view.y };
+    } else {
+      var hit = hitMarker(s.x, s.y);
+      if (hit) {
+        state.selected = hit;
+        drag = { mode: 'marker', key: hit };
+      } else if (state.activeStep) {
+        var ip = screenToImage(s.x, s.y);
+        var key = state.activeStep;
+        state.points[key] = { x: ip.x, y: ip.y };
+        state.selected = key;
+        state.activeStep = NEXT[key];
+        setWarnExtra('');
+        drag = { mode: 'marker', key: key };   // allow immediate fine-drag of the fresh point
+        syncStepChips();
+      } else {
+        drag = { mode: 'pan', sx: s.x, sy: s.y, vx: state.view.x, vy: state.view.y };
+      }
     }
     try { el.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     refresh();
@@ -978,7 +989,9 @@
     if (!el.canvas) return;
     var s = canvasPos(e);
     pointer = { x: s.x, y: s.y, inside: true };
-    if (drag && drag.mode === 'marker') {
+    // §14.2: the marker branch can never run while Space is held (space-started
+    // drags are mode 'pan'; this guard also covers Space pressed mid-drag).
+    if (drag && drag.mode === 'marker' && !spaceDown) {
       var p = state.points[drag.key];
       if (p) {
         var ip = screenToImage(s.x, s.y);
@@ -1022,6 +1035,20 @@
   }
 
   function onKeyDown(e) {
+    // §14.2: Space held -> temporary pan modifier. preventDefault stops the
+    // page scroll AND (together with the blur) keeps a focused chip/button
+    // from being activated by the Space keyup; typing fields keep focus —
+    // they have nothing to toggle. Escape/arrows below are unaffected.
+    if (e.code === 'Space' || e.key === ' ') {
+      e.preventDefault();
+      if (!spaceDown) {
+        spaceDown = true;
+        var ae = document.activeElement;
+        if (ae && ae !== document.body && !typingInField() && ae.blur) ae.blur();
+        updateCursor();
+      }
+      return;
+    }
     if (e.key === 'Escape') {
       // §13.3: with the tool menu open, Escape closes ONLY the menu — the
       // active marking tool is left unchanged.
@@ -1046,6 +1073,24 @@
     p.x += dx;
     p.y += dy;
     setWarnExtra('');
+    refresh();
+  }
+
+  function onKeyUp(e) {
+    // §14.2: Space released -> normal tools again. A space-pan drag already in
+    // progress keeps going until pointerup (the button is still held).
+    if (e.code !== 'Space' && e.key !== ' ') return;
+    if (!spaceDown) return;
+    spaceDown = false;
+    updateCursor();
+  }
+
+  function onWindowBlur() {
+    // §14.2: window blur -> drop the modifier and end any in-progress space-pan
+    // drag cleanly, so pan mode can never get stuck after focus is lost.
+    if (!spaceDown) return;
+    spaceDown = false;
+    if (drag && drag.mode === 'pan') drag = null;
     refresh();
   }
 
@@ -1503,6 +1548,8 @@
       el.canvas.addEventListener('wheel', onWheel, { passive: false });
     }
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);        // §14.2: Space released -> end pan modifier
+    window.addEventListener('blur', onWindowBlur);    // §14.2: never leave pan mode stuck
   }
 
   function init() {

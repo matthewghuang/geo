@@ -1735,6 +1735,181 @@ async function solveViewTransform(page, rect, probeJson, label) {
   await page.click('#btnDemo');          // restore the full demo scene
   await page.waitForTimeout(200);
 
+  // ---- (v) SPACE-HOLD PAN MODIFIER (plan §14): holding Space + left-drag pans
+  // the view and NEVER places/moves a point, even with a marking step active;
+  // releasing Space resumes marking; window blur can never leave pan mode stuck.
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+  await page.click('#btnDemo');
+  await page.waitForTimeout(200);
+  const rectV = await getRect(page);
+  const Tv0 = await solveViewTransform(page, rectV, '/tmp/esta-probe-v0.json', 'demo (v)');
+  await page.click('#btnDemo');            // restore the full demo scene (view identical)
+  await page.waitForTimeout(200);
+  // no-HTTB fixture: a fresh demo export with points.headtube nulled. Import
+  // keeps the view as-is but clears state.activeStep, so the marking step is
+  // (re)activated below with its point still null.
+  const EvDemo = await exportJSONTo(page, '/tmp/esta-v-demo.json');
+  const noHT = JSON.parse(JSON.stringify(EvDemo));
+  noHT.points.headtube = null;
+  fs.writeFileSync('/tmp/esta-v-nohttb.json', JSON.stringify(noHT, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-v-nohttb.json');
+  await page.waitForTimeout(200);
+  await page.click('#btnHeadtube');        // active marking step whose point is null
+  await page.waitForTimeout(100);
+  const EvB = await exportJSONTo(page, '/tmp/esta-v-before.json');   // baseline points
+
+  // ---- v1: Space + left-drag on EMPTY canvas pans the view and places nothing
+  const panV = { x: rectV.x + rectV.w / 2, y: rectV.y + rectV.h / 2 };   // canvas centre
+  const minDistV = Math.min.apply(null, ['rear', 'front', 'bb', 'saddle', 'tip', 'bar'].map(k =>
+    Math.hypot(EvB.points[k].x * Tv0.z + Tv0.tx + rectV.x - panV.x,
+               EvB.points[k].y * Tv0.z + Tv0.ty + rectV.y - panV.y)));
+  check('v. setup: space-drag starts > 30 screen px from every placed marker',
+    minDistV > 30, 'nearest marker ' + minDistV.toFixed(1) + ' screen px from canvas-centre drag start');
+  await page.keyboard.down('Space');
+  const curSpace = await page.evaluate(() =>
+    getComputedStyle(document.getElementById('canvas')).cursor);
+  await page.mouse.move(panV.x, panV.y);
+  await page.mouse.down();
+  await page.mouse.move(panV.x + 40, panV.y - 23);
+  const curPan = await page.evaluate(() =>
+    getComputedStyle(document.getElementById('canvas')).cursor);
+  await page.mouse.move(panV.x + 80, panV.y - 47);
+  await page.mouse.move(panV.x + 120, panV.y - 70);
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  await page.waitForTimeout(150);
+  check('v. cursor: grab while Space is held, grabbing during the space-pan drag',
+    curSpace === 'grab' && curPan === 'grabbing',
+    'held=' + curSpace + ' dragging=' + curPan);
+  const Ev1 = await exportJSONTo(page, '/tmp/esta-v-spacepan.json');
+  check('v. space-drag on empty canvas: points.headtube still null and every other demo point unchanged (tol .01) — no point placed or moved',
+    Ev1.points.headtube === null &&
+    ['rear', 'front', 'bb', 'saddle', 'tip', 'bar'].every(k =>
+      Ev1.points[k] && EvB.points[k] &&
+      Math.abs(Ev1.points[k].x - EvB.points[k].x) < 0.01 &&
+      Math.abs(Ev1.points[k].y - EvB.points[k].y) < 0.01),
+    JSON.stringify({ before: EvB.points, after: Ev1.points }));
+  const Tv1 = await solveViewTransform(page, rectV, '/tmp/esta-probe-v1.json', 'post-space-pan');
+  check('v. space-drag (+120,-70): solved tx/ty shift by exactly the drag delta (tol 1.5 px), z unchanged (tol .1%)',
+    Math.abs((Tv1.tx - Tv0.tx) - 120) < 1.5 && Math.abs((Tv1.ty - Tv0.ty) + 70) < 1.5 &&
+    Math.abs(Tv1.z / Tv0.z - 1) < 0.001,
+    'dtx=' + (Tv1.tx - Tv0.tx).toFixed(3) + ' (want 120), dty=' + (Tv1.ty - Tv0.ty).toFixed(3) +
+    ' (want -70), z ratio=' + (Tv1.z / Tv0.z).toFixed(6));
+
+  // ---- v2: after keyup Space a plain click places the active step's point as before
+  await page.setInputFiles('#importInput', '/tmp/esta-v-nohttb.json');   // headtube null again
+  await page.waitForTimeout(200);
+  await page.click('#btnHeadtube');
+  await page.waitForTimeout(100);
+  const placeV = { x: rectV.x + rectV.w * 0.42, y: rectV.y + rectV.h * 0.55 };
+  const minPlace = Math.min.apply(null, ['rear', 'front', 'bb', 'saddle', 'tip', 'bar'].map(k =>
+    Math.hypot(noHT.points[k].x * Tv1.z + Tv1.tx + rectV.x - placeV.x,
+               noHT.points[k].y * Tv1.z + Tv1.ty + rectV.y - placeV.y)));
+  check('v. setup: placement click starts > 12 screen px from every marker (clear of the 8 px hit radius)',
+    minPlace > 12, 'nearest marker ' + minPlace.toFixed(1) + ' screen px');
+  await clickXY(page, placeV.x, placeV.y);
+  await page.waitForTimeout(150);
+  const Ev2 = await exportJSONTo(page, '/tmp/esta-v-place.json');
+  const expV = { x: (placeV.x - rectV.x - Tv1.tx) / Tv1.z,
+                 y: (placeV.y - rectV.y - Tv1.ty) / Tv1.z };
+  const advChip = await page.evaluate(() => ({
+    bar: document.getElementById('btnBar').selected,
+    headtube: document.getElementById('btnHeadtube').selected }));
+  check('v. keyup Space: plain click places headtube at the clicked image point (tol 1.5 px) and the step advances to bar',
+    Ev2.points.headtube &&
+    Math.hypot(Ev2.points.headtube.x - expV.x, Ev2.points.headtube.y - expV.y) < 1.5 &&
+    advChip.bar === true && advChip.headtube === false,
+    JSON.stringify({ got: Ev2.points.headtube, want: expV, chip: advChip }));
+
+  // ---- v3: Space + drag starting ON a demo marker pans the view AND leaves
+  // that marker's image coordinates untouched (space-pan beats marker-drag)
+  const rearV = { x: Ev2.points.rear.x * Tv1.z + Tv1.tx + rectV.x,
+                  y: Ev2.points.rear.y * Tv1.z + Tv1.ty + rectV.y };
+  const Ev3a = await exportJSONTo(page, '/tmp/esta-v-marker0.json');
+  await page.keyboard.down('Space');
+  await page.mouse.move(rearV.x, rearV.y);
+  await page.mouse.down();
+  await page.mouse.move(rearV.x - 30, rearV.y + 20);
+  await page.mouse.move(rearV.x - 60, rearV.y + 40);
+  await page.mouse.move(rearV.x - 90, rearV.y + 60);
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  await page.waitForTimeout(150);
+  const Ev3b = await exportJSONTo(page, '/tmp/esta-v-marker1.json');
+  check('v. space-drag starting ON the rear marker: every point image coord unchanged (tol .01) — space-pan beats marker-drag',
+    ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'].every(k =>
+      (Ev3a.points[k] && Ev3b.points[k] &&
+       Math.abs(Ev3b.points[k].x - Ev3a.points[k].x) < 0.01 &&
+       Math.abs(Ev3b.points[k].y - Ev3a.points[k].y) < 0.01) ||
+      (Ev3a.points[k] === null && Ev3b.points[k] === null)),
+    JSON.stringify({ before: Ev3a.points, after: Ev3b.points }));
+  const Tv2 = await solveViewTransform(page, rectV, '/tmp/esta-probe-v2.json', 'post-marker-space-pan');
+  check('v. space-drag on a marker (-90,+60): solved tx/ty shift by exactly the drag delta (tol 1.5 px), z unchanged (tol .1%)',
+    Math.abs((Tv2.tx - Tv1.tx) + 90) < 1.5 && Math.abs((Tv2.ty - Tv1.ty) - 60) < 1.5 &&
+    Math.abs(Tv2.z / Tv1.z - 1) < 0.001,
+    'dtx=' + (Tv2.tx - Tv1.tx).toFixed(3) + ' (want -90), dty=' + (Tv2.ty - Tv1.ty).toFixed(3) +
+    ' (want 60), z ratio=' + (Tv2.z / Tv1.z).toFixed(6));
+
+  // ---- v4: Space + click with NO drag — no point placed, active step still
+  // active, view byte-identical (canvas hash with the pointer parked at the click)
+  const holdV = { x: rectV.x + rectV.w * 0.6, y: rectV.y + rectV.h * 0.3 };
+  const Ev4a = await exportJSONTo(page, '/tmp/esta-v-nodrag0.json');
+  await page.mouse.move(holdV.x, holdV.y);
+  await page.waitForTimeout(120);
+  const h4a = await canvasHash(page);
+  const chip4a = await page.evaluate(() => document.getElementById('btnBB').selected);
+  await page.keyboard.down('Space');
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  await page.waitForTimeout(120);
+  const h4b = await canvasHash(page);
+  const Ev4b = await exportJSONTo(page, '/tmp/esta-v-nodrag1.json');
+  const chip4b = await page.evaluate(() => document.getElementById('btnBB').selected);
+  check('v. Space + click (no drag): every point unchanged (tol .01), #btnBB still the active step, canvas hash identical (view unchanged)',
+    ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'].every(k =>
+      (Ev4a.points[k] && Ev4b.points[k] &&
+       Math.abs(Ev4b.points[k].x - Ev4a.points[k].x) < 0.01 &&
+       Math.abs(Ev4b.points[k].y - Ev4a.points[k].y) < 0.01) ||
+      (Ev4a.points[k] === null && Ev4b.points[k] === null)) &&
+    chip4a === true && chip4b === true && h4a === h4b,
+    JSON.stringify({ before: Ev4a.points, after: Ev4b.points,
+      chip: [chip4a, chip4b], h0: h4a, h1: h4b }));
+
+  // ---- v5: Space held must not flip the focused chip / active tool (keydown
+  // prevents default AND blurs the focused control, so keyup cannot activate it)
+  await page.click('#btnHeadtube');
+  await page.waitForTimeout(80);
+  const chip0 = await page.evaluate(() => document.getElementById('btnHeadtube').selected);
+  await page.keyboard.down('Space');
+  const chipHold = await page.evaluate(() => ({
+    sel: document.getElementById('btnHeadtube').selected,
+    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
+  await page.keyboard.up('Space');
+  const chipAfter = await page.evaluate(() => document.getElementById('btnHeadtube').selected);
+  check('v. Space held: #btnHeadtube selected before/during/after unchanged (chip never activated), cursor grab while held',
+    chip0 === true && chipHold.sel === true && chipAfter === true && chipHold.cursor === 'grab',
+    JSON.stringify({ before: chip0, during: chipHold, after: chipAfter }));
+
+  // ---- v6: window blur resets the flag while Space is notionally held — the
+  // next plain click places a point again (pan mode cannot get stuck)
+  await page.keyboard.down('Space');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  const placeQ = { x: rectV.x + rectV.w * 0.5, y: rectV.y + rectV.h * 0.45 };
+  await clickXY(page, placeQ.x, placeQ.y);   // Space still "held" by the keyboard
+  await page.waitForTimeout(150);
+  const Ev6 = await exportJSONTo(page, '/tmp/esta-v-blur.json');
+  await page.keyboard.up('Space');
+  const expQ = { x: (placeQ.x - rectV.x - Tv2.tx) / Tv2.z,
+                 y: (placeQ.y - rectV.y - Tv2.ty) / Tv2.z };
+  const chip6 = await page.evaluate(() => document.getElementById('btnBar').selected);
+  check('v. window blur with Space held: plain click places headtube again (tol 1.5 px) and advances the step — pan mode never sticks',
+    Ev6.points.headtube &&
+    Math.hypot(Ev6.points.headtube.x - expQ.x, Ev6.points.headtube.y - expQ.y) < 1.5 &&
+    chip6 === true,
+    JSON.stringify({ got: Ev6.points.headtube, want: expQ, barChip: chip6 }));
+
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
   check('a. zero pageerror events', pageErrors.length === 0, pageErrors.join(' || '));
