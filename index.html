@@ -94,6 +94,26 @@
   #tabRenameInput{box-sizing:border-box;width:calc(100% - 16px);margin:4px 8px 6px;padding:5px 8px;
     border:1px solid var(--md-sys-color-outline);border-radius:6px;font:inherit;
     background:var(--md-sys-color-surface);color:var(--md-sys-color-on-surface)}
+  /* ---- §18 compare panel (sidebar, visible only while Compare is active) ---- */
+  #btnCompare{flex:0 0 auto}
+  #comparePanel{border-bottom:1px solid var(--md-sys-color-outline-variant);padding-bottom:6px}
+  #comparePanel h3{margin-top:4px}
+  #cmpBikes{display:flex;flex-direction:column;gap:3px;margin:4px 0}
+  #cmpBikes .cmp-inc{display:flex;gap:6px;align-items:center;font-size:12px}
+  #cmpRefRow,#cmpOverlayRow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  #cmpRefRow .lbl,#cmpOverlayRow .lbl{color:#40484d}
+  #cmpRef{font:inherit;max-width:170px;border:1px solid var(--md-sys-color-outline);
+    border-radius:6px;padding:3px 4px;background:var(--md-sys-color-surface);
+    color:var(--md-sys-color-on-surface)}
+  #cmpAlign{color:#5a646b;font-size:12px;margin:4px 0}
+  #cmpLegendWrap{overflow-x:auto;margin-top:4px}
+  #cmpLegend{border-collapse:collapse;font-size:10px;width:100%}
+  #cmpLegend th,#cmpLegend td{border-bottom:1px solid var(--md-sys-color-outline-variant);
+    padding:2px 3px;text-align:right;white-space:nowrap}
+  #cmpLegend th.cmp-name,#cmpLegend td.cmp-name{text-align:left}
+  #cmpLegend .cmp-sw{width:9px;height:9px;border-radius:2px;padding:0}
+  #cmpLegend tr.cmp-excluded td{color:#b06a00;text-align:left}
+  #cmpLegend .cmp-delta{color:#2f4858}
 </style>
 </head>
 <body>
@@ -102,6 +122,7 @@
     <div id="tabStrip">
       <md-tabs id="bikeTabs"></md-tabs>
       <md-outlined-button id="btnNewBike">+ New bike</md-outlined-button>
+      <md-outlined-button id="btnCompare">+ Compare</md-outlined-button>
       <span id="tabNotice" hidden></span>
       <div id="tabMenu" hidden>
         <input type="text" id="tabRenameInput" hidden>
@@ -146,6 +167,19 @@
     </div>
   </div>
   <div id="sidebar">
+    <div id="comparePanel" hidden>
+      <h3>Compare</h3>
+      <div id="cmpBikes"></div>
+      <div id="cmpRefRow"><span class="lbl">Reference</span><select id="cmpRef"></select></div>
+      <div id="cmpOverlayRow">
+        <md-switch id="cmpOverlay" aria-label="Photo overlay"></md-switch>
+        <span class="lbl">Photo overlay</span>
+        <span class="lbl">opacity</span>
+        <md-slider id="cmpOpacity" min="0" max="1" step="0.05" value="0.5" aria-label="Overlay opacity"></md-slider>
+      </div>
+      <div id="cmpAlign">BB-aligned &middot; axle horizontal &middot; shared mm scale</div>
+      <div id="cmpLegendWrap"><table id="cmpLegend"></table></div>
+    </div>
     <h3>Calibration</h3>
     <div id="scaleFrom">
       <span class="lbl">Scale from</span>

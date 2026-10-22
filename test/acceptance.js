@@ -2843,6 +2843,628 @@ async function solveViewTransform(page, rect, probeJson, label) {
     zTabs.length === 1 && /only bike/.test(zSt.notice),
     JSON.stringify({ tabs: zTabs, notice: zSt.notice }));
 
+  // ============ (w) ROUND-12: Compare tab — BB-aligned, mm-matched overlay (§18.4)
+  // Ground truth is INDEPENDENT of the app's own layout numbers: the documented
+  // compare rule (fold-up calibration from the STORED scene, local mm
+  // x = −setback / y = height, one common PX, margin 44, union auto-fit) is
+  // re-implemented here from the fixture scenes with require('../geometry.js')
+  // (G), and the alignment/scale claims are proved by getImageData colour
+  // probes on the live canvas — not by reading the hook's layout back.
+  const wFold = r => (r > 90 ? r - 180 : r <= -90 ? r + 180 : r);
+  const wSceneCal = (scene) => {
+    const c = G.calibration(scene.points.rear, scene.points.front, scene.wheelbaseMm);
+    const up = c.up.y > 0 ? { x: -c.up.x, y: -c.up.y } : c.up;
+    const out = { mmPerPx: c.mmPerPx, pxPerMm: c.pxPerMm, forward: c.forward, up,
+                  rollDeg: wFold(c.rollDeg) };
+    if (scene.calibration.source === 'diagonal') {          // the §8.1 diagonal override
+      out.mmPerPx = scene.calibration.diagonalMm /
+        G.len(G.sub(scene.points.saddle, scene.points.bb));
+      out.pxPerMm = 1 / out.mmPerPx;
+    }
+    return out;
+  };
+  const wKeys = ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'];
+  const wLocals = (scene) => {
+    const cal = wSceneCal(scene), lp = {};
+    for (const k of wKeys) {
+      const p = scene.points[k];
+      if (!p) { lp[k] = null; continue; }
+      const q = G.project(p, scene.points.bb, cal);
+      lp[k] = { x: -q.setback, y: q.height };
+    }
+    return { cal, lp };
+  };
+  const W_MARGIN = 44, W_PX_MIN = 0.02, W_PX_MAX = 20;   // app.js §18.1 constants
+  function wFit(localsList, W, H) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const lp of localsList) for (const k of wKeys) {
+      const v = lp[k]; if (!v) continue;
+      minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x);
+      minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
+    }
+    const spanX = maxX - minX, spanY = maxY - minY;
+    let PX = Math.min((W - 2 * W_MARGIN) / spanX, (H - 2 * W_MARGIN) / spanY);
+    PX = Math.min(W_PX_MAX, Math.max(W_PX_MIN, PX));
+    const R = Math.max(28, 0.42 * Math.min(spanX * PX, spanY * PX));
+    return { PX, R, spanX, spanY,
+      origin: { x: W / 2 - (minX + maxX) / 2 * PX, y: H / 2 + (minY + maxY) / 2 * PX } };
+  }
+  const wHex = hex => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16),
+                       parseInt(hex.slice(5, 7), 16)];
+  const wNum = t => Number(String(t).replace(/°/g, '').replace(/\u2212/g, '-').trim());
+  // Colour-centroid probe on the LIVE canvas (getImageData is taint-free: every
+  // photo enters as a data URL). box is CANVAS-relative CSS px; matches the
+  // exact marker colour only (tol ≤ 3/channel — translucent line pixels are
+  // ≥23 away). Coordinates are PIXEL CENTRES ((index + 0.5)/dpr), the pixel's
+  // sample point, so a symmetric disc's centroid is its geometric centre.
+  async function colorCentroid(page, box, rgb, tol) {
+    return page.evaluate(({ box, rgb, tol }) => {
+      const c = document.getElementById('canvas');
+      const dpr = window.devicePixelRatio || 1;
+      const sx = Math.round(box.x * dpr), sy = Math.round(box.y * dpr);
+      const sw = Math.max(1, Math.round(box.w * dpr)), sh = Math.max(1, Math.round(box.h * dpr));
+      let d;
+      try { d = c.getContext('2d').getImageData(sx, sy, sw, sh).data; }
+      catch (e) { return { n: -1, error: String(e), cx: null, cy: null }; }
+      let n = 0, ax = 0, ay = 0;
+      for (let j = 0; j < sh; j++) for (let i = 0; i < sw; i++) {
+        const k = (j * sw + i) * 4;
+        if (Math.abs(d[k] - rgb[0]) <= tol && Math.abs(d[k + 1] - rgb[1]) <= tol &&
+            Math.abs(d[k + 2] - rgb[2]) <= tol && d[k + 3] > 0) {
+          n++; ax += sx + i + 0.5; ay += sy + j + 0.5;
+        }
+      }
+      return { n, cx: n ? ax / n / dpr : null, cy: n ? ay / n / dpr : null };
+    }, { box, rgb, tol });
+  }
+  // every pixel of rgb across the whole live canvas ("never drawn" evidence)
+  async function colorCount(page, rgb, tol) {
+    return page.evaluate(({ rgb, tol }) => {
+      const c = document.getElementById('canvas');
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (Math.abs(d[i] - rgb[0]) <= tol && Math.abs(d[i + 1] - rgb[1]) <= tol &&
+            Math.abs(d[i + 2] - rgb[2]) <= tol && d[i + 3] > 0) n++;
+      }
+      return n;
+    }, { rgb, tol });
+  }
+  // JS heap via CDP Performance metrics (pattern from test/large-photo.test.js)
+  async function wHeapMB(cdp) {
+    try {
+      const m = await cdp.send('Performance.getMetrics');
+      const h = (m.metrics || []).find(x => x.name === 'JSHeapUsedSize');
+      if (h && isFinite(h.value)) return h.value / 1048576;
+    } catch (e) { /* fall through */ }
+    return 0;
+  }
+
+  // ---- w0: fixtures + four tabs (three calibrated at ~2.0 / ~2.78 / ~3.5
+  // px/mm with different geometries/calibrations, one NOT calibrated) --------
+  const W_A_IMG = { rear: { x: 100, y: 1330 }, front: { x: 2100, y: 1330 },
+    bb: { x: 1000, y: 1330 }, saddle: { x: 720, y: 30 }, tip: { x: 820, y: 50 },
+    headtube: { x: 1760, y: 250 }, bar: { x: 1940, y: 110 } };
+  const W_C_IMG = { rear: { x: 3000, y: 2050 }, front: { x: 1300, y: 1980 },
+    bb: { x: 2100, y: 2260 }, saddle: { x: 2817.904, y: 138.158 },
+    tip: { x: 3094.187, y: 234.187 }, headtube: { x: 1055.826, y: 395.462 },
+    bar: { x: 228.057, y: 81.14 } };                       // LEFT-facing + tilted
+  const W_D_IMG = { rear: null, front: null, bb: { x: 500, y: 600 },
+    saddle: { x: 420, y: 380 }, tip: null, headtube: null, bar: null };
+  const WA = '/tmp/esta-w-a.json', WC = '/tmp/esta-w-c.json', WD = '/tmp/esta-w-d.json';
+  const wRes = (e, d, s, roll, ts, th, hts, htr, bs, br) => ({
+    eSTA: e, diagonalMm: d, setbackMm: s, heightMm: d, rollDeg: roll,
+    tipSetbackMm: ts, tipHeightMm: th, headtubeStackMm: hts, headtubeReachMm: htr,
+    barStackMm: bs, barReachMm: br });
+  const W_SCENE_A = { version: 6, tool: 'esta-photo-tool', photoName: 'wphoto-a',
+    imageRotationDeg: 0, wheelbaseMm: 1000,
+    calibration: { source: 'wheelbase', diagonalMm: null },
+    points: W_A_IMG, results: wRes(77.8, 664.9, 140, 0, 90, 646.3, 540, 380, 610, 470) };
+  const W_SCENE_C = { version: 6, tool: 'esta-photo-tool', photoName: 'wphoto-c',
+    imageRotationDeg: 0, wheelbaseMm: 1000,
+    calibration: { source: 'diagonal', diagonalMm: 640 },
+    points: W_C_IMG, results: wRes(73.7, 640, 180, 2.4, 260, 644.7, 520, 320, 600, 560) };
+  const W_SCENE_D = { version: 6, tool: 'esta-photo-tool', photoName: 'wphoto-d',
+    imageRotationDeg: 0, wheelbaseMm: 1000,
+    calibration: { source: 'wheelbase', diagonalMm: null },
+    points: W_D_IMG, results: wRes(null, null, null, null, null, null, null, null, null, null) };
+  fs.writeFileSync(WA, JSON.stringify(W_SCENE_A, null, 2));
+  fs.writeFileSync(WC, JSON.stringify(W_SCENE_C, null, 2));
+  fs.writeFileSync(WD, JSON.stringify(W_SCENE_D, null, 2));
+  // legend fixtures: full-precision values computed with geometry.js FROM the
+  // fixture scenes (B = the round-10 levelbug fixture, already in LB_UNROT) —
+  // never hand-typed, so `===` against the stored-scene recompute is honest
+  const wLA = wLocals(W_SCENE_A), wLB = wLocals(LB_UNROT), wLC = wLocals(W_SCENE_C);
+  const wFixOf = (scene) => {
+    const cal = wSceneCal(scene), p = scene.points, bb = p.bb;
+    const qs = G.project(p.saddle, bb, cal), qt = G.project(p.tip, bb, cal);
+    const ht = G.project(p.headtube, bb, cal), ba = G.project(p.bar, bb, cal);
+    // setback/height follow the app's DISPLAY conventions: setback = project().setback
+    // (positive = behind the BB), tip/height use the straight-line distance
+    return { e: G.eSTA(p.saddle, bb, cal), d: G.distanceMm(p.saddle, bb, cal),
+      s: qs.setback, ts: qt.setback, th: G.distanceMm(p.tip, bb, cal),
+      hts: ht.height, htr: -ht.setback, bs: ba.height, br: -ba.setback,
+      px: cal.pxPerMm };
+  };
+  const W_FIX = { wphoto_a: wFixOf(W_SCENE_A), wphoto_b: wFixOf(LB_UNROT),
+                  wphoto_c: wFixOf(W_SCENE_C) };
+
+  await clearTabs(page);
+  await makeSynthPhoto(page, '/tmp/wphoto-a.png', 2200, 1400, '#2b4a63');
+  await makeSynthPhoto(page, '/tmp/wphoto-c.png', 3200, 2400, '#4a2b3a');
+  await makeSynthPhoto(page, '/tmp/wphoto-d.png', 4080, 3072, '#3a4a2b');
+  let wSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  const [wFcA] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+    page.click('#btnNewBike') ]);
+  if (wFcA) await wFcA.setFiles('/tmp/wphoto-a.png');
+  else await page.setInputFiles('#fileInput', '/tmp/wphoto-a.png');
+  await waitPhotoLoaded(page, wSeq);
+  await page.setInputFiles('#importInput', WA);
+  await page.waitForTimeout(250);
+  // delete the leftover empty "Bike 1" so the compare palette indexes are
+  // deterministic: [wphoto-a, PXL…, wphoto-c, wphoto-d] -> ['#ffd43b', …]
+  let wTabs = await readTabStrip(page);
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(wTabs, 'Bike 1') + '"]',
+    { button: 'right' });
+  await page.waitForTimeout(150);
+  await page.click('#tabMenu [data-act="delete"]');
+  await page.waitForTimeout(300);
+  // tab B = levelbug fixture on its real 4080x3072 photo (diagonal 640 mode)
+  wSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  const [wFcB] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+    page.click('#btnNewBike') ]);
+  if (wFcB) await wFcB.setFiles(LB_PHOTO);
+  else await page.setInputFiles('#fileInput', LB_PHOTO);
+  await waitPhotoLoaded(page, wSeq, 30000);
+  await page.setInputFiles('#importInput', LEVEL_UNROT);
+  await page.waitForTimeout(250);
+  // tab C: LEFT-facing + tilted, diagonal 640 -> 3.5 px/mm via the override
+  wSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  const [wFcC] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+    page.click('#btnNewBike') ]);
+  if (wFcC) await wFcC.setFiles('/tmp/wphoto-c.png');
+  else await page.setInputFiles('#fileInput', '/tmp/wphoto-c.png');
+  await waitPhotoLoaded(page, wSeq, 30000);
+  await page.setInputFiles('#importInput', WC);
+  await page.waitForTimeout(250);
+  // tab D: photo + markers but NO axles -> no calibration -> excluded + flagged
+  wSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  const [wFcD] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+    page.click('#btnNewBike') ]);
+  if (wFcD) await wFcD.setFiles('/tmp/wphoto-d.png');
+  else await page.setInputFiles('#fileInput', '/tmp/wphoto-d.png');
+  await waitPhotoLoaded(page, wSeq, 30000);
+  await page.setInputFiles('#importInput', WD);
+  await page.waitForTimeout(900);         // 400 ms autosave debounce + writes settle
+
+  const wRead = await readOut(page);
+  check('w. fixture D (4080x3072 photo, no axles): uncalibrated — readouts empty (—)',
+    wRead.e === '\u2014' && wRead.d === '\u2014', JSON.stringify(wRead));
+  wTabs = await readTabStrip(page);
+  const idA = zIdOf(wTabs, 'wphoto-a'), idB = zIdOf(wTabs, 'PXL_20261020_172714014'),
+        idC = zIdOf(wTabs, 'wphoto-c'), idD = zIdOf(wTabs, 'wphoto-d');
+  check('w. four tabs in deterministic order (wphoto-a, PXL…, wphoto-c, wphoto-d), Bike 1 deleted',
+    wTabs.length === 4 && !!idA && !!idB && !!idC && !!idD &&
+      wTabs.map(t => t.label.split(' - ')[0]).join(',') ===
+        'wphoto-a,PXL_20261020_172714014,wphoto-c,wphoto-d',
+    JSON.stringify(wTabs));
+  for (const [nm, id, fx] of [['a', idA, W_FIX.wphoto_a], ['b', idB, W_FIX.wphoto_b],
+                              ['c', idC, W_FIX.wphoto_c]]) {
+    await page.click('#bikeTabs md-primary-tab[data-tab-id="' + id + '"]');
+    // wait for THIS tab's eSTA to appear — the 12.5 MP photo restore is async
+    await page.waitForFunction((t) =>
+      document.getElementById('outE').textContent === t,
+      fx.e.toFixed(1) + '\u00b0', { timeout: 15000 });
+    const o = await readOut(page);
+    check('w. fixture ' + nm + ' readouts before compare: eSTA ' + fx.e.toFixed(1) +
+      ' / diagonal ' + fx.d.toFixed(1) + ' / setback ' + fx.s.toFixed(1) + ' (tol .1)',
+      Math.abs(num(o.e) - fx.e) < 0.1 && Math.abs(num(o.d) - fx.d) < 0.1 &&
+        Math.abs(num(o.s) - fx.s) < 0.1, JSON.stringify(o));
+  }
+
+  // ---- w1: open Compare ----------------------------------------------------
+  const wErr0 = pageErrors.length, wCon0 = consoleErrors.length;
+  await page.click('#btnCompare');
+  await page.waitForTimeout(400);
+  wTabs = await readTabStrip(page);
+  const wUi = await page.evaluate(() => ({
+    compareTab: !!document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"]'),
+    compareActive: !!(document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"]') || {}).active,
+    panelShown: !document.getElementById('comparePanel').hidden,
+    incBoxes: Array.from(document.querySelectorAll('#cmpBikes input[type=checkbox]')).map(cb => ({
+      id: cb.getAttribute('data-tab-id'), checked: cb.checked, disabled: cb.disabled })),
+    refOptions: Array.from(document.getElementById('cmpRef').options).map(o => o.textContent),
+    refValue: document.getElementById('cmpRef').value,
+    photoDisabled: document.getElementById('btnPhoto').disabled,
+    jsonDisabled: document.getElementById('btnJson').disabled,
+    importDisabled: document.getElementById('btnImport').disabled,
+    demoDisabled: document.getElementById('btnDemo').disabled,
+    thetaDisabled: document.getElementById('thetaSlider').disabled,
+    levelDisabled: document.getElementById('btnLevel').disabled,
+    protractorDisabled: document.getElementById('btnProtractor').disabled,
+    rearChipDisabled: document.getElementById('btnRear').disabled,
+    menuBtnOnCompare: !!document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"] .tab-menu-btn') }));
+  check('w. + Compare shows the special active Compare tab (outside tabs.list), panel visible, NO menu button on it (non-deletable)',
+    wTabs.length === 5 && wUi.compareTab && wUi.compareActive && wUi.panelShown &&
+      !wUi.menuBtnOnCompare, JSON.stringify({ tabs: wTabs, ui: wUi }));
+  check('w. compare mode disables every stale-scene action: photo/json/import/demo/theta/level/protractor + marking chips all disabled',
+    wUi.photoDisabled && wUi.jsonDisabled && wUi.importDisabled && wUi.demoDisabled &&
+      wUi.thetaDisabled && wUi.levelDisabled && wUi.protractorDisabled &&
+      wUi.rearChipDisabled, JSON.stringify(wUi));
+  check('w. panel: 4 include checkboxes (3 enabled, uncalibrated D disabled+unchecked), reference select defaults to the FIRST included bike (wphoto-a)',
+    wUi.incBoxes.length === 4 &&
+      wUi.incBoxes.filter(b => !b.disabled).length === 3 &&
+      wUi.incBoxes.every(b => b.checked === !b.disabled) &&
+      wUi.refOptions.length === 3 && wUi.refOptions[0] === 'wphoto-a' &&
+      wUi.refValue === idA, JSON.stringify(wUi));
+  const wHook1 = await page.evaluate(() => window.__estaCompare);
+  check('w. __estaCompare hook active, identity view (zoom 1, no pan), opacity default 0.5, overlay OFF, alignMode axle',
+    wHook1.active === true && wHook1.view.zoom === 1 && wHook1.view.x === 0 &&
+      wHook1.view.y === 0 && wHook1.opacity === 0.5 && wHook1.overlay === false &&
+      wHook1.alignMode === 'axle', JSON.stringify(wHook1.view));
+  check('w. per-bike px/mm from the three calibrations ≈ 2.0 / 2.78 / 3.5 (tol 1e-6) — hook\'s OWN scale field',
+    Math.abs(wHook1.bikes.find(b => b.id === idA).pxPerMm - W_FIX.wphoto_a.px) < 1e-6 &&
+      Math.abs(wHook1.bikes.find(b => b.id === idB).pxPerMm - W_FIX.wphoto_b.px) < 1e-6 &&
+      Math.abs(wHook1.bikes.find(b => b.id === idC).pxPerMm - W_FIX.wphoto_c.px) < 1e-6,
+    JSON.stringify(wHook1.bikes.map(b => [b.name, b.pxPerMm])));
+
+  // ---- w2: alignment + mm-scale probes (independent fit + live pixels) -----
+  const wCanvas = await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    const dpr = window.devicePixelRatio || 1;
+    return { w: c.width / dpr, h: c.height / dpr };
+  });
+  const wFitExp = wFit([wLA.lp, wLB.lp, wLC.lp], wCanvas.w, wCanvas.h);
+  const wHook = wHook1;   // same render as the probes below
+  check('w. hook commonPxPerMm + origin equal the INDEPENDENT spec fit (margin 44, union of fixture locals, clamp 0.02..20) within 1e-6 px',
+    Math.abs(wHook.commonPxPerMm - wFitExp.PX) < 1e-6 &&
+      Math.abs(wHook.origin.x - wFitExp.origin.x) < 1e-6 &&
+      Math.abs(wHook.origin.y - wFitExp.origin.y) < 1e-6,
+    JSON.stringify({ hook: { px: wHook.commonPxPerMm, o: wHook.origin },
+      independent: { px: wFitExp.PX, o: wFitExp.origin } }));
+  const wTol = 3;   // per-channel exact-marker match (blended lines are ≥11 away)
+  const wBB = [];
+  for (const b of wHook.bikes.filter(b => b.included)) {
+    const cen = await colorCentroid(page, { x: wFitExp.origin.x - 22, y: wFitExp.origin.y - 22,
+      w: 44, h: 44 }, wHex(b.color), wTol);
+    wBB.push({ id: b.id, name: b.name, color: b.color, cen });
+  }
+  let wBBMaxPair = 0;
+  for (let i = 0; i < wBB.length; i++) for (let j = i + 1; j < wBB.length; j++) {
+    wBBMaxPair = Math.max(wBBMaxPair, Math.hypot(wBB[i].cen.cx - wBB[j].cen.cx,
+      wBB[i].cen.cy - wBB[j].cen.cy));
+  }
+  const wBBMaxSpec = Math.max(...wBB.map(b =>
+    Math.hypot(b.cen.cx - wFitExp.origin.x, b.cen.cy - wFitExp.origin.y)));
+  console.log('w. BB probe (colour centroids, canvas logical px): ' + JSON.stringify(
+    wBB.map(b => ({ name: b.name, color: b.color, n: b.cen.n, cx: b.cen.cx, cy: b.cen.cy }))) +
+    ' | spec origin ' + JSON.stringify(wFitExp.origin));
+  check('w. PROBE: every included bike\'s BB disc renders with ≥60 exact-colour pixels and all centroids coincide within 0.5 px (all BBs at ONE canvas point)',
+    wBB.length === 3 && wBB.every(b => b.cen.n >= 60) && wBBMaxPair < 0.5,
+    'maxPair=' + wBBMaxPair.toFixed(4) + ' px counts=' +
+      JSON.stringify(wBB.map(b => b.cen.n)));
+  check('w. PROBE: those BB centroids equal the spec-recomputed origin within 0.5 px (independent of the app\'s hook)',
+    wBBMaxSpec < 0.5, 'max deviation=' + wBBMaxSpec.toFixed(4) + ' px');
+  const wLp = { [idA]: wLA.lp, [idB]: wLB.lp, [idC]: wLC.lp };
+  const wDiag = { [idA]: W_FIX.wphoto_a.d, [idB]: W_FIX.wphoto_b.d, [idC]: W_FIX.wphoto_c.d };
+  const wSad = [];
+  for (const b of wHook.bikes.filter(b => b.included)) {
+    const lp = wLp[b.id];
+    const exp = { x: wFitExp.origin.x + lp.saddle.x * wFitExp.PX,
+                  y: wFitExp.origin.y - lp.saddle.y * wFitExp.PX };
+    const cen = await colorCentroid(page, { x: exp.x - 14, y: exp.y - 14, w: 28, h: 28 },
+      wHex(b.color), wTol);
+    const bb = wBB.find(x => x.id === b.id).cen;
+    const dist = Math.hypot(cen.cx - bb.cx, cen.cy - bb.cy);
+    wSad.push({ id: b.id, name: b.name, cen, dist, exp,
+      want: wDiag[b.id] * wFitExp.PX, ratio: cen.n ? dist / wDiag[b.id] : NaN });
+  }
+  console.log('w. saddle probe: ' + JSON.stringify(wSad.map(s => ({
+    name: s.name, n: s.cen.n, cx: s.cen.cx, cy: s.cen.cy, distPx: s.dist,
+    wantPx: s.want, errPx: s.dist - s.want }))) + ' | PX=' + wFitExp.PX);
+  for (const s of wSad) {
+    check('w. PROBE: ' + s.name + ' saddle disc sits its own ' + wDiag[s.id].toFixed(1) +
+      ' mm saddle diagonal from ITS BB centroid at the common scale (tol 0.5 px)',
+      s.cen.n >= 30 && Math.abs(s.dist - s.want) < 0.5,
+      'dist=' + s.dist.toFixed(4) + ' px want=' + s.want.toFixed(4) +
+        ' px (n=' + s.cen.n + ')');
+  }
+  const wRatioSpread = Math.max(...wSad.map(s =>
+    Math.abs(s.dist / wDiag[s.id] - wSad[0].dist / wDiag[wSad[0].id]))) * 640;
+  check('w. PROBE: mm-scale matched — the px-per-mm implied by each bike\'s saddle distance agrees across bikes within 0.5 px at the 640 mm scale',
+    wRatioSpread < 0.5, 'spread=' + wRatioSpread.toFixed(4) + ' px (640 mm scale)');
+  // stored scenes (LS mirror — raw storage, not the hook) -> geometry.js recompute
+  const wScenes = await page.evaluate(() => {
+    const out = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.indexOf('esta.tabs.scene.') === 0) {
+        out[k.slice('esta.tabs.scene.'.length)] = JSON.parse(localStorage.getItem(k));
+      }
+    }
+    return out;
+  });
+  const wLegend = await page.evaluate(() => {
+    const rows = {};
+    document.querySelectorAll('#cmpLegend tr[data-tab-id]').forEach(tr => {
+      const id = tr.getAttribute('data-tab-id');
+      const cells = {}, deltas = {};
+      tr.querySelectorAll('[data-metric]').forEach(td => {
+        cells[td.getAttribute('data-metric')] = td.textContent; });
+      tr.querySelectorAll('[data-delta-metric]').forEach(sp => {
+        deltas[sp.getAttribute('data-delta-metric')] = sp.textContent; });
+      rows[id] = { name: (tr.querySelector('.cmp-name') || {}).textContent || '',
+        color: tr.getAttribute('data-color'), cells, deltas,
+        excluded: tr.classList.contains('cmp-excluded'), text: tr.textContent };
+    });
+    return rows;
+  });
+  // eSTA ray: hook rayEnd angle vs geometry.js recompute from the STORED scene,
+  // vs the spec ray end, AND vs the legend cell
+  const wR = wFitExp.R;
+  for (const [nm, id, fx, lp] of [['wphoto-a', idA, W_FIX.wphoto_a, wLA],
+                                  ['wphoto-b', idB, W_FIX.wphoto_b, wLB],
+                                  ['wphoto-c', idC, W_FIX.wphoto_c, wLC]]) {
+    const scene = wScenes[id];
+    const cal = wSceneCal(scene);
+    const eRe = G.eSTA(scene.points.saddle, scene.points.bb, cal);
+    const b = wHook.bikes.find(x => x.id === id);
+    const ang = Math.atan2(wHook.origin.y - b.rayEnd.y, wHook.origin.x - b.rayEnd.x) * 180 / Math.PI;
+    const th = eRe * Math.PI / 180;
+    const rayExp = { x: wFitExp.origin.x - wR * 1.1 * wFitExp.PX * Math.cos(th),
+                     y: wFitExp.origin.y - wR * 1.1 * wFitExp.PX * Math.sin(th) };
+    const rayDev = Math.hypot(b.rayEnd.x - rayExp.x, b.rayEnd.y - rayExp.y);
+    const legendE = wNum(wLegend[id].cells.eSTA);
+    check('w. eSTA ray of ' + nm + ': hook rayEnd angle == geometry.js recompute from the STORED scene (' +
+      eRe.toFixed(3) + '°, tol .02) == legend cell (' + legendE.toFixed(1) + '°, tol .1) == fixture (' +
+      fx.e.toFixed(3) + '°, tol .05); rayEnd within 0.5 px of the spec ray end',
+      Math.abs(ang - eRe) < 0.02 && Math.abs(legendE - eRe) < 0.1 &&
+        Math.abs(legendE - fx.e) < 0.1 && rayDev < 0.5 && fx.e === eRe,
+      JSON.stringify({ angle: ang, recompute: eRe, legend: legendE, fixture: fx.e,
+        rayDevPx: rayDev }));
+  }
+
+  // ---- w3: legend values = fixtures, delta = bike − reference --------------
+  const wMetricKey = { eSTA: 'e', diagonalMm: 'd', setbackMm: 's', tipSetbackMm: 'ts',
+    tipHeightMm: 'th', headtubeStackMm: 'hts', headtubeReachMm: 'htr',
+    barStackMm: 'bs', barReachMm: 'br' };
+  for (const [nm, id, fx] of [['wphoto-a', idA, W_FIX.wphoto_a],
+                              ['wphoto-b', idB, W_FIX.wphoto_b],
+                              ['wphoto-c', idC, W_FIX.wphoto_c]]) {
+    const devs = {};
+    let worst = 0;
+    for (const m of Object.keys(wMetricKey)) {
+      const got = wNum(wLegend[id].cells[m]);
+      devs[m] = got;
+      worst = Math.max(worst, Math.abs(got - fx[wMetricKey[m]]));
+    }
+    check('w. legend row ' + nm + ' equals its per-tab fixture for all 9 metrics (eSTA/diag/setback/tip s/tip h/HT/bar, tol .1)',
+      worst < 0.1, JSON.stringify({ cells: devs, worst }));
+  }
+  const wDL = wNum(wLegend[idC].deltas.eSTA), wDD = wNum(wLegend[idC].deltas.diagonalMm);
+  check('w. delta column = bike − reference: ' + 'wphoto-c vs wphoto-a eSTA ' + wDL.toFixed(1) +
+    '° (want ' + (W_FIX.wphoto_c.e - W_FIX.wphoto_a.e).toFixed(1) + ') and diagonal ' +
+    wDD.toFixed(1) + ' mm (want ' + (W_FIX.wphoto_c.d - W_FIX.wphoto_a.d).toFixed(1) + ', tol .1)',
+    Math.abs(wDL - (W_FIX.wphoto_c.e - W_FIX.wphoto_a.e)) < 0.1 &&
+      Math.abs(wDD - (W_FIX.wphoto_c.d - W_FIX.wphoto_a.d)) < 0.1,
+    JSON.stringify({ eSTADelta: wDL, diagDelta: wDD }));
+  const wBS = wNum(wLegend[idB].deltas.setbackMm), wTS = wNum(wLegend[idB].deltas.tipSetbackMm);
+  check('w. delta column = bike − reference: wphoto-b vs wphoto-a setback ' + wBS.toFixed(1) +
+    ' mm (want ' + (W_FIX.wphoto_b.s - W_FIX.wphoto_a.s).toFixed(1) + ') and tip setback ' +
+    wTS.toFixed(1) + ' mm (want ' + (W_FIX.wphoto_b.ts - W_FIX.wphoto_a.ts).toFixed(1) + ', tol .1)',
+    Math.abs(wBS - (W_FIX.wphoto_b.s - W_FIX.wphoto_a.s)) < 0.1 &&
+      Math.abs(wTS - (W_FIX.wphoto_b.ts - W_FIX.wphoto_a.ts)) < 0.1,
+    JSON.stringify({ setbackDelta: wBS, tipSetbackDelta: wTS }));
+  check('w. reference row carries no delta (all —) + legend names/colors match the tabs/hook',
+    idA in wLegend &&
+      Object.keys(wMetricKey).every(m => wLegend[idA].deltas[m] === '—') &&
+      wLegend[idA].color === wHook.bikes.find(b => b.id === idA).color &&
+      wLegend[idC].name === 'wphoto-c',
+    JSON.stringify({ a: wLegend[idA], cColor: wLegend[idC] && wLegend[idC].color }));
+
+  // ---- w4: an uncalibrated tab is excluded + flagged + never drawn ---------
+  const wD = wHook.bikes.find(b => b.id === idD);
+  const wDEx = wHook.excluded.find(x => x.id === idD);
+  check('w. uncalibrated tab excluded with reason "not calibrated"; hook bike entry included:false with null pts/values/rayEnd',
+    !!wDEx && wDEx.reason === 'not calibrated' && wD.included === false &&
+      wD.pts === null && wD.values === null && wD.rayEnd === null &&
+      wD.pxPerMm === null, JSON.stringify({ excluded: wDEx, bike: wD }));
+  check('w. legend flags it: row "excluded — not calibrated" with its data-tab-id + data-color',
+    !!wLegend[idD] && wLegend[idD].excluded &&
+      /excluded \u2014 not calibrated/.test(wLegend[idD].text) &&
+      !!wLegend[idD].color, JSON.stringify(wLegend[idD]));
+  const wDCount = await colorCount(page, wHex(wD.color), wTol);
+  check('w. PROBE: the uncalibrated tab\'s colour has ZERO pixels on the canvas (never drawn)',
+    wDCount === 0, 'pixels of ' + wD.color + ': ' + wDCount);
+
+  // ---- w5: include/exclude toggles change the overlay; colours stable ------
+  const wColors0 = {};
+  for (const b of wHook.bikes) wColors0[b.id] = b.color;
+  const wCounts0 = {};
+  for (const id of [idA, idB, idC]) {
+    wCounts0[id] = await colorCount(page, wHex(wColors0[id]), wTol);
+  }
+  check('w. PROBE: all three calibrated bikes drawn by default (each colour >100 px), uncalibrated D = 0',
+    Object.values(wCounts0).every(n => n > 100) && wDCount === 0,
+    JSON.stringify(wCounts0));
+  await page.click('#cmp-inc-' + idB);
+  await page.waitForTimeout(250);
+  let wHook5 = await page.evaluate(() => window.__estaCompare);
+  const wBCountOff = await colorCount(page, wHex(wColors0[idB]), wTol);
+  check('w. uncheck wphoto-b: drawn-bike count 3 -> 2, its colour disappears from the canvas, no legend row for it',
+    wHook5.bikes.filter(b => b.included).length === 2 &&
+      wHook5.bikes.find(b => b.id === idB).included === false &&
+      wBCountOff === 0 && !(idB in await wLegend2(page)),
+    JSON.stringify({ included: wHook5.bikes.filter(b => b.included).map(b => b.name),
+      bPixels: wBCountOff }));
+  async function wLegend2(p) {
+    return p.evaluate(() => {
+      const rows = {};
+      document.querySelectorAll('#cmpLegend tr[data-tab-id]').forEach(tr => {
+        rows[tr.getAttribute('data-tab-id')] = true; });
+      return rows;
+    });
+  }
+  await page.click('#cmp-inc-' + idB);
+  await page.waitForTimeout(250);
+  wHook5 = await page.evaluate(() => window.__estaCompare);
+  const wBCountOn = await colorCount(page, wHex(wColors0[idB]), wTol);
+  const wColors5 = await page.evaluate(() => {
+    const o = {};
+    window.__estaCompare.bikes.forEach(b => { o[b.id] = b.color; });
+    return o;
+  });
+  check('w. re-check wphoto-b: count back to 3, colour back (>100 px), and colour<->tab mapping IDENTICAL across toggles',
+    wHook5.bikes.filter(b => b.included).length === 3 && wBCountOn > 100 &&
+      JSON.stringify(wColors5) === JSON.stringify(wColors0),
+    JSON.stringify({ bPixels: wBCountOn, colors: wColors5 }));
+
+  // ---- w9a: compare PNG export does not throw (before the overlay test) ----
+  const wErrA = pageErrors.length;
+  {
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }),
+      page.click('#btnPng')]);
+    await dl.saveAs('/tmp/esta-w-compare.png');
+    const png = fs.readFileSync('/tmp/esta-w-compare.png');
+    check('w. compare-mode PNG export: download with PNG signature + > 10 kB, no pageerror',
+      png.length > 10240 &&
+        png.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
+        pageErrors.length === wErrA,
+      png.length + ' bytes, new pageerrors=' + (pageErrors.length - wErrA));
+    console.log('w. compare PNG saved: /tmp/esta-w-compare.png (' + png.length + ' bytes)');
+  }
+
+  // ---- w6: photo overlay (default OFF -> ON): renders clean, heap bounded --
+  const wHash0 = await canvasHash(page);
+  const wCdp = await context.newCDPSession(page);
+  await wCdp.send('Performance.enable').catch(() => {});
+  let wHeapPeak = await wHeapMB(wCdp);
+  const wErrB = pageErrors.length, wConB = consoleErrors.length;
+  await page.click('#cmpOverlay');
+  await page.waitForTimeout(200);
+  let wHookO = await page.evaluate(() => window.__estaCompare);
+  check('w. overlay switch turns the photo overlay ON in the hook (default was OFF), 3 photos wanted',
+    wHookO.overlay === true && wHookO.photos.wanted === 3 && wHookO.photos.ready <= 3,
+    JSON.stringify(wHookO.photos));
+  // sequential capped loads: sample the heap while waiting for ready === wanted
+  try {
+    await page.waitForFunction(() => window.__estaCompare.photos.wanted > 0 &&
+      window.__estaCompare.photos.ready === window.__estaCompare.photos.wanted,
+      null, { timeout: 60000 });
+  } catch (e) { /* the ready/wanted check below reports it */ }
+  for (let i = 0; i < 6; i++) {
+    wHeapPeak = Math.max(wHeapPeak, await wHeapMB(wCdp));
+    await page.waitForTimeout(300);
+  }
+  const wHash1 = await canvasHash(page);
+  wHookO = await page.evaluate(() => window.__estaCompare);
+  check('w. overlay composites all 3 included photos (ready === wanted), canvas pixels changed, ZERO console/page errors',
+    wHookO.photos.ready === 3 && wHash1 !== wHash0 &&
+      pageErrors.length === wErrB && consoleErrors.length === wConB,
+    JSON.stringify({ photos: wHookO.photos, hashChanged: wHash1 !== wHash0,
+      newPageErrors: pageErrors.slice(wErrB), newConsoleErrors: consoleErrors.slice(wConB) }));
+  check('w. overlay heap bounded with 3 large photos (incl. two 4080x3072): peak < 512 MB',
+    wHeapPeak > 0 && wHeapPeak < 512, 'peak JS heap ' + wHeapPeak.toFixed(1) + ' MB');
+  console.log('w. JS heap with overlay: peak ' + wHeapPeak.toFixed(1) + ' MB (limit 512)');
+
+  // ---- w7: settings survive page.reload() (origin: file://) ---------------
+  const wLSBefore = await page.evaluate(() => localStorage.getItem('esta.tabs.compare.v1'));
+  console.log('w. compare settings BEFORE reload (' + PAGE_URL + '): ' + wLSBefore);
+  // fixture state for the reload: B excluded, reference = C, overlay ON, opacity 0.3
+  await page.click('#cmp-inc-' + idB);
+  await page.selectOption('#cmpRef', idC);
+  await page.evaluate(() => {
+    const s = document.getElementById('cmpOpacity');
+    s.value = '0.3';
+    s.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForTimeout(300);
+  const wLSConfigured = await page.evaluate(() => localStorage.getItem('esta.tabs.compare.v1'));
+  check('w. settings written immediately to the round-11 LS key esta.tabs.compare.v1 (included excludes B, reference = C, opacity 0.3)',
+    wLSBefore !== wLSConfigured && /"reference":"[^"]+"/.test(wLSConfigured || '') &&
+      wLSConfigured.indexOf(idC) >= 0 && wLSConfigured.indexOf('"opacity":0.3') >= 0 &&
+      wLSConfigured.indexOf(idB) < 0,
+    wLSConfigured);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(1600);
+  const wLSAfter = await page.evaluate(() => localStorage.getItem('esta.tabs.compare.v1'));
+  console.log('w. compare settings AFTER reload: ' + wLSAfter);
+  check('w. reload: compare settings byte-identical in localStorage (raw evidence above)',
+    wLSAfter === wLSConfigured && wLSAfter !== null, JSON.stringify({ before: wLSConfigured, after: wLSAfter }));
+  wTabs = await readTabStrip(page);
+  check('w. reload: 4 bike tabs restored in order (Compare is not persistent state itself)',
+    wTabs.length === 4 &&
+      wTabs.map(t => t.label.split(' - ')[0]).join(',') ===
+        'wphoto-a,PXL_20261020_172714014,wphoto-c,wphoto-d', JSON.stringify(wTabs));
+  await page.click('#btnCompare');
+  await page.waitForTimeout(400);
+  const wHook7 = await page.evaluate(() => window.__estaCompare);
+  const wUi7 = await page.evaluate(() => ({
+    ref: document.getElementById('cmpRef').value,
+    inc: Array.from(document.querySelectorAll('#cmpBikes input[type=checkbox]'))
+      .map(cb => [cb.getAttribute('data-tab-id'), cb.checked]),
+    overlay: document.getElementById('cmpOverlay').selected,
+    opacity: document.getElementById('cmpOpacity').value,
+    colors: window.__estaCompare.bikes.map(b => [b.id, b.color]) }));
+  check('w. after reload + reopen: reference = C, B still unchecked, overlay ON, opacity 0.3 restored (tol 1e-6)',
+    wHook7.refId === idC && wHook7.overlay === true &&
+      Math.abs(wHook7.opacity - 0.3) < 1e-6 &&
+      wHook7.bikes.find(b => b.id === idB).included === false &&
+      wHook7.bikes.find(b => b.id === idA).included === true &&
+      wUi7.ref === idC &&
+      wUi7.inc.every(([id, on]) => on === (id === idA || id === idC)) &&
+      wUi7.overlay === true && Math.abs(parseFloat(wUi7.opacity) - 0.3) < 1e-6,
+    JSON.stringify({ hook: { ref: wHook7.refId, overlay: wHook7.overlay, opacity: wHook7.opacity },
+      ui: wUi7, excluded: wHook7.excluded }));
+  check('w. after reload: colour <-> tab mapping unchanged (position-palette stability across reload)',
+    JSON.stringify(wUi7.colors) === JSON.stringify(Object.entries(wColors0)),
+    JSON.stringify({ now: wUi7.colors, before: wColors0 }));
+
+  // ---- w8: switching back restores single-bike editing exactly ------------
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + idA + '"]');
+  await page.waitForFunction((t) =>
+    document.getElementById('outE').textContent === t,
+    W_FIX.wphoto_a.e.toFixed(1) + '\u00b0', { timeout: 15000 });
+  await page.waitForTimeout(300);
+  const wExit = await page.evaluate(() => ({
+    active: window.__estaCompare.active,
+    panelHidden: document.getElementById('comparePanel').hidden,
+    compareTabGone: !document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"]'),
+    photoEnabled: !document.getElementById('btnPhoto').disabled,
+    thetaEnabled: !document.getElementById('thetaSlider').disabled,
+    rearChipEnabled: !document.getElementById('btnRear').disabled,
+    drop: document.getElementById('drop').style.display }));
+  const wOutA = await readOut(page);
+  check('w. back on wphoto-a: Compare tab + panel gone, editing controls re-enabled, the last bike\'s scene NOT lost (eSTA 77.8, photo shown)',
+    wExit.active === false && wExit.panelHidden && wExit.compareTabGone &&
+      wExit.photoEnabled && wExit.thetaEnabled && wExit.rearChipEnabled &&
+      wExit.drop === 'none' && Math.abs(num(wOutA.e) - W_FIX.wphoto_a.e) < 0.1,
+    JSON.stringify({ exit: wExit, out: wOutA }));
+  // clicking with a marking tool places a point again (v2-style)
+  const wExp0 = await exportJSONTo(page, '/tmp/esta-w-edit-before.json');
+  await page.click('#btnFront');
+  const wRect = await getRect(page);
+  await clickXY(page, wRect.x + wRect.w * 0.62, wRect.y + wRect.h * 0.35);
+  await page.waitForTimeout(300);
+  const wExp1 = await exportJSONTo(page, '/tmp/esta-w-edit-after.json');
+  check('w. editing restored after compare: a canvas click with the Front tool MOVED the front marker (scene was editable again)',
+    !!wExp1.points.front &&
+      Math.hypot(wExp1.points.front.x - wExp0.points.front.x,
+        wExp1.points.front.y - wExp0.points.front.y) > 30,
+    JSON.stringify({ before: wExp0.points.front, after: wExp1.points.front }));
+  const wPh0 = await canvasHash(page);
+  await page.click('#btnProtractor');
+  await page.waitForTimeout(200);
+  const wPh1 = await canvasHash(page);
+  await page.click('#btnProtractor');
+  await page.waitForTimeout(200);
+  check('w. protractor switch works again after compare (canvas pixels change)',
+    wPh0 !== wPh1, wPh0 + ' vs ' + wPh1);
+
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
   check('a. zero pageerror events', pageErrors.length === 0, pageErrors.join(' || '));

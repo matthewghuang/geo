@@ -53,6 +53,24 @@
   var tabNoticeKind = '';      // 'noidb' | 'save' | 'nophoto' | ''
   var persistSuppress = false; // set by the __estaStorageWipe test hook only
 
+  // ---- §18 Compare tab: BB-aligned, mm-matched multi-bike overlay ------------
+  // The Compare tab is a SPECIAL tab id that is never in tabs.list: it is not a
+  // bike, owns no photo, and cannot be renamed/duplicated/deleted (its strip
+  // element carries no menu button). While it is active,
+  // tabs.activeId === COMPARE_ID, so activeTab() is null — captureActiveTab
+  // therefore captures nothing and persistIndex only ever serialises
+  // tabs.list: a bike scene can never be written into a compare record (there
+  // is no compare record in IndexedDB at all — settings live in the LS mirror
+  // key LS_COMPARE, which the round-11 __estaStorageWipe prefix-sweep covers).
+  // Settings: { included tab ids (null = default), reference id, photo overlay
+  // on/off, opacity 0..1, align mode } through the round-11 storage layer.
+  var COMPARE_ID = 'compare';           // data-tab-id; newTabId() always prefixes 'tab-'
+  var LS_COMPARE = 'esta.tabs.compare.v1';
+  var compare = { active: false, included: null, refId: null,
+                  overlay: false, opacity: 0.5, alignMode: 'axle' };
+  // photo-overlay cache: tabId -> { blob, cnv, iw, ih } (≤2048 px offscreen copy)
+  var cmpPhotos = {}, cmpPhotoBusy = false;
+
   // §13.1: headtube (top center of the head tube, teal) + bar (handlebar
   // reference point, magenta) are OPTIONAL — every feature keeps working
   // without them and their readouts show — until placed.
@@ -119,22 +137,27 @@
   function setWarnExtra(msg) { warnExtra = msg || ''; }
 
   // ------------------------------------------------------- geometry accessors
-  // The app's single calibration entry point (the only Geom.calibration call
-  // site in app.js). §4.1 computes up = {x: forward.y, y: -forward.x}, which is
+  // §18.1: sceneCalibration is the ONE calibration implementation (the only
+  // Geom.calibration call site in app.js): the live single-bike path and the
+  // compare overlay — which must calibrate from each tab's STORED scene, never
+  // live state — share it, so a tab's compare scale can never drift from what
+  // that tab displayed. scene = { points, wheelbaseMm, calibration } — exactly
+  // the buildScene()/v6-export shape.
+  // §4.1 computes up = {x: forward.y, y: -forward.x}, which is
   // world-up only when the bike faces RIGHT in image coords. §2 assumes the
   // photo is roughly upright, so screen-up is world-up: when up points down the
   // screen (cal.up.y > 0, i.e. a left-facing bike), negate it so heights/eSTA
   // come out positive. forward is left unchanged — for a left-facing bike
   // rearward is +x in the image, so setback = -(d·forward) stays correct.
   // Degenerate-axle errors from Geom.calibration propagate to the callers'
-  // existing try/catch guards (getCal, updateReadouts, demoCheck).
-  // Scale source (§8.1): the axle line ALWAYS defines forward/up/rollDeg;
+  // existing try/catch guards (getCal, updateReadouts, demoCheck, the compare
+  // model). Scale source (§8.1): the axle line ALWAYS defines forward/up/rollDeg;
   // in 'diagonal' mode the mm scale is overridden with the entered
   // BB->saddle-diagonal reference (needs bb + saddle points + diagonalMm).
-  function orientedCal() {
-    var p = state.points;
+  function sceneCalibration(scene) {
+    var p = scene.points;
     if (!Geom || !p.rear || !p.front) return null;
-    var cal = Geom.calibration(p.rear, p.front, state.wheelbaseMm);
+    var cal = Geom.calibration(p.rear, p.front, scene.wheelbaseMm);
     var up = cal.up.y > 0 ? { x: -cal.up.x, y: -cal.up.y } : cal.up;
     var out = {
       mmPerPx: cal.mmPerPx,
@@ -146,14 +169,26 @@
       // roll is atan2(forward.y, forward.x) with forward.x > 0, already in range).
       rollDeg: foldRoll(cal.rollDeg)
     };
-    if (state.scaleSource === 'diagonal') {
-      if (!(state.diagonalMm > 0) || !p.bb || !p.saddle) return null;
+    var blk = scene.calibration || {};
+    if (blk.source === 'diagonal') {
+      var diag = Number(blk.diagonalMm);
+      if (!(diag > 0) || !p.bb || !p.saddle) return null;
       var sBB = Geom.len(Geom.sub(p.saddle, p.bb));
       if (!(sBB > 0)) return null;
-      out.mmPerPx = state.diagonalMm / sBB;   // pxPerMm = |S - BB| px / diagonalMm
-      out.pxPerMm = sBB / state.diagonalMm;
+      out.mmPerPx = diag / sBB;   // pxPerMm = |S - BB| px / diagonalMm
+      out.pxPerMm = sBB / diag;
     }
     return out;
+  }
+
+  function orientedCal() {
+    if (!Geom || !state.points.rear || !state.points.front) return null;
+    return sceneCalibration({
+      points: state.points,
+      wheelbaseMm: state.wheelbaseMm,
+      calibration: { source: state.scaleSource === 'diagonal' ? 'diagonal' : 'wheelbase',
+                     diagonalMm: state.diagonalMm > 0 ? state.diagonalMm : null }
+    });
   }
 
   function foldRoll(rollDeg) {
@@ -286,6 +321,7 @@
   }
 
   function fitView() {
+    if (compare.active) return;             // §18: never re-fit the bike viewport under Compare
     var canvas = el.canvas, img = state.img;
     if (!canvas || !img) return;
     var dpr = window.devicePixelRatio || 1;
@@ -653,6 +689,698 @@
     ctx.restore();
   }
 
+  // ================================================================ §18 compare
+  // ---- stable colour per tab (§18.2) ---------------------------------------
+  // Fixed palette cycled by the tab's position in tabs.list: the index is
+  // persisted, so the same tab id keeps the same colour across reloads and
+  // across include/exclude toggles, and with ≤6 tabs every bike gets a
+  // DISTINCT colour (a hash into a small palette would collide and make two
+  // bikes indistinguishable on the canvas and in the legend probes).
+  var CMP_PALETTE = ['#ffd43b', '#69db7c', '#66d9e8', '#74c0fc', '#da77f2', '#ff8787'];
+  function cmpColor(tab) {
+    var i = tabs.list.indexOf(tab);
+    return CMP_PALETTE[(i < 0 ? 0 : i) % CMP_PALETTE.length];
+  }
+  // fit margins + scale clamps (§18.1 auto-fit; mirrored by test/acceptance.js)
+  var CMP_MARGIN = 44, CMP_PX_MIN = 0.02, CMP_PX_MAX = 20, CMP_PHOTO_CAP = 2048;
+  // Lines (axle, BB vertical, saddle segment, eSTA ray, stack/reach guides)
+  // are drawn translucent and markers opaque: the acceptance colour probes
+  // match the exact marker colour only (≤3/channel). At 0.75 alpha a SINGLE
+  // line blend is ≥38/channel from pure and even a DOUBLE overlap (segment +
+  // ray are collinear) is ≥11/channel away — AA/gamma rounding can never pull
+  // a line pixel into the ≤3 marker match.
+  var CMP_LINE_A = 0.75;
+
+  function cmpCalibrated(tab) {
+    var s = tab && tab.scene;
+    if (!s || !s.points || !s.points.rear || !s.points.front || !s.points.bb) return false;
+    try { return !!sceneCalibration(s); } catch (err) { return false; }
+  }
+  // included id set: null = DEFAULT (every calibrated bike); otherwise an
+  // explicit list the user toggled. New tabs are pushed into the list when
+  // created (onNewBike/duplicateTab); deleted ids are pruned on the next sync.
+  function cmpIsIncluded(id) {
+    return !compare.included || compare.included.indexOf(id) >= 0;
+  }
+  function cmpSyncIncluded() {
+    if (compare.included === null) return;
+    var out = [], i, t;
+    for (i = 0; i < tabs.list.length; i++) {
+      t = tabs.list[i];
+      if (cmpCalibrated(t) && compare.included.indexOf(t.id) >= 0) out.push(t.id);
+    }
+    compare.included = out;
+  }
+  function cmpMaterialize() {              // pin the current default explicitly
+    if (compare.included !== null) return;
+    compare.included = [];
+    for (var i = 0; i < tabs.list.length; i++) {
+      if (cmpCalibrated(tabs.list[i])) compare.included.push(tabs.list[i].id);
+    }
+  }
+
+  // readout bundle for a STORED scene — the exact currentResults/tipResults/
+  // stackReachResults conventions (height = straight-line BB distance), but
+  // computed from scene points instead of live state.
+  function cmpValues(scene, cal) {
+    var p = scene.points, bb = p.bb;
+    var v = { eSTA: null, diagonalMm: null, setbackMm: null, tipSetbackMm: null,
+              tipHeightMm: null, headtubeStackMm: null, headtubeReachMm: null,
+              barStackMm: null, barReachMm: null };
+    if (p.saddle) {
+      v.eSTA = Geom.eSTA(p.saddle, bb, cal);
+      v.diagonalMm = Geom.distanceMm(p.saddle, bb, cal);
+      v.setbackMm = Geom.project(p.saddle, bb, cal).setback;
+    }
+    if (p.tip) {
+      v.tipSetbackMm = Geom.project(p.tip, bb, cal).setback;
+      v.tipHeightMm = Geom.distanceMm(p.tip, bb, cal);
+    }
+    var sr;
+    if (p.headtube) { sr = Geom.project(p.headtube, bb, cal);
+      v.headtubeStackMm = sr.height; v.headtubeReachMm = -sr.setback; }
+    if (p.bar) { sr = Geom.project(p.bar, bb, cal);
+      v.barStackMm = sr.height; v.barReachMm = -sr.setback; }
+    return v;
+  }
+
+  // ---- §18.1 the shared compare frame --------------------------------------
+  // For each included bike: q = Geom.project(P, bb, cal) with the FOLDED up;
+  // local mm x = −q.setback (+ = forward), y = q.height (+ = up);
+  // canvas logical px with ONE common PX (px/mm):
+  //   X = origin.x + x·PX ,  Y = origin.y − y·PX .
+  // Consequences: both axles share one local y (equal, horizontal — 0 only
+  // when the BB sits on the axle line), every BB lands on `origin`, and the
+  // BB vertical plane is the line X = origin.x.
+  // state.view (wheel zoom / space pan) is applied ON TOP of this in
+  // paintCompare, so the round-8 pan/zoom handlers work unchanged.
+  function compareModel() {
+    var canvas = el.canvas;
+    var dpr = window.devicePixelRatio || 1;
+    var W = canvas ? canvas.width / dpr : 800;
+    var H = canvas ? canvas.height / dpr : 600;
+    var bikes = [], excluded = [], drawn = [], i, k;
+    for (i = 0; i < tabs.list.length; i++) {
+      var t = tabs.list[i], s = t.scene;
+      var rec = { id: t.id, name: t.name, tab: t, color: cmpColor(t),
+                  included: false, pxPerMm: null, mmPerPx: null, eSTA: null,
+                  rollDeg: null, bb: null, pts: null, rayEnd: null, values: null,
+                  cal: null, scene: null, lp: null };
+      var cal = null;
+      try { if (s && s.points) cal = sceneCalibration(s); } catch (err) { cal = null; }
+      if (!cal || !s || !s.points || !s.points.bb) {
+        // no usable calibration (missing axles, bad wheelbase, or a diagonal
+        // source without diagonal+b+s): never drawn, flagged in the legend
+        excluded.push({ id: t.id, name: t.name, reason: 'not calibrated' });
+        bikes.push(rec);
+        continue;
+      }
+      var bb = s.points.bb, lp = {}, key, p, q;
+      for (k = 0; k < KEYS.length; k++) {
+        key = KEYS[k]; p = s.points[key];
+        if (!p) { lp[key] = null; continue; }
+        q = Geom.project(p, bb, cal);        // folded-up cal -> rotation invariant
+        lp[key] = { x: -q.setback, y: q.height };
+      }
+      rec.cal = cal; rec.scene = s; rec.lp = lp;
+      rec.included = cmpIsIncluded(t.id);
+      rec.pxPerMm = cal.pxPerMm; rec.mmPerPx = cal.mmPerPx; rec.rollDeg = cal.rollDeg;
+      rec.eSTA = s.points.saddle ? Geom.eSTA(s.points.saddle, bb, cal) : null;
+      rec.values = cmpValues(s, cal);
+      bikes.push(rec);
+      if (rec.included) drawn.push(rec);
+      else excluded.push({ id: t.id, name: t.name, reason: 'excluded by user' });
+    }
+    // ---- auto-fit: union of the INCLUDED bikes' drawn local-mm bounding box
+    var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, any = false;
+    for (i = 0; i < drawn.length; i++) {
+      for (k = 0; k < KEYS.length; k++) {
+        var v = drawn[i].lp[KEYS[k]];
+        if (!v) continue;
+        any = true;
+        if (v.x < minX) minX = v.x;
+        if (v.x > maxX) maxX = v.x;
+        if (v.y < minY) minY = v.y;
+        if (v.y > maxY) maxY = v.y;
+      }
+    }
+    var PX, origin, spanX, spanY;
+    if (!any) {
+      spanX = 1000; spanY = 800; PX = 0.5; origin = { x: W / 2, y: H / 2 };
+    } else {
+      spanX = Math.max(1e-6, maxX - minX);
+      spanY = Math.max(1e-6, maxY - minY);
+      PX = Math.min((W - 2 * CMP_MARGIN) / spanX, (H - 2 * CMP_MARGIN) / spanY);
+      PX = Math.min(CMP_PX_MAX, Math.max(CMP_PX_MIN, PX));
+      origin = { x: W / 2 - (minX + maxX) / 2 * PX,
+                 y: H / 2 + (minY + maxY) / 2 * PX };
+    }
+    var R = Math.max(28, 0.42 * Math.min(spanX * PX, spanY * PX));
+    // canvas points + reference + eSTA ray end (all LOGICAL px, pre-view)
+    var refId = null;
+    for (i = 0; i < drawn.length; i++) {
+      if (drawn[i].id === compare.refId) refId = drawn[i].id;
+    }
+    if (!refId && drawn.length) refId = drawn[0].id;   // default = first included
+    for (i = 0; i < bikes.length; i++) {
+      var b = bikes[i];
+      if (!b.lp) continue;
+      b.bb = { x: origin.x, y: origin.y };
+      b.pts = {};
+      for (k = 0; k < KEYS.length; k++) {
+        var lv = b.lp[KEYS[k]];
+        b.pts[KEYS[k]] = lv
+          ? { x: origin.x + lv.x * PX, y: origin.y - lv.y * PX } : null;
+      }
+      if (b.eSTA != null) {
+        var th = b.eSTA * Math.PI / 180;
+        b.rayEnd = { x: origin.x - R * 1.1 * PX * Math.cos(th),
+                     y: origin.y - R * 1.1 * PX * Math.sin(th) };
+      }
+    }
+    return { W: W, H: H, PX: PX, origin: origin, R: R,
+             bikes: bikes, excluded: excluded, drawn: drawn, refId: refId };
+  }
+
+  function cmpX(m, x) { return m.origin.x + x * m.PX; }
+  function cmpY(m, y) { return m.origin.y - y * m.PX; }
+
+  // Shared protractor arc 70–82° at the COMMON scale, centred on `origin`,
+  // with 1°/5° ticks like the single-bike protractor — computed in the local
+  // frame (angle from the rearward horizontal: pos = (−r·cos a, +r·sin a)),
+  // mapped by the single PX. NEVER Geom.pointAtAngle with a per-bike cal.
+  function drawCompareProtractor(ctx, m, labels) {
+    var ox = m.origin.x, oy = m.origin.y, PX = m.PX, R = m.R;
+    var at = function (a, r) {
+      var t = a * Math.PI / 180;
+      return { x: ox - r * PX * Math.cos(t), y: oy - r * PX * Math.sin(t) };
+    };
+    var a, p;
+    ctx.save();
+    ctx.lineCap = 'round';
+    // faint rays every 1°
+    ctx.strokeStyle = 'rgba(70,80,90,0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (a = 70; a <= 82; a++) {
+      if (a % 5 === 0) continue;
+      p = at(a, R);
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    // extended rays every 5°
+    ctx.strokeStyle = 'rgba(55,65,75,0.7)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (a = 70; a <= 80; a += 5) {
+      p = at(a, R * 1.1);
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    // tick marks on the arc: short at every 1°, longer at every 5°
+    ctx.strokeStyle = 'rgba(90,100,110,0.95)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (a = 70; a <= 82; a++) {
+      var e = a % 5 === 0 ? 7 : 4;
+      var p1 = at(a, R - e), p2 = at(a, R + e);
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+    }
+    ctx.stroke();
+    // the 70–82° arc itself (dashed, like the single-bike constant-radius arc)
+    ctx.strokeStyle = 'rgba(207,112,24,0.85)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    for (a = 70; a <= 82; a += 0.5) {
+      p = at(a, R);
+      if (a === 70) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    for (a = 70; a <= 80; a += 5) {
+      p = at(a, R * 1.17);
+      labels.push({ x: p.x, y: p.y, text: a + '°', color: '#f4f6f7',
+                    outline: '#2b3238', size: 11 });
+    }
+  }
+
+  // Per-bike LINES (phase 1, translucent — all bikes before any marker so a
+  // ray/segment crossing another bike's BB can never tint its disc pixels).
+  function drawCompareLines(ctx, m, b, idx, labels) {
+    var pts = b.pts, lp = b.lp, i, key;
+    ctx.save();
+    ctx.globalAlpha = CMP_LINE_A;
+    ctx.strokeStyle = b.color;
+    // rear/front axle line (both axles share one local y -> horizontal)
+    if (pts.rear && pts.front) {
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 5]);
+      ctx.lineDashOffset = -idx * 3.7;
+      ctx.beginPath();
+      ctx.moveTo(pts.rear.x, pts.rear.y);
+      ctx.lineTo(pts.front.x, pts.front.y);
+      ctx.stroke();
+      ctx.lineDashOffset = 0;
+      ctx.setLineDash([]);
+    }
+    // BB vertical plane: the line X = origin.x, from 350 mm below the BB to
+    // 60 mm above the highest of saddle/tip (same span as the single-bike view)
+    var topMm = 60;
+    var marks = ['saddle', 'tip'];
+    for (i = 0; i < marks.length; i++) {
+      if (lp[marks[i]] && lp[marks[i]].y + 60 > topMm) topMm = lp[marks[i]].y + 60;
+    }
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([6, 5]);
+    ctx.lineDashOffset = -idx * 4.3;
+    ctx.beginPath();
+    ctx.moveTo(cmpX(m, 0), cmpY(m, -350));
+    ctx.lineTo(cmpX(m, 0), cmpY(m, topMm));
+    ctx.stroke();
+    ctx.lineDashOffset = 0;
+    ctx.setLineDash([]);
+    // BB -> saddle segment + the bike's eSTA ray from origin, with angle label
+    if (pts.saddle) {
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(m.origin.x, m.origin.y);
+      ctx.lineTo(pts.saddle.x, pts.saddle.y);
+      ctx.stroke();
+      if (b.rayEnd) {
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(m.origin.x, m.origin.y);
+        ctx.lineTo(b.rayEnd.x, b.rayEnd.y);
+        ctx.stroke();
+        labels.push({ x: b.rayEnd.x, y: b.rayEnd.y,
+                      text: 'eSTA ' + b.eSTA.toFixed(1) + '°',
+                      color: b.color, outline: '#23262a', size: 11,
+                      dx: 10, dy: -10 });
+      }
+    }
+    // head tube / bar stack+reach guides: horizontal + vertical legs from the
+    // BB frame (x = 0 / y = 0) out to the marker
+    var guide = ['headtube', 'bar'];
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    for (i = 0; i < guide.length; i++) {
+      key = guide[i];
+      if (!pts[key]) continue;               // missing marker -> nothing drawn
+      ctx.beginPath();
+      ctx.moveTo(cmpX(m, 0), cmpY(m, lp[key].y));      // horizontal leg
+      ctx.lineTo(pts[key].x, pts[key].y);
+      ctx.moveTo(pts[key].x, cmpY(m, 0));              // vertical leg
+      ctx.lineTo(pts[key].x, pts[key].y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // Per-bike MARKERS (phase 2, opaque). BB and saddle discs get staggered
+  // radii (larger first): every bike's BB shares `origin` — and B/C-class
+  // saddles can coincide too — so equal discs would hide each other and the
+  // probes would find only the topmost colour. Concentric/scaled discs keep
+  // every colour visible with an exact common centroid; the steps (4 px for BB,
+  // 3 px for saddle) are wide enough that the neighbour's anti-aliased
+  // edge never eats the visible annulus's core, so each centroid stays exact.
+  function drawCompareMarkers(ctx, m, b, idx) {
+    var n = m.drawn.length, pts = b.pts;
+    var bbR = 10 + (n - 1 - idx) * 4;
+    var sdR = 5 + (n - 1 - idx) * 3;
+    var keys = ['tip', 'headtube', 'bar'], i;
+    ctx.save();
+    ctx.fillStyle = b.color;
+    if (pts.bb) { ctx.beginPath(); ctx.arc(pts.bb.x, pts.bb.y, bbR, 0, Math.PI * 2); ctx.fill(); }
+    if (pts.saddle) { ctx.beginPath(); ctx.arc(pts.saddle.x, pts.saddle.y, sdR, 0, Math.PI * 2); ctx.fill(); }
+    for (i = 0; i < keys.length; i++) {
+      if (!pts[keys[i]]) continue;
+      ctx.beginPath();
+      ctx.arc(pts[keys[i]].x, pts[keys[i]].y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ---- optional photo overlay (§18.2, default OFF) --------------------------
+  // Sequential loader: one photo at a time so at most ONE full-size decode is
+  // transient; the build bakes rotation (scene.imageRotationDeg, same centre/
+  // convention as rotateScene) directly into a ≤2048 px offscreen canvas —
+  // never a full-size copy — so 3–4 12 MP photos stay inside the memory
+  // budget. The blob is read via FileReader (data URL, not a blob URL) so the
+  // live canvas stays untaintable under file:// (PNG export + pixel probes).
+  function cmpPhotoSync(m) {
+    if (cmpPhotoBusy) return;
+    for (var i = 0; i < m.drawn.length; i++) {
+      var t = m.drawn[i].tab;
+      var blob = t.photo && t.photo.blob;
+      if (!blob) continue;
+      var e = cmpPhotos[t.id];
+      if (e && e.blob === blob) continue;     // built OR failed: never retried for the same blob
+      cmpPhotoBusy = true;
+      cmpBuildPhoto(t, blob, function () {
+        cmpPhotoBusy = false;
+        if (compare.active && compare.overlay) redraw();
+      });
+      return;
+    }
+  }
+  function cmpBuildPhoto(t, blob, done) {
+    var settled = false;
+    function finish(skip) {                  // cache even failures: no redraw loop
+      if (settled) return;
+      settled = true;
+      if (skip && !cmpPhotos[t.id]) cmpPhotos[t.id] = { blob: blob, cnv: null };
+      done();
+    }
+    try {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          try {
+            var out = cmpRotateCap(img, t.scene);
+            if (out) {
+              cmpPhotos[t.id] = { blob: blob, cnv: out.cnv, iw: out.iw, ih: out.ih };
+              finish(false);
+              return;
+            }
+          } catch (err) { /* fall through: skip this photo */ }
+          finish(true);
+        };
+        img.onerror = function () { finish(true); };
+        img.src = String(reader.result);
+      };
+      reader.onerror = function () { finish(true); };
+      reader.readAsDataURL(blob);
+    } catch (err) { finish(true); }
+  }
+  function cmpRotateCap(img, scene) {
+    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    if (!(iw > 0 && ih > 0)) return null;
+    var rot = norm180(Number(scene && scene.imageRotationDeg) || 0) * Math.PI / 180;
+    var long = Math.max(iw, ih);
+    var scale = long > CMP_PHOTO_CAP ? CMP_PHOTO_CAP / long : 1;
+    var w = Math.max(1, Math.round(iw * scale)), h = Math.max(1, Math.round(ih * scale));
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    var x = c.getContext('2d');
+    if (!x) return null;
+    x.fillStyle = '#23262a';                 // rotateScene's letterbox convention
+    x.fillRect(0, 0, w, h);
+    x.translate(w / 2, h / 2);
+    if (rot) x.rotate(rot);
+    x.scale(scale, scale);
+    x.drawImage(img, -iw / 2, -ih / 2);
+    return { cnv: c, iw: iw, ih: ih };
+  }
+  // Composite under the vectors: rotate by −roll (baked into the cal's folded
+  // forward/up basis — plus the mirror a left-facing photo needs), scale to
+  // the common PX via the bike's own mmPerPx, translate its BB onto origin:
+  //   canvas = origin + K·(p − bb),  K = PX·mmPerPx·[forward; −up]
+  function cmpPhotoPaint(ctx, m) {
+    var alpha = Number(compare.opacity);
+    alpha = isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 0.5;
+    for (var i = 0; i < m.drawn.length; i++) {
+      var b = m.drawn[i];
+      var e = cmpPhotos[b.id];
+      if (!e || !e.cnv || !b.cal || !b.scene.points.bb) continue;
+      var S = m.PX * b.cal.mmPerPx;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(m.origin.x, m.origin.y);
+      ctx.transform(S * b.cal.forward.x, -S * b.cal.up.x,
+                    S * b.cal.forward.y, -S * b.cal.up.y, 0, 0);
+      ctx.translate(-b.scene.points.bb.x, -b.scene.points.bb.y);
+      ctx.drawImage(e.cnv, 0, 0, e.cnv.width, e.cnv.height, 0, 0, e.iw, e.ih);
+      ctx.restore();
+    }
+  }
+
+  // §18.4.1 state hook (same style as window.__estaGhost): refreshed on EVERY
+  // compare (re)render — live canvas AND PNG export. ALL coordinates are
+  // canvas LOGICAL px BEFORE state.view:
+  //   screen = coord · view.zoom + (view.x, view.y).
+  function setCompareHook(m, photos) {
+    var list = [], i;
+    for (i = 0; i < m.bikes.length; i++) {
+      var b = m.bikes[i];
+      list.push({ id: b.id, name: b.name, color: b.color, included: b.included,
+                  pxPerMm: b.pxPerMm, mmPerPx: b.mmPerPx, eSTA: b.eSTA,
+                  rollDeg: b.rollDeg, bb: b.bb, pts: b.pts, rayEnd: b.rayEnd,
+                  values: b.values });
+    }
+    window.__estaCompare = {
+      active: true,
+      commonPxPerMm: m.PX,
+      origin: { x: m.origin.x, y: m.origin.y },
+      refId: m.refId,
+      overlay: !!compare.overlay,
+      opacity: Number(compare.opacity),
+      alignMode: compare.alignMode || 'axle',
+      view: { zoom: state.view.zoom, x: state.view.x, y: state.view.y },
+      excluded: m.excluded,
+      bikes: list,
+      photos: photos                // extra: overlay loader progress {ready, wanted}
+    };
+  }
+  function cmpInactiveHook() {
+    window.__estaCompare = {
+      active: false, commonPxPerMm: null, origin: null, refId: null,
+      overlay: !!compare.overlay, opacity: Number(compare.opacity),
+      alignMode: compare.alignMode || 'axle',
+      view: { zoom: state.view.zoom, x: state.view.x, y: state.view.y },
+      excluded: [], bikes: [], photos: { ready: 0, wanted: 0 }
+    };
+  }
+
+  // Paint the compare view at the canvas' logical size:
+  // bg → photo overlay (optional) → shared protractor → per-bike lines →
+  // per-bike markers → screen-space labels. Builds + publishes __estaCompare.
+  function paintCompare(ctx, w, h) {
+    ctx.fillStyle = '#23262a';
+    ctx.fillRect(0, 0, w, h);
+    var m = compareModel();
+    var labels = [];
+    ctx.save();
+    ctx.translate(state.view.x, state.view.y);
+    ctx.scale(state.view.zoom, state.view.zoom);
+    if (compare.overlay) cmpPhotoPaint(ctx, m);
+    drawCompareProtractor(ctx, m, labels);
+    var i;
+    for (i = 0; i < m.drawn.length; i++) drawCompareLines(ctx, m, m.drawn[i], i, labels);
+    for (i = 0; i < m.drawn.length; i++) drawCompareMarkers(ctx, m, m.drawn[i], i);
+    ctx.restore();
+    drawLabels(ctx, labels, { tx: state.view.x, ty: state.view.y,
+                              zoom: state.view.zoom, L: 1 });
+    var wanted = 0, ready = 0;
+    if (compare.overlay) {
+      for (i = 0; i < m.drawn.length; i++) {
+        if (!m.drawn[i].tab.photo || !m.drawn[i].tab.photo.blob) continue;
+        wanted++;
+        if (cmpPhotos[m.drawn[i].id]) ready++;
+      }
+    }
+    setCompareHook(m, { ready: ready, wanted: wanted });
+    if (compare.overlay && ready < wanted) cmpPhotoSync(m);
+  }
+
+  // ---- compare panel (§18.2/§18.3) ------------------------------------------
+  function cmpSyncControls() {
+    var off = compare.active;
+    var ids = ['btnPhoto', 'btnDemo', 'btnJson', 'btnImport', 'thetaSlider',
+               'wheelbaseInput', 'diagonalInput'];
+    for (var i = 0; i < ids.length; i++) {
+      var n = el[ids[i]];
+      if (n) n.disabled = off;               // no stale-scene actions in compare
+    }
+    if (el.cmpOverlay) el.cmpOverlay.selected = !!compare.overlay;
+    if (el.cmpOpacity) el.cmpOpacity.value = String(compare.opacity);
+  }
+  function cmpEnterUI() {
+    if (el.comparePanel) el.comparePanel.hidden = false;
+    if (el.drop) el.drop.style.display = 'none';   // restoreTab re-derives it on exit
+    cmpSyncControls();
+    syncStepChips();
+    syncScaleChips();
+  }
+  function cmpExitUI() {
+    if (el.comparePanel) el.comparePanel.hidden = true;
+    cmpSyncControls();
+    syncStepChips();
+    syncScaleChips();
+    // #drop is intentionally untouched: restoreTab's setPhoto/restoreSceneOnly
+    // puts it back to exactly the target tab's state.
+  }
+  function renderComparePanel() {
+    if (!compare.active) return;
+    cmpSyncIncluded();                         // prune deleted ids
+    // reference default = FIRST included bike (kept valid across toggles)
+    var first = null, i, t;
+    for (i = 0; i < tabs.list.length; i++) {
+      if (cmpCalibrated(tabs.list[i]) && cmpIsIncluded(tabs.list[i].id)) {
+        first = tabs.list[i].id; break;
+      }
+    }
+    if (!compare.refId || !(tabById(compare.refId) && cmpCalibrated(tabById(compare.refId)) &&
+                            cmpIsIncluded(compare.refId))) {
+      if (compare.refId !== first) { compare.refId = first; persistCompareSettings(); }
+    }
+    // per-bike include checkboxes (native inputs — the vendored bundle has no
+    // md-checkbox); tabs without a calibration are shown disabled
+    var host = el.cmpBikes;
+    if (host) {
+      host.innerHTML = '';
+      for (i = 0; i < tabs.list.length; i++) {
+        (function (item) {
+          var calib = cmpCalibrated(item);
+          var lab = document.createElement('label');
+          lab.className = 'cmp-inc';
+          var cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.id = 'cmp-inc-' + item.id;
+          cb.setAttribute('data-tab-id', item.id);
+          cb.disabled = !calib;
+          cb.checked = !!(calib && cmpIsIncluded(item.id));
+          var nm = document.createElement('span');
+          nm.textContent = item.name + (calib ? '' : ' · not calibrated');
+          lab.appendChild(cb);
+          lab.appendChild(nm);
+          host.appendChild(lab);
+        })(tabs.list[i]);
+      }
+    }
+    // reference <select>: included + calibrated bikes only
+    var sel = el.cmpRef;
+    if (sel) {
+      sel.innerHTML = '';
+      for (i = 0; i < tabs.list.length; i++) {
+        t = tabs.list[i];
+        if (!cmpCalibrated(t) || !cmpIsIncluded(t.id)) continue;
+        var opt = document.createElement('option');
+        opt.value = t.id;
+        opt.textContent = t.name;
+        sel.appendChild(opt);
+      }
+      sel.value = compare.refId || '';
+    }
+    renderCompareLegend();
+  }
+  // legend/table: one row per INCLUDED bike (swatch + name + values + Δ vs the
+  // reference, bike minus reference) and one flagged row per tab excluded
+  // because it has no calibration. Rows carry data-tab-id + data-color so the
+  // acceptance suite can map colour → tab.
+  function renderCompareLegend() {
+    var host = el.cmpLegend;
+    if (!host) return;
+    var m = compareModel();
+    var METRICS = ['eSTA', 'diagonalMm', 'setbackMm', 'tipSetbackMm', 'tipHeightMm',
+                   'headtubeStackMm', 'headtubeReachMm', 'barStackMm', 'barReachMm'];
+    var HEAD = ['eSTA', 'diag', 'setback', 'tip s', 'tip h', 'HT stk', 'HT rch',
+                'bar stk', 'bar rch'];
+    var ref = null, i, k;
+    for (i = 0; i < m.drawn.length; i++) if (m.drawn[i].id === m.refId) ref = m.drawn[i];
+    var html = '<thead><tr><th class="cmp-sw"></th><th class="cmp-name">bike</th>';
+    for (k = 0; k < HEAD.length; k++) html += '<th>' + HEAD[k] + '</th>';
+    html += '<th>&#916; vs ref</th></tr></thead><tbody>';
+    for (i = 0; i < m.bikes.length; i++) {
+      var b = m.bikes[i];
+      if (b.included) {
+        html += '<tr data-tab-id="' + b.id + '" data-color="' + b.color + '">' +
+          '<td class="cmp-sw" style="background:' + b.color + '"></td>' +
+          '<td class="cmp-name">' + String(b.name).replace(/[<>&]/g, '') + '</td>';
+        for (k = 0; k < METRICS.length; k++) {
+          var v = b.values ? b.values[METRICS[k]] : null;
+          html += '<td data-metric="' + METRICS[k] + '">' +
+            (v == null ? '—' : fmt1(v) + (METRICS[k] === 'eSTA' ? '°' : '')) + '</td>';
+        }
+        html += '<td class="cmp-delta">';
+        for (k = 0; k < METRICS.length; k++) {
+          var d = '—';
+          if (b !== ref && b.values && ref && ref.values &&
+              b.values[METRICS[k]] != null && ref.values[METRICS[k]] != null) {
+            d = fmtSigned(b.values[METRICS[k]] - ref.values[METRICS[k]]) +
+                (METRICS[k] === 'eSTA' ? '°' : '');
+          }
+          html += '<span data-delta-metric="' + METRICS[k] + '">' + d + '</span>';
+        }
+        html += '</td></tr>';
+      } else {
+        var reason = null;
+        for (k = 0; k < m.excluded.length; k++) {
+          if (m.excluded[k].id === b.id) reason = m.excluded[k].reason;
+        }
+        if (reason === 'not calibrated') {
+          html += '<tr class="cmp-excluded" data-tab-id="' + b.id +
+            '" data-color="' + b.color + '"><td class="cmp-sw" style="background:' +
+            b.color + '"></td><td class="cmp-name">' +
+            String(b.name).replace(/[<>&]/g, '') +
+            '</td><td colspan="' + (METRICS.length + 1) +
+            '">excluded &mdash; not calibrated</td></tr>';
+        }
+        // calibrated-but-unchecked bikes: no legend row (their checkbox shows it)
+      }
+    }
+    html += '</tbody>';
+    host.innerHTML = html;
+  }
+
+  // ---- persistence (§18.3 through the round-11 storage layer) ---------------
+  function persistCompareSettings() {
+    if (persistSuppress) return;            // test wipe (§17.5): this document must not re-write
+    try {
+      localStorage.setItem(LS_COMPARE, JSON.stringify({
+        v: 1,
+        included: compare.included,          // null = default (all calibrated)
+        reference: compare.refId || null,
+        overlay: !!compare.overlay,
+        opacity: isFinite(Number(compare.opacity)) ? Number(compare.opacity) : 0.5,
+        alignMode: compare.alignMode || 'axle'
+      }));
+    } catch (err) { /* storage off/full: settings stay session-local */ }
+  }
+  function loadCompareSettings() {
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(LS_COMPARE) || 'null'); }
+    catch (err) { s = null; }
+    if (!s || typeof s !== 'object') return;
+    compare.included = Array.isArray(s.included)
+      ? s.included.filter(function (x) { return typeof x === 'string'; })
+      : null;
+    compare.refId = typeof s.reference === 'string' ? s.reference : null;
+    compare.overlay = !!s.overlay;
+    var op = Number(s.opacity);
+    compare.opacity = isFinite(op) ? Math.max(0, Math.min(1, op)) : 0.5;
+    if (typeof s.alignMode === 'string' && s.alignMode) compare.alignMode = s.alignMode;
+  }
+
+  function enterCompare() {                 // §18.3 reachable via + Compare / the tab
+    if (compare.active) return;
+    flushTabSave();                         // save the CURRENT bike first …
+    cancelScheduledTabSave();               // … and no debounce fires mid-transition
+    compare.active = true;
+    tabs.activeId = COMPARE_ID;             // activeTab() -> null: autosave captures nothing
+    persistIndex();
+    setTabNotice('tab', '');
+    cmpSyncIncluded();
+    persistCompareSettings();
+    state.view = { zoom: 1, x: 0, y: 0 };   // compare fitView: identity viewport
+    cmpEnterUI();
+    renderTabs();                           // appends the Compare md-primary-tab
+    renderComparePanel();
+    refresh();                              // redraw -> paintCompare + __estaCompare
+  }
+  function leaveCompare() {                 // called by switchTab BEFORE restoreTab
+    if (!compare.active) return;
+    compare.active = false;
+    cmpExitUI();
+  }
+
   function redraw() {
     var canvas = el.canvas;
     if (!canvas || !canvas.getContext) return;
@@ -661,6 +1389,13 @@
     var dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     var w = canvas.width / dpr, h = canvas.height / dpr;
+    if (compare.active) {
+      // §18: Compare owns the canvas — the stale bike scene must not render
+      window.__estaGhost = null;
+      paintCompare(ctx, w, h);
+      return;
+    }
+    cmpInactiveHook();
     ctx.fillStyle = '#23262a';
     ctx.fillRect(0, 0, w, h);
     if (!state.img) return;
@@ -733,11 +1468,12 @@
     }
     if (warnExtra) warns.push(warnExtra);
     setText('warn', warns.join(' \u00b7 '));
-    if (el.btnProtractor) el.btnProtractor.disabled = !(cal && p.bb);
+    // §18: while Compare is active these all act on a stale scene — disabled
+    el.btnProtractor.disabled = compare.active || !(cal && p.bb);
     // §12.2: Level image needs a bitmap + a calibration and a nonzero roll;
     // Reset rotation only appears once a pre-level snapshot exists.
-    if (el.btnLevel) el.btnLevel.disabled = !(state.img && cal && Math.abs(cal.rollDeg) > 0.05);
-    if (el.btnResetRot) el.btnResetRot.disabled = !levelSnap;
+    el.btnLevel.disabled = compare.active || !(state.img && cal && Math.abs(cal.rollDeg) > 0.05);
+    el.btnResetRot.disabled = compare.active || !levelSnap;
     updateCrossCheck();
     updateArcOut(res);
     updateGhostOut();
@@ -778,13 +1514,13 @@
     var canvas = el.canvas;
     if (!canvas) return;
     var cur = 'default';
-    if (state.img) {
+    if (state.img || compare.active) {
       // §14.2: while Space is held the canvas is a hand tool (grab / grabbing
       // during the space-pan drag); without Space the logic is unchanged.
       if (spaceDown) cur = drag ? 'grabbing' : 'grab';
       else if (drag) cur = 'grabbing';
-      else if (state.activeStep) cur = 'crosshair';
-      else cur = 'grab';
+      else if (state.activeStep && !compare.active) cur = 'crosshair';
+      else cur = 'grab';                   // §18: compare mode pans, never marks
     }
     canvas.style.cursor = cur;
   }
@@ -805,7 +1541,7 @@
       chip.selected = on;
       if (on) chip.classList.add('on');
       else chip.classList.remove('on');
-      chip.disabled = !state.img;
+      chip.disabled = !state.img || compare.active;   // §18: no marking while Compare owns the canvas
     }
     // §13.3: the tool menu highlights the same active tool as the chips
     if (el.toolMenu) {
@@ -827,12 +1563,18 @@
   }
 
   function syncScaleChips() {
-    if (el.btnScaleWheelbase) el.btnScaleWheelbase.selected = state.scaleSource !== 'diagonal';
-    if (el.btnScaleDiagonal) el.btnScaleDiagonal.selected = state.scaleSource === 'diagonal';
+    if (el.btnScaleWheelbase) {
+      el.btnScaleWheelbase.selected = state.scaleSource !== 'diagonal';
+      el.btnScaleWheelbase.disabled = compare.active;   // §18: stale scene is read-only
+    }
+    if (el.btnScaleDiagonal) {
+      el.btnScaleDiagonal.selected = state.scaleSource === 'diagonal';
+      el.btnScaleDiagonal.disabled = compare.active;
+    }
   }
 
   function setTheta(v) {
-    if (!isFinite(v)) return;
+    if (!isFinite(v) || compare.active) return;   // §18: preset clicks are inert in compare mode
     state.protractor.theta = Math.min(90, Math.max(60, v));
     if (el.thetaSlider) el.thetaSlider.value = state.protractor.theta;
     syncPresets();
@@ -915,6 +1657,7 @@
 
   function loadPhotoFile(file) {
     if (!file) return;
+    if (compare.active) return;               // §18: no photo loads into the stale bike scene
     if (!file.type || file.type.indexOf('image/') !== 0) {
       setWarnExtra('Not an image file: ' + file.name);
       refresh();
@@ -993,6 +1736,7 @@
   // rotation — the axle line ends up level, roll reads 0.0 deg, and every
   // readout stays identical.
   function levelImage() {
+    if (compare.active) return;               // §18: never rotate the stale scene
     var cal = getCal();
     if (!cal) return;
     var pts = {}, i, p;
@@ -1008,7 +1752,7 @@
   // rotation. A fresh snapshot is taken on each Level click, so the image can
   // be leveled again.
   function resetRotation() {
-    if (!levelSnap) return;
+    if (compare.active || !levelSnap) return; // §18: never restore onto the stale scene
     state.img = levelSnap.img;
     state.points = levelSnap.points;
     state.rotationDeg = norm180(levelSnap.rot || 0);
@@ -1037,14 +1781,17 @@
   }
 
   function onPointerDown(e) {
-    if (!el.canvas || !state.img) return;
+    if (!el.canvas) return;
+    var cmp = compare.active;               // §18: compare mode never marks, only pans
+    if (!cmp && !state.img) return;
     if (e.button !== 0) return;   // §13.3: right/middle buttons never mark/pan (contextmenu owns the right one)
     var s = canvasPos(e);
     pointer = { x: s.x, y: s.y, inside: true };
-    if (spaceDown) {
+    if (cmp || spaceDown) {
       // §14.2: Space held -> ALWAYS start a pan drag, over a marker or empty
       // space and with any active step: no point is placed, no marker moves,
       // state.activeStep is untouched (marking resumes on release).
+      // §18: while Compare is active every drag is a pan drag (same as Space).
       drag = { mode: 'pan', sx: s.x, sy: s.y, vx: state.view.x, vy: state.view.y };
     } else {
       var hit = hitMarker(s.x, s.y);
@@ -1091,7 +1838,7 @@
       refresh();
       return;
     }
-    if (state.activeStep && state.img) refresh();   // loupe follows the cursor
+    if (state.activeStep && state.img && !compare.active) refresh();   // loupe follows the cursor
   }
 
   function onPointerUp() {
@@ -1108,7 +1855,7 @@
   }
 
   function onWheel(e) {
-    if (!state.img) return;
+    if (!state.img && !compare.active) return;   // §18: wheel zoom works in compare mode too
     e.preventDefault();
     var s = canvasPos(e);
     var before = screenToImage(s.x, s.y);
@@ -1151,6 +1898,7 @@
       return;
     }
     if (!state.selected || !state.points[state.selected] || typingInField()) return;
+    if (compare.active) return;               // §18: no arrow-nudging the stale scene
     var step = e.shiftKey ? 5 : 1;
     var dx = 0, dy = 0;
     if (e.key === 'ArrowLeft') dx = -step;
@@ -1186,7 +1934,7 @@
   }
 
   function onStepClick(key) {
-    if (!state.img) return;
+    if (!state.img || compare.active) return; // §18: marking tools are inert in compare mode
     state.activeStep = (state.activeStep === key) ? null : key;
     syncStepChips();
     refresh();
@@ -1217,6 +1965,7 @@
   function onContextMenu(e) {
     if (!el.canvas) return;
     e.preventDefault();
+    if (compare.active) return;               // §18: no marking-tool menu over Compare
     var rect = el.canvasWrap.getBoundingClientRect();
     openToolMenu(e.clientX - rect.left, e.clientY - rect.top);
   }
@@ -1359,6 +2108,7 @@
   }
 
   function runDemo() {
+    if (compare.active) return;               // §18: the demo must not load into the stale scene
     setPhoto(buildDemoCanvas(), 'demo');
     state.wheelbaseMm = 1000;
     if (el.wheelbaseInput) el.wheelbaseInput.value = '1000';
@@ -1388,6 +2138,7 @@
 
   // --------------------------------------------------------- export / import
   function exportPNG() {
+    if (compare.active) { exportComparePNG(); return; }   // §18: compare view at the canvas size
     if (!state.img) {
       setWarnExtra('Load a photo first');
       refresh();
@@ -1424,6 +2175,37 @@
           return;
         }
         download(blob, safeName(photoName) + '-esta.png');
+      }, 'image/png');
+    } catch (err) {
+      setWarnExtra('PNG export failed: ' + (err.message || err));
+      refresh();
+    }
+  }
+
+  // §18: export the compare view at the live canvas size (same transform the
+  // on-screen render uses). The single-bike legend belongs to the bike view;
+  // the compare legend is the HTML table, so none is baked in here.
+  function exportComparePNG() {
+    var canvas = el.canvas;
+    var dpr = window.devicePixelRatio || 1;
+    var w = canvas ? Math.max(1, Math.round(canvas.width / dpr)) : 800;
+    var h = canvas ? Math.max(1, Math.round(canvas.height / dpr)) : 600;
+    try {
+      var c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w * dpr));
+      c.height = Math.max(1, Math.round(h * dpr));
+      var x = c.getContext('2d');
+      if (!x) throw new Error('no 2d context');
+      x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      paintCompare(x, w, h);
+      if (!c.toBlob) throw new Error('canvas.toBlob unavailable');
+      c.toBlob(function (blob) {
+        if (!blob) {
+          setWarnExtra('PNG export failed');
+          refresh();
+          return;
+        }
+        download(blob, 'compare-esta.png');
       }, 'image/png');
     } catch (err) {
       setWarnExtra('PNG export failed: ' + (err.message || err));
@@ -1569,6 +2351,7 @@
   }
 
   function importJSON(text) {
+    if (compare.active) return;               // §18: imports target the (inactive) bike path
     var data;
     try { data = JSON.parse(String(text)); }
     catch (err) {
@@ -1835,9 +2618,11 @@
   }
 
   function switchTab(id) {
+    if (id === COMPARE_ID) { enterCompare(); return; }   // §18: + Compare / strip click
     var target = tabById(id);
-    if (!target || id === tabs.activeId) return;
-    flushTabSave();                       // §17.4: save the CURRENT tab first
+    if (!target || (id === tabs.activeId && !compare.active)) return;
+    flushTabSave();                       // §17.4: save the CURRENT tab first (no-op while Compare)
+    leaveCompare();                       // §18: leave Compare BEFORE the bike restores
     tabs.activeId = id;
     persistIndex();
     setTabNotice('tab', '');
@@ -1847,11 +2632,16 @@
 
   function onNewBike() {                  // §17.4: + New bike
     flushTabSave();
+    leaveCompare();                       // §18: creating a bike exits Compare
     var n = tabs.list.length + 1;
     var name = 'Bike ' + n;
     while (tabByName(name)) { n++; name = 'Bike ' + n; }
     var t = newTabRec(name);
     tabs.list.push(t);
+    if (compare.included !== null) {      // §18: a new bike tab is included by default
+      compare.included.push(t.id);
+      persistCompareSettings();
+    }
     tabs.activeId = t.id;
     persistIndex();
     setTabNotice('tab', '');
@@ -1875,6 +2665,10 @@
     if (copy.scene) {
       try { localStorage.setItem(LS_SCENE + copy.id, JSON.stringify(copy.scene)); }
       catch (err) { /* mirror best-effort */ }
+    }
+    if (compare.included !== null && cmpCalibrated(copy)) {   // §18: duplicates are included by default
+      compare.included.push(copy.id);
+      persistCompareSettings();
     }
     persistIndex();
     switchTab(copy.id);                   // and make it active
@@ -2026,9 +2820,23 @@
         host.appendChild(t);
       })(tabs.list[i]);
     }
+    // §18.3: the Compare tab lives OUTSIDE tabs.list — appended only while it
+    // is active. It is not a bike, owns no photo, and carries NO menu button
+    // (never renameable/duplicable/deletable).
+    if (compare.active) {
+      var ct = document.createElement('md-primary-tab');
+      ct.setAttribute('data-tab-id', COMPARE_ID);
+      ct.active = true;
+      var cl = document.createElement('span');
+      cl.className = 'tab-lbl';
+      cl.textContent = 'Compare';
+      ct.appendChild(cl);
+      host.appendChild(ct);
+    }
     var act = host.querySelector('md-primary-tab[active]') || host.firstElementChild;
     if (act) { try { host.activeTab = act; } catch (err) { /* component tracks it itself */ } }
     el.btnTabMenu = $('btnTabMenu');      // dynamic id: keep the cache fresh (§17.4)
+    if (compare.active) renderComparePanel();
   }
 
   function blurActiveElement() {
@@ -2108,6 +2916,7 @@
       tabs.list.push(newTabRec('Bike 1'));
     }
     if (!tabById(tabs.activeId)) tabs.activeId = tabs.list[0].id;
+    loadCompareSettings();                // §18: compare settings ride the round-11 LS layer
     persistIndex();
     renderTabs();
     hydrateFromIDB();
@@ -2156,8 +2965,9 @@
                'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'ghostOut', 'checkOut',
                'calOut', 'outE', 'outD', 'outS', 'outH', 'outTipS', 'outTipSUnit',
                'outTipH', 'outHT', 'outBar', 'outBarVsHT', 'warn',
-               'tabStrip', 'bikeTabs', 'btnNewBike', 'tabMenu', 'tabRenameInput',
-               'tabNotice', 'btnTabMenu'];
+               'tabStrip', 'bikeTabs', 'btnNewBike', 'btnCompare', 'tabMenu', 'tabRenameInput',
+               'tabNotice', 'btnTabMenu',
+               'comparePanel', 'cmpBikes', 'cmpRef', 'cmpOverlay', 'cmpOpacity', 'cmpLegend'];
     for (var i = 0; i < ids.length; i++) el[ids[i]] = $(ids[i]);
   }
 
@@ -2216,6 +3026,59 @@
       el.tabStrip.addEventListener('pointercancel', cancelTabLongPress);
     }
     if (el.btnNewBike) el.btnNewBike.addEventListener('click', onNewBike);
+    // §18.3: + Compare opens the special Compare tab (switchTab branches on it)
+    if (el.btnCompare) el.btnCompare.addEventListener('click', function () {
+      switchTab(COMPARE_ID);
+    });
+    // §18.3: compare panel — delegated: per-bike include checkboxes, reference
+    // select, overlay md-switch (change) and opacity md-slider (input).
+    if (el.comparePanel) {
+      el.comparePanel.addEventListener('change', function (e) {
+        var t = e.target;
+        if (!t || !t.getAttribute) return;
+        var id = t.getAttribute('data-tab-id');
+        if (id && t.type === 'checkbox') {
+          if (t.checked) {
+            cmpMaterialize();               // pin the current default, then add
+            if (compare.included.indexOf(id) < 0) compare.included.push(id);
+          } else if (compare.included === null) {
+            cmpMaterialize();
+            var k0 = compare.included.indexOf(id);
+            if (k0 >= 0) compare.included.splice(k0, 1);
+          } else {
+            var k = compare.included.indexOf(id);
+            if (k >= 0) compare.included.splice(k, 1);
+          }
+          if (compare.refId === id) compare.refId = null;   // re-pick below
+          persistCompareSettings();
+          renderComparePanel();
+          refresh();
+          return;
+        }
+        if (t === el.cmpRef) {
+          compare.refId = el.cmpRef.value || null;
+          persistCompareSettings();
+          renderCompareLegend();
+          refresh();
+          return;
+        }
+        if (t === el.cmpOverlay) {
+          compare.overlay = !!(el.cmpOverlay && el.cmpOverlay.selected);
+          persistCompareSettings();
+          refresh();
+        }
+      });
+      el.comparePanel.addEventListener('input', function (e) {
+        if (e.target === el.cmpOpacity) {
+          var v = parseFloat(String(el.cmpOpacity.value));
+          if (isFinite(v)) {
+            compare.opacity = Math.max(0, Math.min(1, v));
+            persistCompareSettings();
+            refresh();
+          }
+        }
+      });
+    }
     if (el.tabMenu) {
       var tabItems = el.tabMenu.querySelectorAll('[data-act]');
       for (i = 0; i < tabItems.length; i++) {
