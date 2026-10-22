@@ -112,11 +112,14 @@ async function readouts(page) {
     warn: document.getElementById('warn').textContent }));
 }
 async function loadPhoto(page, file, timeoutMs) {
+  // §17: tab restore-on-load can keep #drop hidden from a PREVIOUSLY restored
+  // photo while the new file is still decoding, so waiting on #drop alone could
+  // pass early. Wait for the user-load counter (app.js bumps it only when a
+  // file-input photo finished loading) — strictly stronger, same intent.
+  const seq0 = await page.evaluate(() => window.__estaPhotoSeq || 0);
   await page.setInputFiles('#fileInput', file);
-  await page.waitForFunction(() => {
-    const d = document.getElementById('drop');
-    return !d || d.style.display === 'none';
-  }, { timeout: timeoutMs || 30000 });
+  await page.waitForFunction((s) => (window.__estaPhotoSeq || 0) > s, seq0,
+    { timeout: timeoutMs || 30000 });
   await page.waitForTimeout(300);
 }
 async function heapMB(page, cdp) {

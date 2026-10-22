@@ -73,13 +73,105 @@ async function canvasHash(page) {              // sampled djb2 of live canvas pi
     return h;
   });
 }
-async function loadPhoto(page, file) {
-  await page.setInputFiles('#fileInput', file || PHOTO);
-  await page.waitForFunction(() => {
-    const d = document.getElementById('drop');
-    return !d || d.style.display === 'none';
-  }, { timeout: 20000 });
+// §17.5: wait until a USER photo load completed. #drop alone is no longer a
+// sufficient signal: with tab restore-on-load, #drop may already be hidden by
+// a previously-restored photo before the newly chosen file finishes decoding,
+// so the old drop-hidden wait could pass early and let the next clicks/imports
+// run against the restored photo. __estaPhotoSeq counts only loadPhotoFile
+// completions (app.js), never tab restores — strictly stronger than before.
+async function waitPhotoLoaded(page, seq0, timeout) {
+  await page.waitForFunction((s) => (window.__estaPhotoSeq || 0) > s, seq0,
+    { timeout: timeout || 20000 });
   await page.waitForTimeout(300);
+}
+async function loadPhoto(page, file) {
+  const seq0 = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  await page.setInputFiles('#fileInput', file || PHOTO);
+  await waitPhotoLoaded(page, seq0);
+}
+// ---- §17.5 z-section helpers (round 11: multi-bike tabs + local persistence)
+async function readTabStrip(page) {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll('#bikeTabs md-primary-tab')).map((t) => ({
+      id: t.getAttribute('data-tab-id'),
+      label: (t.querySelector('.tab-lbl') || {}).textContent || '',
+      active: !!t.active })));
+}
+const zIdOf = (list, name) => ((list.find((t) => t.label.split(' - ')[0] === name) || {}).id) || null;
+async function readOut(page) {
+  return page.evaluate(() => ({
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    s: document.getElementById('outS').textContent,
+    tipS: document.getElementById('outTipS').textContent,
+    tipH: document.getElementById('outTipH').textContent,
+    warn: document.getElementById('warn').textContent,
+    drop: document.getElementById('drop').style.display,
+    notice: document.getElementById('tabNotice').hidden ? ''
+      : document.getElementById('tabNotice').textContent }));
+}
+// Direct read OUT of the IndexedDB object store — proof the primary store is
+// really used on this origin (not a silent localStorage-only fallback).
+async function idbTabRecords(page) {
+  return page.evaluate(() => new Promise((resolve) => {
+    try {
+      const rq = indexedDB.open('esta-photo-tool', 1);
+      rq.onupgradeneeded = () => {
+        const db = rq.result;
+        if (!db.objectStoreNames.contains('tabs')) db.createObjectStore('tabs', { keyPath: 'id' });
+      };
+      rq.onerror = () => resolve({ error: String((rq.error && rq.error.name) || rq.error) });
+      rq.onsuccess = () => {
+        const db = rq.result;
+        if (!db.objectStoreNames.contains('tabs')) { db.close(); resolve({ error: 'no tabs store' }); return; }
+        const g = db.transaction('tabs', 'readonly').objectStore('tabs').getAll();
+        g.onsuccess = () => {
+          db.close();
+          resolve({ records: (g.result || []).map((r) => ({
+            id: r.id, name: r.name,
+            hasPhoto: !!(r.photo && r.photo.blob),
+            blobType: r.photo && r.photo.blob && r.photo.blob.type,
+            blobSize: (r.photo && r.photo.blob && r.photo.blob.size) || 0,
+            hasScene: !!(r.scene && r.scene.points),
+            eSTA: r.scene && r.scene.results ? r.scene.results.eSTA : null })) });
+        };
+        g.onerror = () => { db.close(); resolve({ error: 'getAll failed' }); };
+      };
+    } catch (e) { resolve({ error: String((e && e.message) || e) }); }
+  }));
+}
+// Wipe every tabs key from localStorage + the IDB database via the app's
+// test hook (which ALSO suppresses the pagehide flush that would otherwise
+// re-write everything during the following reload), then reload -> the app's
+// documented first-ever-load state (exactly one empty "Bike 1").
+async function clearTabs(page) {
+  await page.evaluate(() => window.__estaStorageWipe());
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(400);
+}
+// Synthetic in-page canvas -> base64 PNG -> /tmp file (file base name = the
+// tab's default name once the photo loads).
+async function makeSynthPhoto(page, file, w, h, color) {
+  const dataUrl = await page.evaluate(([W, H, C]) => {
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    x.fillStyle = C; x.fillRect(0, 0, W, H);
+    x.strokeStyle = '#ffffff'; x.lineWidth = 6; x.strokeRect(3, 3, W - 6, H - 6);
+    x.fillStyle = '#ffffff'; x.font = '20px sans-serif';
+    x.fillText(W + 'x' + H, 20, 40);
+    return c.toDataURL('image/png');
+  }, [w, h, color]);
+  fs.writeFileSync(file, Buffer.from(String(dataUrl).split(',')[1], 'base64'));
+}
+// worst per-point px deviation of exported points against a fixture
+function zPtDev(pts, want, keys) {
+  let worst = 0;
+  for (const k of keys) {
+    if (!pts[k] || !want[k]) return Infinity;
+    worst = Math.max(worst, Math.hypot(pts[k].x - want[k].x, pts[k].y - want[k].y));
+  }
+  return worst;
 }
 // Least-squares solve of image=(screen-t)/z  <=>  screen = z*image + t, from probe clicks.
 function solveTransform(samples) {
@@ -2267,6 +2359,489 @@ async function solveViewTransform(page, rect, probeJson, label) {
   const y4cDev = resDev(await readAll());
   check('y. round trip: fresh-session readouts reproduce the results block (tol .15)',
     resOK(y4cDev), JSON.stringify(y4cDev));
+
+  // ================= (z) ROUND-11: multi-bike tabs + local persistence (§17.5)
+  // Fresh-storage start: wipe the tabs index/scenes + the IDB database, reload
+  // -> the app's first-ever-load invariant, then build three tabs on three
+  // DIFFERENT synthetic photos (640x480 wheelbase, 800x400 diagonal+tip,
+  // 480x640 wheelbase) with fixture-exact numbers, prove persistence (IDB
+  // direct read + localStorage mirror), rename/duplicate/delete semantics,
+  // the leveled rotation round trip, strip input safety, both degradation
+  // paths (open() failure + QuotaExceededError), and the zero-tab guard.
+  const Z_PTS_A = { rear: { x: 100, y: 300 }, front: { x: 500, y: 300 },
+                    bb: { x: 300, y: 300 }, saddle: { x: 240, y: 120 } };
+  const Z_PTS_B = { rear: { x: 150, y: 200 }, front: { x: 650, y: 200 },
+                    bb: { x: 400, y: 200 }, saddle: { x: 340, y: 60 }, tip: { x: 390, y: 50 } };
+  const Z_PTS_C = { rear: { x: 120, y: 320 }, front: { x: 520, y: 320 },
+                    bb: { x: 320, y: 320 }, saddle: { x: 260, y: 140 } };
+  // expectations computed with the repo's own geometry.js from the fixtures
+  // (axle 400px @1000mm -> 2.5 px/mm; B: |S-BB| 152.315px @620mm -> 4.0705 px/mm)
+  const Z_A = { e: 71.56505117707799, d: 474.3416490252569, s: 150 };
+  const Z_B = { e: 66.80140948635182, d: 620, s: 244.22996511908391,
+                tipS: 40.704994186513986, tipH: 611.9302416858111 };
+  const Z_C = { e: 71.56505117707799, d: 464.85481604475183, s: 147 };
+  const ZA = '/tmp/esta-z-a.json', ZB = '/tmp/esta-z-b.json', ZC = '/tmp/esta-z-c.json';
+  const zKeys = (o, extra) => Object.assign({ rear: null, front: null, bb: null, saddle: null }, o, extra || {});
+  fs.writeFileSync(ZA, JSON.stringify({
+    version: 6, tool: 'esta-photo-tool', photoName: 'zphoto-a', imageRotationDeg: 0,
+    wheelbaseMm: 1000, calibration: { source: 'wheelbase', diagonalMm: null },
+    points: zKeys(Z_PTS_A),
+    results: { eSTA: 71.6, diagonalMm: 474.3, setbackMm: 150.0, heightMm: 474.3, rollDeg: 0 } }, null, 2));
+  fs.writeFileSync(ZB, JSON.stringify({
+    version: 6, tool: 'esta-photo-tool', photoName: 'zphoto-b', imageRotationDeg: 0,
+    wheelbaseMm: 2035, calibration: { source: 'diagonal', diagonalMm: 620 },
+    points: Object.assign(zKeys(Z_PTS_B), { headtube: null, bar: null }),
+    results: { eSTA: 66.8, diagonalMm: 620.0, setbackMm: 244.2, heightMm: 620.0, rollDeg: 0,
+               tipSetbackMm: 40.7, tipHeightMm: 611.9 } }, null, 2));
+  fs.writeFileSync(ZC, JSON.stringify({
+    version: 6, tool: 'esta-photo-tool', photoName: 'zphoto-c', imageRotationDeg: 0,
+    wheelbaseMm: 980, calibration: { source: 'wheelbase', diagonalMm: null },
+    points: zKeys(Z_PTS_C),
+    results: { eSTA: 71.6, diagonalMm: 464.9, setbackMm: 147.0, heightMm: 464.9, rollDeg: 0 } }, null, 2));
+
+  await clearTabs(page);
+  let zTabs = await readTabStrip(page);
+  let zSt = await readOut(page);
+  check('z. fresh load (storage cleared): exactly one empty "Bike 1" tab, active, #drop visible, readouts empty',
+    zTabs.length === 1 && zTabs[0].label === 'Bike 1' && zTabs[0].active &&
+      zSt.drop !== 'none' && zSt.e === '\u2014',
+    JSON.stringify({ tabs: zTabs, drop: zSt.drop, e: zSt.e }));
+  const zUi = await page.evaluate(() => ({
+    mdTabs: !!customElements.get('md-tabs'),
+    mdPrimaryTab: !!customElements.get('md-primary-tab'),
+    hostShadow: !!(document.querySelector('#bikeTabs') && document.querySelector('#bikeTabs').shadowRoot),
+    firstChild: document.getElementById('left').firstElementChild &&
+      document.getElementById('left').firstElementChild.id,
+    newBike: !!document.getElementById('btnNewBike'),
+    noticeHidden: document.getElementById('tabNotice').hidden }));
+  check('z. #tabStrip is #left\'s first child; md-tabs/md-primary-tab upgraded with shadowRoot; #btnNewBike present; #tabNotice hidden when idle',
+    zUi.mdTabs && zUi.mdPrimaryTab && zUi.hostShadow && zUi.firstChild === 'tabStrip' &&
+      zUi.newBike && zUi.noticeHidden, JSON.stringify(zUi));
+
+  // ---- z1: three tabs, three different synthetic photos, fixture scenes ----
+  await makeSynthPhoto(page, '/tmp/zphoto-a.png', 640, 480, '#334d66');
+  await makeSynthPhoto(page, '/tmp/zphoto-b.png', 800, 400, '#4d3344');
+  await makeSynthPhoto(page, '/tmp/zphoto-c.png', 480, 640, '#334d44');
+  let zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  const [zFcA] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+    page.click('#btnNewBike') ]);
+  if (zFcA) await zFcA.setFiles('/tmp/zphoto-a.png');
+  else await page.setInputFiles('#fileInput', '/tmp/zphoto-a.png');
+  await waitPhotoLoaded(page, zSeq);
+  await page.setInputFiles('#importInput', ZA);
+  await page.waitForTimeout(250);
+  let zOut = await readOut(page);
+  check('z. tab A (640x480, wheelbase 1000): readouts eSTA 71.6 / diagonal 474.3 / setback 150.0 (tol .05/.1/.1)',
+    Math.abs(num(zOut.e) - Z_A.e) < 0.05 && Math.abs(num(zOut.d) - Z_A.d) < 0.1 &&
+      Math.abs(num(zOut.s) - Z_A.s) < 0.1, JSON.stringify(zOut));
+  zTabs = await readTabStrip(page);
+  check('z. + New bike: photo base name becomes the tab name, label carries the live eSTA "zphoto-a - 71.6°"',
+    zTabs.length === 2 && zTabs[1].active && zTabs[1].label === 'zphoto-a - 71.6°',
+    JSON.stringify(zTabs));
+
+  zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  const [zFcB] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+    page.click('#btnNewBike') ]);
+  if (zFcB) await zFcB.setFiles('/tmp/zphoto-b.png');
+  else await page.setInputFiles('#fileInput', '/tmp/zphoto-b.png');
+  await waitPhotoLoaded(page, zSeq);
+  await page.setInputFiles('#importInput', ZB);
+  await page.waitForTimeout(250);
+  zOut = await readOut(page);
+  check('z. tab B (800x400, diagonal mode 620 + tip): readouts eSTA 66.8 / diagonal 620.0 / setback 244.2 / tip 40.7 + 611.9 (tol .05/.1)',
+    Math.abs(num(zOut.e) - Z_B.e) < 0.05 && Math.abs(num(zOut.d) - Z_B.d) < 0.1 &&
+      Math.abs(num(zOut.s) - Z_B.s) < 0.1 && Math.abs(num(zOut.tipS) - Z_B.tipS) < 0.1 &&
+      Math.abs(num(zOut.tipH) - Z_B.tipH) < 0.1, JSON.stringify(zOut));
+  zTabs = await readTabStrip(page);
+  check('z. tab B label "zphoto-b - 66.8°"',
+    zTabs.length === 3 && zTabs[2].active && zTabs[2].label === 'zphoto-b - 66.8°',
+    JSON.stringify(zTabs));
+
+  zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  const [zFcC] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+    page.click('#btnNewBike') ]);
+  if (zFcC) await zFcC.setFiles('/tmp/zphoto-c.png');
+  else await page.setInputFiles('#fileInput', '/tmp/zphoto-c.png');
+  await waitPhotoLoaded(page, zSeq);
+  await page.setInputFiles('#importInput', ZC);
+  await page.waitForTimeout(250);
+  zOut = await readOut(page);
+  check('z. tab C (480x640, wheelbase 980): SAME eSTA as A (71.6) but distinct calibration numbers — diagonal 464.9 / setback 147.0 (tol .05/.1)',
+    Math.abs(num(zOut.e) - Z_C.e) < 0.05 && Math.abs(num(zOut.d) - Z_C.d) < 0.1 &&
+      Math.abs(num(zOut.s) - Z_C.s) < 0.1 && num(zOut.d) !== num(zOut.d) + 1 &&
+      Math.abs(num(zOut.d) - Z_A.d) > 5, JSON.stringify(zOut));
+  zTabs = await readTabStrip(page);
+  check('z. tab C label "zphoto-c - 71.6°"',
+    zTabs.length === 4 && zTabs[3].active && zTabs[3].label === 'zphoto-c - 71.6°',
+    JSON.stringify(zTabs));
+
+  // ---- z2: storage evidence — IDB primary (direct store read) + LS mirror ----
+  await page.waitForTimeout(700);   // 400 ms autosave debounce + write settles
+  const zIdb = await idbTabRecords(page);
+  console.log('z. IDB store dump (direct object-store read on ' + PAGE_URL.split(':')[0] +
+    '): ' + JSON.stringify(zIdb));
+  check('z. IndexedDB really used on file:// (direct object-store read): exactly 3 tab records, each with a non-empty photo blob AND a scene with eSTA',
+    !!zIdb.records && zIdb.records.length === 3 &&
+      zIdb.records.every((r) => r.hasPhoto && r.blobSize > 0 && r.hasScene && r.eSTA != null) &&
+      zIdb.records.some((r) => r.blobType === 'image/png'),
+    JSON.stringify(zIdb));
+  const zLs = await page.evaluate(() => ({
+    index: localStorage.getItem('esta.tabs.index.v1'),
+    sceneKeys: Object.keys(localStorage).filter((k) => k.indexOf('esta.tabs.scene.') === 0).length }));
+  check('z. localStorage mirror present alongside: index lists all 3 tab names + exactly one scene JSON key per non-empty tab',
+    zLs.sceneKeys === 3 && /zphoto-a/.test(zLs.index) && /zphoto-b/.test(zLs.index) &&
+      /zphoto-c/.test(zLs.index), JSON.stringify(zLs));
+
+  // ---- z3: switching tabs shows the right scene + exact numbers, round trip --
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
+  await page.waitForTimeout(700);
+  const zOutA1 = await readOut(page);
+  const zExpA = await exportJSONTo(page, '/tmp/esta-z-a-live.json');
+  check('z. switch -> A: readouts 71.6/474.3/150.0 AND all 4 points equal the A fixture (tol .5 px)',
+    Math.abs(num(zOutA1.e) - Z_A.e) < 0.05 && Math.abs(num(zOutA1.d) - Z_A.d) < 0.1 &&
+      Math.abs(num(zOutA1.s) - Z_A.s) < 0.1 &&
+      zPtDev(zExpA.points, Z_PTS_A, ['rear', 'front', 'bb', 'saddle']) < 0.5,
+    JSON.stringify({ out: zOutA1, dev: zPtDev(zExpA.points, Z_PTS_A, ['rear', 'front', 'bb', 'saddle']) }));
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-b') + '"]');
+  await page.waitForTimeout(700);
+  const zOutB1 = await readOut(page);
+  const zExpB = await exportJSONTo(page, '/tmp/esta-z-b-live.json');
+  check('z. switch -> B: readouts 66.8/620.0/244.2 + tip 40.7/611.9 AND all 5 points equal the B fixture (tol .5 px)',
+    Math.abs(num(zOutB1.e) - Z_B.e) < 0.05 && Math.abs(num(zOutB1.d) - Z_B.d) < 0.1 &&
+      Math.abs(num(zOutB1.s) - Z_B.s) < 0.1 && Math.abs(num(zOutB1.tipS) - Z_B.tipS) < 0.1 &&
+      Math.abs(num(zOutB1.tipH) - Z_B.tipH) < 0.1 &&
+      zPtDev(zExpB.points, Z_PTS_B, ['rear', 'front', 'bb', 'saddle', 'tip']) < 0.5,
+    JSON.stringify({ out: zOutB1 }));
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
+  await page.waitForTimeout(700);
+  const zOutA2 = await readOut(page);
+  check('z. switch A -> B -> A: A\'s readout STRINGS byte-identical to the first visit (no drift)',
+    zOutA2.e === zOutA1.e && zOutA2.d === zOutA1.d && zOutA2.s === zOutA1.s,
+    JSON.stringify({ first: [zOutA1.e, zOutA1.d, zOutA1.s], again: [zOutA2.e, zOutA2.d, zOutA2.s] }));
+
+  // ---- z4: page.reload() -> tabs/names/scenes/readouts/active all survive ---
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-b') + '"]');
+  await page.waitForTimeout(700);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(1200);   // hydrate + active photo decode
+  zTabs = await readTabStrip(page);
+  zOut = await readOut(page);
+  check('z. reload: 4 tabs persist with names + eSTA labels (Bike 1, zphoto-a, zphoto-b, zphoto-c) and the previously active tab (zphoto-b) is restored',
+    zTabs.length === 4 &&
+      zTabs.map((t) => t.label.split(' - ')[0]).join(',') === 'Bike 1,zphoto-a,zphoto-b,zphoto-c' &&
+      zTabs[2].active && zTabs[2].label === 'zphoto-b - 66.8°' &&
+      zTabs[1].label === 'zphoto-a - 71.6°' && zTabs[3].label === 'zphoto-c - 71.6°',
+    JSON.stringify(zTabs));
+  const zExpB2 = await exportJSONTo(page, '/tmp/esta-z-b-reload.json');
+  check('z. reload: restored tab shows its exact numbers (66.8/620.0/244.2) and point coords (tol .5 px), photo shown, no notice',
+    Math.abs(num(zOut.e) - Z_B.e) < 0.05 && Math.abs(num(zOut.d) - Z_B.d) < 0.1 &&
+      Math.abs(num(zOut.s) - Z_B.s) < 0.1 && zOut.drop === 'none' && zOut.notice === '' &&
+      zPtDev(zExpB2.points, Z_PTS_B, ['rear', 'front', 'bb', 'saddle', 'tip']) < 0.5,
+    JSON.stringify({ out: zOut, dev: zPtDev(zExpB2.points, Z_PTS_B, ['rear', 'front', 'bb', 'saddle', 'tip']) }));
+
+  // ---- z5: rename via the inline input — Enter commits, Escape cancels ------
+  await page.click('#btnTabMenu');
+  await page.waitForTimeout(120);
+  let zMenu = await page.evaluate(() => ({
+    open: !document.getElementById('tabMenu').hidden,
+    renameVisible: !document.getElementById('tabRenameInput').hidden }));
+  await page.click('#tabMenu [data-act="rename"]');
+  await page.waitForTimeout(120);
+  zMenu.renameVisible = await page.evaluate(() => !document.getElementById('tabRenameInput').hidden);
+  check('z. #btnTabMenu opens #tabMenu; Rename shows the inline #tabRenameInput prefilled',
+    zMenu.open && zMenu.renameVisible &&
+      (await page.inputValue('#tabRenameInput')) === 'zphoto-b',
+    JSON.stringify(zMenu));
+  await page.fill('#tabRenameInput', 'Endurance');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  zTabs = await readTabStrip(page);
+  check('z. rename Enter commits: label becomes "Endurance - 66.8°", menu closed',
+    zTabs[2].active && zTabs[2].label === 'Endurance - 66.8°' &&
+      (await page.evaluate(() => document.getElementById('tabMenu').hidden)),
+    JSON.stringify(zTabs));
+  await page.click('#btnTabMenu');
+  await page.waitForTimeout(120);
+  await page.click('#tabMenu [data-act="rename"]');
+  await page.waitForTimeout(120);
+  await page.fill('#tabRenameInput', 'Ghost');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(150);
+  zTabs = await readTabStrip(page);
+  check('z. rename Escape cancels: name unchanged, input + menu closed',
+    zTabs[2].label === 'Endurance - 66.8°' &&
+      (await page.evaluate(() => document.getElementById('tabMenu').hidden &&
+        document.getElementById('tabRenameInput').hidden)),
+    JSON.stringify(zTabs));
+
+  // ---- z6: duplicate — right after the source, "<name> copy", active --------
+  await page.click('#btnTabMenu');
+  await page.waitForTimeout(120);
+  await page.click('#tabMenu [data-act="duplicate"]');
+  await page.waitForTimeout(700);
+  zTabs = await readTabStrip(page);
+  const zOutDup = await readOut(page);
+  check('z. duplicate: inserted right after the source, named "Endurance copy", made ACTIVE, scene+photo restored (eSTA 66.8, photo shown)',
+    zTabs.length === 5 &&
+      zTabs.map((t) => t.label.split(' - ')[0]).join(',') ===
+        'Bike 1,zphoto-a,Endurance,Endurance copy,zphoto-c' &&
+      zTabs[3].active && zTabs[3].label === 'Endurance copy - 66.8°' &&
+      Math.abs(num(zOutDup.e) - Z_B.e) < 0.05 && zOutDup.drop === 'none',
+    JSON.stringify({ tabs: zTabs, out: zOutDup }));
+
+  // ---- z7: rotation-awareness survives the tab round trip (§17.5 #4) -------
+  // New tab on the round-10 4080x3072 photo, import the UNROTATED fixture
+  // (roll 2.66 -> #btnLevel), Level it (rotation != 0), save, reload: identical
+  // measurements AND identical point coordinates + full-precision rotation.
+  zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  const [zFcL] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+    page.click('#btnNewBike') ]);
+  if (zFcL) await zFcL.setFiles(LB_PHOTO);
+  else await page.setInputFiles('#fileInput', LB_PHOTO);
+  await waitPhotoLoaded(page, zSeq, 30000);
+  await page.setInputFiles('#importInput', LEVEL_UNROT);
+  await page.waitForTimeout(300);
+  const zLvlDisabled = await page.evaluate(() => document.getElementById('btnLevel').disabled);
+  check('z. rotation setup: unrotated LB fixture imported, #btnLevel enabled', zLvlDisabled === false,
+    'disabled=' + zLvlDisabled);
+  await page.click('#btnLevel');
+  await page.waitForTimeout(400);
+  const zRot0 = await exportJSONTo(page, '/tmp/esta-z-rot-before.json');
+  const zRotOut0 = await readAll();
+  check('z. rotation setup: tab saved while leveled — imageRotationDeg != 0 (tol .01)',
+    Number.isFinite(zRot0.imageRotationDeg) && Math.abs(zRot0.imageRotationDeg) > 0.01,
+    JSON.stringify({ imageRotationDeg: zRot0.imageRotationDeg }));
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForTimeout(2000);   // hydrate + 4080x3072 photo decode
+  zTabs = await readTabStrip(page);
+  const zRot1 = await exportJSONTo(page, '/tmp/esta-z-rot-after.json');
+  const zRotOut1 = await readAll();
+  const zRotDev = zPtDev(zRot1.points, zRot0.points, LB_KEYS);
+  check('z. leveled tab round trip: all 7 points identical after reload (tol .5 px) + imageRotationDeg identical (tol 1e-9)',
+    zRotDev < 0.5 && Math.abs(zRot1.imageRotationDeg - zRot0.imageRotationDeg) < 1e-9,
+    JSON.stringify({ worstDevPx: zRotDev, rot0: zRot0.imageRotationDeg, rot1: zRot1.imageRotationDeg }));
+  check('z. leveled tab round trip: ALL readouts byte-identical after reload AND equal the LB results block (tol .15)',
+    ['e', 'd', 's', 'tipS', 'tipH', 'ht', 'bar'].every((k) => zRotOut1[k] === zRotOut0[k]) &&
+      resOK(resDev(zRotOut1)),
+    JSON.stringify({ before: zRotOut0, after: zRotOut1, dev: resDev(zRotOut1) }));
+  check('z. reload with 6 tabs: rename persisted ("Endurance"), active tab is the leveled PXL tab with its photo',
+    zTabs.length === 6 && zTabs.some((t) => t.label.split(' - ')[0] === 'Endurance') &&
+      zTabs[5].active && zTabs[5].label.split(' - ')[0] === 'PXL_20261020_172714014' &&
+      (await readOut(page)).drop === 'none',
+    JSON.stringify(zTabs));
+
+  // ---- z8: the strip must not steal canvas input ----------------------------
+  const zActBefore = (zTabs.find((t) => t.active) || {}).id;
+  await page.evaluate(() => {
+    const a = document.querySelector('#bikeTabs md-primary-tab[active]');
+    if (a) a.focus();
+  });
+  const zFocus = await page.evaluate(() => document.activeElement &&
+    document.activeElement.tagName);
+  await page.keyboard.down('Space');
+  const zCur = await page.evaluate(() => getComputedStyle(document.getElementById('canvas')).cursor);
+  const zActSpace = await page.evaluate(() => {
+    const a = document.querySelector('#bikeTabs md-primary-tab[active]');
+    return a && a.getAttribute('data-tab-id');
+  });
+  await page.keyboard.up('Space');
+  await page.waitForTimeout(150);
+  const zFocusAfter = await page.evaluate(() => document.activeElement === document.body);
+  check('z. Space with a focused md-primary-tab: tab NOT activated, canvas enters pan mode (grab cursor), focused control blurred (arrows keep nudging)',
+    zFocus === 'MD-PRIMARY-TAB' && zActSpace === zActBefore && zCur === 'grab' && zFocusAfter,
+    JSON.stringify({ focus: zFocus, active: [zActBefore, zActSpace], cursor: zCur, bodyFocused: zFocusAfter }));
+
+  // ---- z9: degradation A — indexedDB.open() fails; localStorage rescues ------
+  await page.addInitScript(() => {
+    try {
+      // mode selected by URL hash so later navigations can switch modes;
+      // inert ('off') on the suite's normal file:// URL.
+      window.__idbMode = location.hash === '#fail' ? 'fail'
+        : location.hash === '#quota' ? 'quota' : 'off';
+      const realIDB = window.indexedDB;
+      Object.defineProperty(window, 'indexedDB', {
+        configurable: true,
+        get() {
+          if (window.__idbMode === 'fail') {
+            return {
+              open() { throw new Error('stubbed: indexedDB.open unavailable'); },
+              deleteDatabase() { return {}; }
+            };
+          }
+          return realIDB;
+        }
+      });
+      const realPut = IDBObjectStore.prototype.put;
+      Object.defineProperty(IDBObjectStore.prototype, 'put', {
+        configurable: true,
+        value: function () {
+          if (window.__idbMode === 'quota') {
+            const err = new Error('stubbed: quota exceeded');
+            err.name = 'QuotaExceededError';
+            throw err;
+          }
+          return realPut.apply(this, arguments);
+        }
+      });
+    } catch (e) { /* if the stub cannot install, the z checks below will show it */ }
+  });
+  const zErrsBefore = pageErrors.length;
+  // NOTE: a goto that differs ONLY by #hash is a same-document navigation —
+  // init scripts would NOT re-run. Route via about:blank so each mode switch
+  // is an unambiguous full load with the stub's init script active.
+  await page.goto('about:blank');
+  await page.goto(PAGE_URL + '#fail', { waitUntil: 'load' });
+  await page.waitForTimeout(1200);
+  zTabs = await readTabStrip(page);
+  zSt = await readOut(page);
+  const zDeg1 = await readAll();
+  check('z. IDB open() failure: no crash, one-line degradation notice, tabs + full LB numbers restored from the localStorage mirror (tol .15)',
+    pageErrors.length === zErrsBefore && zSt.notice !== '' && zTabs.length === 6 &&
+      resOK(resDev(zDeg1)),
+    JSON.stringify({ notice: zSt.notice, tabs: zTabs.length, dev: resDev(zDeg1),
+      newErrors: pageErrors.slice(zErrsBefore) }));
+  check('z. IDB failure: photo-less restore shows #drop with the re-load invitation',
+    zSt.drop !== 'none' && /load it again/.test(zSt.notice),
+    JSON.stringify({ drop: zSt.drop, notice: zSt.notice }));
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
+  await page.waitForTimeout(500);
+  zSt = await readOut(page);
+  check('z. IDB failure: switching to zphoto-a restores ITS numbers without a photo (71.6/474.3/150.0) + notice names the tab to re-load',
+    Math.abs(num(zSt.e) - Z_A.e) < 0.05 && Math.abs(num(zSt.d) - Z_A.d) < 0.1 &&
+      zSt.drop !== 'none' && /Photo for .zphoto-a.|zphoto-a/.test(zSt.notice),
+    JSON.stringify(zSt));
+  zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
+  await page.setInputFiles('#fileInput', '/tmp/zphoto-a.png');
+  await waitPhotoLoaded(page, zSeq);
+  await page.waitForTimeout(300);
+  const zReA = await exportJSONTo(page, '/tmp/esta-z-degraded-reload.json');
+  zSt = await readOut(page);
+  check('z. IDB failure: re-loading that photo re-applies its saved markers (tol .5 px) and clears the notice',
+    zPtDev(zReA.points, Z_PTS_A, ['rear', 'front', 'bb', 'saddle']) < 0.5 && zSt.notice === '' &&
+      zSt.drop === 'none',
+    JSON.stringify({ dev: zPtDev(zReA.points, Z_PTS_A, ['rear', 'front', 'bb', 'saddle']),
+      notice: zSt.notice, drop: zSt.drop }));
+
+  // ---- z10: degradation B — QuotaExceededError on the write ----------------
+  await page.goto('about:blank');
+  await page.goto(PAGE_URL + '#quota', { waitUntil: 'load' });
+  await page.waitForTimeout(1200);   // open() works here: photo restores from IDB
+  await page.setInputFiles('#importInput', ZA);   // scene change -> debounced put -> throws
+  await page.waitForTimeout(900);
+  zSt = await readOut(page);
+  check('z. QuotaExceededError on write: friendly one-line notice names the failing tab, readouts intact (71.6)',
+    /Storage full/.test(zSt.notice) && /zphoto-a/.test(zSt.notice) &&
+      Math.abs(num(zSt.e) - Z_A.e) < 0.05, JSON.stringify(zSt));
+  const zLsQ = await page.evaluate(() => ({
+    index: !!localStorage.getItem('esta.tabs.index.v1'),
+    scenes: Object.keys(localStorage).filter((k) => k.indexOf('esta.tabs.scene.') === 0).length }));
+  check('z. quota failure keeps the metadata: localStorage index + scene mirror still written for the 5 non-empty tabs',
+    zLsQ.index && zLsQ.scenes >= 4, JSON.stringify(zLsQ));
+  await page.click('#btnFront');
+  const zRq = await getRect(page);
+  await clickXY(page, zRq.x + zRq.w * 0.6, zRq.y + zRq.h * 0.4);
+  await page.waitForTimeout(250);
+  const zQuotaExp = await exportJSONTo(page, '/tmp/esta-z-quota.json');
+  check('z. quota failure: session still usable — marker placement lands, front moved off the fixture spot, no pageerrors',
+    !!zQuotaExp.points.front &&
+      Math.hypot(zQuotaExp.points.front.x - Z_PTS_A.front.x, zQuotaExp.points.front.y - Z_PTS_A.front.y) > 20 &&
+      pageErrors.length === zErrsBefore,
+    JSON.stringify({ front: zQuotaExp.points.front, newErrors: pageErrors.slice(zErrsBefore) }));
+
+  // ---- z11: stub off again -> healthy storage, full restore re-verified -----
+  await page.setInputFiles('#importInput', ZA);   // re-sync the mirror to the fixture
+  await page.waitForTimeout(700);
+  await page.goto('about:blank');
+  await page.goto(PAGE_URL, { waitUntil: 'load' });   // no hash -> stub mode 'off'
+  await page.waitForTimeout(1200);
+  zTabs = await readTabStrip(page);
+  zOut = await readOut(page);
+  check('z. stub off: healthy storage again — 6 tabs, active zphoto-a photo+scene restored (71.6), notice clear',
+    zTabs.length === 6 && zTabs[1].active && zTabs[1].label === 'zphoto-a - 71.6°' &&
+      Math.abs(num(zOut.e) - Z_A.e) < 0.05 && zOut.drop === 'none' && zOut.notice === '',
+    JSON.stringify({ tabs: zTabs, out: zOut }));
+
+  // ---- z12: delete semantics + zero-tab guard (§17.4) ----------------------
+  // (a) deleting a NON-active tab must leave the current scene untouched
+  const zBeforeDel = await exportJSONTo(page, '/tmp/esta-z-del-before.json');
+  const zOutBeforeDel = await readOut(page);
+  const zActiveId = (zTabs.find((t) => t.active) || {}).id;
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-c') + '"]', { button: 'right' });
+  await page.waitForTimeout(150);
+  await page.click('#tabMenu [data-act="delete"]');
+  await page.waitForTimeout(300);
+  zTabs = await readTabStrip(page);
+  const zAfterDel = await exportJSONTo(page, '/tmp/esta-z-del-after.json');
+  const zOutAfterDel = await readOut(page);
+  check('z. deleting a NON-active tab: strip drops to 5 tabs, active tab + scene COMPLETELY untouched (same active id, points tol .01, readout strings byte-identical)',
+    zTabs.length === 5 && (zTabs.find((t) => t.active) || {}).id === zActiveId &&
+      !zTabs.some((t) => t.label.split(' - ')[0] === 'zphoto-c') &&
+      zPtDev(zAfterDel.points, zBeforeDel.points, ['rear', 'front', 'bb', 'saddle']) < 0.01 &&
+      zOutAfterDel.e === zOutBeforeDel.e && zOutAfterDel.d === zOutBeforeDel.d &&
+      zOutAfterDel.s === zOutBeforeDel.s,
+    JSON.stringify({ tabs: zTabs, dev: zPtDev(zAfterDel.points, zBeforeDel.points,
+      ['rear', 'front', 'bb', 'saddle']) }));
+  // (b) deleting the ACTIVE tab selects the PREVIOUS neighbour
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'Endurance') + '"]');
+  await page.waitForTimeout(700);
+  const zOutEnd = await readOut(page);
+  check('z. setup: Endurance tab active with its numbers (66.8)',
+    Math.abs(num(zOutEnd.e) - Z_B.e) < 0.05, JSON.stringify(zOutEnd));
+  await page.click('#btnTabMenu');
+  await page.waitForTimeout(120);
+  await page.click('#tabMenu [data-act="delete"]');
+  await page.waitForTimeout(700);
+  zTabs = await readTabStrip(page);
+  zOut = await readOut(page);
+  check('z. deleting the ACTIVE tab selects the PREVIOUS neighbour (zphoto-a) and restores ITS scene (71.6/474.3)',
+    zTabs.length === 4 && zTabs[1].active && zTabs[1].label === 'zphoto-a - 71.6°' &&
+      Math.abs(num(zOut.e) - Z_A.e) < 0.05 && Math.abs(num(zOut.d) - Z_A.d) < 0.1,
+    JSON.stringify({ tabs: zTabs, out: zOut }));
+  // (c) deleting the FIRST active tab falls forward to the NEXT one
+  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'Bike 1') + '"]');
+  await page.waitForTimeout(400);
+  await page.click('#btnTabMenu');
+  await page.waitForTimeout(120);
+  await page.click('#tabMenu [data-act="delete"]');
+  await page.waitForTimeout(700);
+  zTabs = await readTabStrip(page);
+  zOut = await readOut(page);
+  check('z. deleting the FIRST active tab falls forward to the NEXT (zphoto-a) and restores its scene',
+    zTabs.length === 3 && zTabs[0].active && zTabs[0].label === 'zphoto-a - 71.6°' &&
+      Math.abs(num(zOut.e) - Z_A.e) < 0.05,
+    JSON.stringify({ tabs: zTabs, out: zOut }));
+  // (d) cascade to exactly one tab (never zero)
+  await page.click('#btnTabMenu');
+  await page.waitForTimeout(120);
+  await page.click('#tabMenu [data-act="delete"]');   // active -> next = Endurance copy
+  await page.waitForTimeout(700);
+  await page.click('#btnTabMenu');
+  await page.waitForTimeout(120);
+  await page.click('#tabMenu [data-act="delete"]');   // active -> next = PXL
+  await page.waitForTimeout(900);
+  zTabs = await readTabStrip(page);
+  // (e) zero-tab guard: delete is disabled/refused on the last tab
+  await page.click('#btnTabMenu');
+  await page.waitForTimeout(150);
+  const zDelState = await page.evaluate(() => ({
+    menuOpen: !document.getElementById('tabMenu').hidden,
+    disabled: document.querySelector('#tabMenu [data-act="delete"]') ?
+      document.querySelector('#tabMenu [data-act="delete"]').classList.contains('disabled') : null }));
+  check('z. delete cascade ends at exactly ONE tab (never zero): last tab is the PXL scene, Delete disabled in its open menu',
+    zTabs.length === 1 && zTabs[0].label.split(' - ')[0] === 'PXL_20261020_172714014' &&
+      zTabs[0].active && zDelState.menuOpen && zDelState.disabled === true,
+    JSON.stringify({ tabs: zTabs, del: zDelState }));
+  await page.click('#tabMenu [data-act="delete"]');
+  await page.waitForTimeout(300);
+  zTabs = await readTabStrip(page);
+  zSt = await readOut(page);
+  check('z. zero-tab guard: clicking the disabled Delete refuses, tab count stays 1, one-line notice explains',
+    zTabs.length === 1 && /only bike/.test(zSt.notice),
+    JSON.stringify({ tabs: zTabs, notice: zSt.notice }));
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));

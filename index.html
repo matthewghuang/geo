@@ -70,18 +70,48 @@
   .fail{color:#c62828}
   h3{margin:12px 0 4px}
   /* ---- §13.3 right-click marking-tool menu (Material tokens) ---- */
-  #toolMenu{position:absolute;z-index:10;min-width:176px;padding:4px 0;border-radius:10px;
+  #toolMenu, #tabMenu{position:absolute;z-index:10;min-width:176px;padding:4px 0;border-radius:10px;
     background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);
     box-shadow:0 3px 10px rgba(0,0,0,.3);color:var(--md-sys-color-on-surface)}
-  #toolMenu .tmi{padding:7px 14px;cursor:pointer;white-space:nowrap}
-  #toolMenu .tmi:hover{background:var(--md-sys-color-secondary-container)}
+  #toolMenu .tmi, #tabMenu .tmi{padding:7px 14px;cursor:pointer;white-space:nowrap}
+  #toolMenu .tmi:hover, #tabMenu .tmi:hover{background:var(--md-sys-color-secondary-container)}
   #toolMenu .tmi.on{background:var(--md-sys-color-primary-container);
     color:var(--md-sys-color-on-primary-container);font-weight:600}
+  /* #tabMenu drops in the viewport: #tabStrip scrolls horizontally (its
+     overflow would clip an absolutely-positioned child), and fixed children
+     are not clipped by ancestor overflow. */
+  #tabMenu{position:fixed;z-index:12}
+  #tabMenu .tmi.disabled{opacity:.45;cursor:default}
+  #tabMenu .tmi.disabled:hover{background:transparent}
+  /* ---- §17.4 multi-bike tab strip: first child of #left, normal flow (the
+     flex:1 #canvasWrap below resizes honestly through the ResizeObserver) ---- */
+  #tabStrip{display:flex;align-items:center;gap:8px;padding:2px 8px;position:relative;
+    border-bottom:1px solid var(--md-sys-color-outline-variant);
+    background:var(--md-sys-color-surface-container);overflow-x:auto;white-space:nowrap}
+  #bikeTabs{flex:0 0 auto}
+  #btnNewBike{flex:0 0 auto}
+  #tabNotice{flex:0 0 auto;margin-left:auto;padding-left:12px;color:#b06a00;font-size:12px}
+  #tabRenameInput{box-sizing:border-box;width:calc(100% - 16px);margin:4px 8px 6px;padding:5px 8px;
+    border:1px solid var(--md-sys-color-outline);border-radius:6px;font:inherit;
+    background:var(--md-sys-color-surface);color:var(--md-sys-color-on-surface)}
 </style>
 </head>
 <body>
 <div id="app">
   <div id="left">
+    <div id="tabStrip">
+      <md-tabs id="bikeTabs"></md-tabs>
+      <md-outlined-button id="btnNewBike">+ New bike</md-outlined-button>
+      <span id="tabNotice" hidden></span>
+      <div id="tabMenu" hidden>
+        <input type="text" id="tabRenameInput" hidden>
+        <div class="tmi" data-act="rename">Rename</div>
+        <div class="tmi" data-act="duplicate">Duplicate</div>
+        <div class="tmi" data-act="delete">Delete</div>
+        <div class="tmi" data-act="export-json">Export JSON</div>
+        <div class="tmi" data-act="export-png">Export PNG</div>
+      </div>
+    </div>
     <div id="toolbar">
       <span id="brand">eSTA</span>
       <md-filled-button id="btnPhoto">Load photo</md-filled-button>

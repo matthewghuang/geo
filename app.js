@@ -29,6 +29,30 @@
   var spaceDown = false;       // §14.2: Space held -> temporary pan modifier
   var el = {};                 // cached elements by id
 
+  // ---- §17 multi-bike tabs + local persistence ------------------------------
+  // Tab record: { id, name, createdAt, updatedAt, scene: buildScene() object
+  // (null while empty), photo: { blob, type, name, width, height } | null,
+  // pendingScene: transient, a scene waiting for its photo to be re-loaded }.
+  // Storage: IndexedDB 'esta-photo-tool' v1 / store 'tabs' (record above, photo
+  // blob = the original File) is PRIMARY; localStorage mirrors the tab index
+  // (esta.tabs.index.v1) and each tab's scene JSON (esta.tabs.scene.<id>) so
+  // the numbers survive even when IndexedDB or the blob write fails.
+  // Protractor/zoom/pan state is app-global and deliberately NOT in a tab
+  // (tab.scene is exactly the v6 export object — schema unchanged).
+  var tabs = { list: [], activeId: null };
+  var DB_NAME = 'esta-photo-tool', DB_VER = 1, DB_STORE = 'tabs';
+  var LS_INDEX = 'esta.tabs.index.v1', LS_SCENE = 'esta.tabs.scene.';
+  var idbDb = null, idbFailed = false;
+  var tabSaveTimer = null;     // ~400 ms debounce after any scene change
+  var restoreGen = 0;          // cancels in-flight async photo restores
+  var menuTab = null;          // tab the #tabMenu acts on
+  var renameCancel = false;    // Escape pressed inside #tabRenameInput
+  var longPress = null, longPressFired = false;   // touch long-press -> #tabMenu
+  var originalImg = null;      // ACTIVE tab's as-loaded bitmap (never rotated)
+  var originalBlob = null;     // its Blob (the original File, or demo toBlob)
+  var tabNoticeKind = '';      // 'noidb' | 'save' | 'nophoto' | ''
+  var persistSuppress = false; // set by the __estaStorageWipe test hook only
+
   // §13.1: headtube (top center of the head tube, teal) + bar (handlebar
   // reference point, magenta) are OPTIONAL — every feature keeps working
   // without them and their readouts show — until placed.
@@ -710,9 +734,9 @@
     if (warnExtra) warns.push(warnExtra);
     setText('warn', warns.join(' \u00b7 '));
     if (el.btnProtractor) el.btnProtractor.disabled = !(cal && p.bb);
-    // §12.2: Level image needs a calibration and a nonzero roll; Reset rotation
-    // only appears once a pre-level snapshot exists.
-    if (el.btnLevel) el.btnLevel.disabled = !(cal && Math.abs(cal.rollDeg) > 0.05);
+    // §12.2: Level image needs a bitmap + a calibration and a nonzero roll;
+    // Reset rotation only appears once a pre-level snapshot exists.
+    if (el.btnLevel) el.btnLevel.disabled = !(state.img && cal && Math.abs(cal.rollDeg) > 0.05);
     if (el.btnResetRot) el.btnResetRot.disabled = !levelSnap;
     updateCrossCheck();
     updateArcOut(res);
@@ -767,6 +791,7 @@
 
   function refresh() {
     updateReadouts();
+    updateTabLabels();   // §17.4: live eSTA in the active tab's label
     updateCursor();
     redraw();
   }
@@ -830,9 +855,17 @@
   }
 
   // -------------------------------------------------------------- photo load
-  function setPhoto(img, name) {
+  // setPhoto is the ONE load entry (file picker, drag-drop, demo, tab restore).
+  // originalImg/originalBlob keep the AS-LOADED bitmap + its File (§17.2): the
+  // tab stores those, never the baked leveled canvas, and restore re-applies
+  // scene.imageRotationDeg exactly once. restoreGen++ cancels any in-flight
+  // async tab restore so it can never clobber a newer user load.
+  function setPhoto(img, name, blob) {
+    restoreGen++;
     state.img = img;
     photoName = stripExt(name);
+    originalImg = img;
+    originalBlob = blob || null;
     levelSnap = null;                    // a new photo invalidates the rotation undo
     state.rotationDeg = 0;               // fresh photo = the original orientation (§15.4)
     state.points = { rear: null, front: null, bb: null, saddle: null, tip: null,
@@ -845,6 +878,39 @@
     syncStepChips();
     fitView();
     refresh();
+    // §17.2: the demo path hands us a canvas (no File exists) — capture the
+    // original bitmap as a PNG blob a tick later; photos pass their File.
+    if (!originalBlob && img && typeof img.toBlob === 'function') {
+      try {
+        img.toBlob(function (b) {
+          if (state.img === img && b && !originalBlob) {
+            originalBlob = b;
+            scheduleTabSave();
+          }
+        }, 'image/png');
+      } catch (err) { /* blob stays null; the localStorage mirror keeps the numbers */ }
+    }
+    var t = activeTab();
+    if (t) {
+      // §17.4: a fresh empty tab takes the photo's base name once chosen.
+      if (!t.scene && !t.photo && photoName) {
+        t.name = photoName;
+        renderTabs();
+      }
+      setTabNotice('nophoto', '');       // this tab has a photo again
+      // degraded restore left a scene waiting for its photo (§17.2): once the
+      // SAME photo is re-loaded, bring the markers back via the import path.
+      if (t.pendingScene) {
+        var ps = t.pendingScene;
+        t.pendingScene = null;
+        if (ps.photoName && stripExt(ps.photoName) === photoName) {
+          applyScene(ps);
+          setWarnExtra('Restored saved markers for \u201c' + t.name + '\u201d');
+          refresh();
+        }
+      }
+    }
+    scheduleTabSave();
   }
 
   function loadPhotoFile(file) {
@@ -857,7 +923,10 @@
     var reader = new FileReader();
     reader.onload = function () {
       var img = new Image();
-      img.onload = function () { setPhoto(img, file.name); };
+      img.onload = function () {
+        setPhoto(img, file.name, file);   // §17.2: persist the ORIGINAL File as the blob
+        window.__estaPhotoSeq = (window.__estaPhotoSeq || 0) + 1;   // test hook: user photo load count
+      };
       img.onerror = function () {
         setWarnExtra('Could not decode image: ' + file.name);
         refresh();
@@ -915,6 +984,7 @@
     state.img = c;
     state.rotationDeg = norm180(state.rotationDeg + deg);   // net rotation vs the original (§15.4)
     refresh();
+    scheduleTabSave();   // §17.2: level/rotate is a scene change (rotation + points)
   }
   window.rotateScene = rotateScene;   // test hook (§12.4 acceptance calls rotateScene(3))
 
@@ -944,6 +1014,7 @@
     state.rotationDeg = norm180(levelSnap.rot || 0);
     levelSnap = null;
     refresh();
+    scheduleTabSave();   // §17.2: rotation/points changed again
   }
 
   // ------------------------------------------------------------- interactions
@@ -1025,7 +1096,9 @@
 
   function onPointerUp() {
     if (!drag) return;
+    var wasMarker = drag.mode === 'marker';
     drag = null;
+    if (wasMarker) scheduleTabSave();   // §17.2: point place/drag finished
     refresh();
   }
 
@@ -1052,6 +1125,10 @@
     // from being activated by the Space keyup; typing fields keep focus —
     // they have nothing to toggle. Escape/arrows below are unaffected.
     if (e.code === 'Space' || e.key === ' ') {
+      // §17.4: inside a text field (e.g. #tabRenameInput) Space must type a
+      // space — fields keep native editing; the pan modifier only applies
+      // outside fields (round-8 behaviour otherwise unchanged).
+      if (typingInField()) return;
       e.preventDefault();
       if (!spaceDown) {
         spaceDown = true;
@@ -1062,8 +1139,9 @@
       return;
     }
     if (e.key === 'Escape') {
-      // §13.3: with the tool menu open, Escape closes ONLY the menu — the
-      // active marking tool is left unchanged.
+      // §17.4: with the tab menu open, Escape closes ONLY that menu first,
+      // then §13.3's tool menu, then the active marking tool.
+      if (tabMenuOpen()) { closeTabMenu(); return; }
       if (toolMenuOpen()) { closeToolMenu(); return; }
       if (state.activeStep) {
         state.activeStep = null;
@@ -1085,6 +1163,7 @@
     p.x += dx;
     p.y += dy;
     setWarnExtra('');
+    scheduleTabSave();   // §17.2: arrow nudge is a scene change
     refresh();
   }
 
@@ -1147,6 +1226,7 @@
     if (isFinite(v) && v > 0) {
       state.wheelbaseMm = v;
       setWarnExtra('');
+      scheduleTabSave();   // §17.2: calibration field edit
     } else {
       setWarnExtra('wheelbase must be a number > 0');
     }
@@ -1159,9 +1239,11 @@
     if (raw === '') {
       state.diagonalMm = null;
       setWarnExtra('');
+      scheduleTabSave();
     } else if (isFinite(v) && v > 0) {
       state.diagonalMm = v;
       setWarnExtra('');
+      scheduleTabSave();
     } else {
       setWarnExtra('saddle diagonal must be a number > 0');
     }
@@ -1349,19 +1431,17 @@
     }
   }
 
-  function exportJSON() {
-    if (!state.img) {
-      setWarnExtra('Load a photo first');
-      refresh();
-      return;
-    }
+  // §17.3: buildScene returns EXACTLY the object exportJSON writes (v6 schema,
+  // unchanged) — the single serialize path shared by JSON download, tab save
+  // and (via applyScene) tab restore.
+  function buildScene() {
     var res = currentResults();
     var tq = tipResults();
     var ht = stackReachResults('headtube'), hb = stackReachResults('bar');
     var p = state.points;
     var pt = function (q) { return q ? { x: q.x, y: q.y } : null; };
     var r1 = function (v) { return v == null ? null : Math.round(v * 10) / 10; };
-    var data = {
+    return {
       version: 6,
       tool: 'esta-photo-tool',
       photoName: photoName,
@@ -1392,29 +1472,36 @@
         barReachMm: hb ? r1(hb.reach) : null
       }
     };
+  }
+
+  function exportJSON() {
+    if (!state.img) {
+      setWarnExtra('Load a photo first');
+      refresh();
+      return;
+    }
+    var data = buildScene();
     var blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
     download(blob, safeName(photoName) + '-esta.json');
   }
 
-  function importJSON(text) {
-    var data;
-    try { data = JSON.parse(String(text)); }
-    catch (err) {
-      setWarnExtra('Import failed: not valid JSON');
-      refresh();
-      return;
-    }
+  // §17.3: applyScene is the single apply path (import + tab restore). The
+  // validation, warn strings, rotation-delta point mapping and state assignment
+  // are the round-9/10 import behaviour verbatim; returns success. The optional
+  // allowNoPhoto flag is used ONLY by tab restore in the degraded no-photo
+  // case (importJSON always passes no flag -> photo check unchanged).
+  function applyScene(data, allowNoPhoto) {
     if (!data || data.tool !== 'esta-photo-tool' ||
         (data.version !== 1 && data.version !== 2 && data.version !== 3 &&
          data.version !== 4 && data.version !== 5 && data.version !== 6)) {
       setWarnExtra('Import failed: not an eSTA photo tool v1/v2/v3/v4/v5/v6 file');
       refresh();
-      return;
+      return false;
     }
-    if (!state.img) {
+    if (!state.img && !allowNoPhoto) {
       setWarnExtra('Import: load the matching photo first');
       refresh();
-      return;
+      return false;
     }
     var norm = function (q) {
       if (!q) return null;
@@ -1427,11 +1514,12 @@
     // center and same convention as rotateScene — so they land on the same
     // physical features at any orientation. Same orientation => delta 0 =>
     // points copy verbatim. Import never rotates the bitmap, so
-    // state.rotationDeg is left unchanged.
+    // state.rotationDeg is left unchanged. (No bitmap => no mapping possible;
+    // points restore verbatim — degraded tab restore only.)
     var fileRot = Number(data.imageRotationDeg) || 0;
     var delta = norm180(state.rotationDeg - fileRot);
     var rot = null;
-    if (Math.abs(delta) > 1e-9) {
+    if (Math.abs(delta) > 1e-9 && state.img) {
       var iw = state.img.naturalWidth || state.img.width;
       var ih = state.img.naturalHeight || state.img.height;
       if (iw > 0 && ih > 0) {
@@ -1477,6 +1565,584 @@
       setWarnExtra('Imported ' + stripExt(data.photoName || 'session'));
     }
     refresh();
+    return true;
+  }
+
+  function importJSON(text) {
+    var data;
+    try { data = JSON.parse(String(text)); }
+    catch (err) {
+      setWarnExtra('Import failed: not valid JSON');
+      refresh();
+      return;
+    }
+    if (applyScene(data)) scheduleTabSave();   // §17.3: imports target the CURRENT tab
+  }
+
+  // ================================================================ §17 tabs
+  // ---- tab model -----------------------------------------------------------
+  function newTabId() {
+    return 'tab-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  }
+  function newTabRec(name) {
+    var now = Date.now();
+    return { id: newTabId(), name: name, createdAt: now, updatedAt: now,
+             scene: null, photo: null, pendingScene: null };
+  }
+  function tabById(id) {
+    for (var i = 0; i < tabs.list.length; i++) if (tabs.list[i].id === id) return tabs.list[i];
+    return null;
+  }
+  function activeTab() { return tabById(tabs.activeId); }
+  function tabByName(name) {
+    for (var i = 0; i < tabs.list.length; i++) if (tabs.list[i].name === name) return tabs.list[i];
+    return null;
+  }
+
+  // ---- one-line status / degradation notice (#tabNotice) -------------------
+  // Last message wins; a clear ('') only removes its own kind, so e.g. a
+  // storage failure notice is not wiped by clearing a transient one.
+  function setTabNotice(kind, msg) {
+    if (!el.tabNotice) return;
+    if (!msg) {
+      if (tabNoticeKind === kind) {
+        tabNoticeKind = '';
+        el.tabNotice.textContent = '';
+        el.tabNotice.hidden = true;
+      }
+      return;
+    }
+    tabNoticeKind = kind;
+    el.tabNotice.textContent = msg;
+    el.tabNotice.hidden = false;
+  }
+
+  // ---- IndexedDB helpers (EVERY call wrapped — storage can never crash the UI)
+  function idbOpen(cb) {
+    if (idbDb) { cb(idbDb); return; }
+    if (idbFailed || typeof indexedDB === 'undefined') { cb(null); return; }
+    var called = false;
+    function finish(db) { if (called) return; called = true; cb(db); }
+    var req;
+    try { req = indexedDB.open(DB_NAME, DB_VER); }
+    catch (err) { idbFailed = true; finish(null); return; }
+    req.onupgradeneeded = function () {
+      try {
+        var db = req.result;
+        if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE, { keyPath: 'id' });
+      } catch (err2) { /* the error handler below reports it */ }
+    };
+    req.onsuccess = function () { idbDb = req.result || null; finish(idbDb); };
+    req.onerror = function () { idbFailed = true; finish(null); };
+    req.onblocked = function () { finish(null); };
+  }
+  function idbGetAll(cb) {
+    idbOpen(function (db) {
+      if (!db) { cb([], false); return; }
+      var done = false;
+      try {
+        var rq = db.transaction(DB_STORE, 'readonly').objectStore(DB_STORE).getAll();
+        rq.onsuccess = function () { if (done) return; done = true; cb(rq.result || [], true); };
+        rq.onerror = function () { if (done) return; done = true; cb([], true); };
+      } catch (err) { cb([], false); }
+    });
+  }
+  function idbPut(tab, cb) {
+    idbOpen(function (db) {
+      // Unavailable DB: the localStorage mirror already holds the numbers —
+      // silently skip the write (the noidb notice covers the degradation).
+      if (!db) { cb(null); return; }
+      var settled = false;
+      function done(err) { if (settled) return; settled = true; cb(err); }
+      try {
+        var rec = { id: tab.id, name: tab.name, createdAt: tab.createdAt,
+                    updatedAt: tab.updatedAt, scene: tab.scene, photo: tab.photo };
+        var tx = db.transaction(DB_STORE, 'readwrite');
+        var rq = tx.objectStore(DB_STORE).put(rec);
+        rq.onerror = function () { done(rq.error || new Error('put failed')); };
+        tx.onabort = function () { done(tx.error || rq.error || new Error('put aborted')); };
+        tx.onerror = function () { done(tx.error || rq.error || new Error('put failed')); };
+        tx.oncomplete = function () { done(null); };
+      } catch (err) { done(err); }   // e.g. a QuotaExceededError thrown synchronously
+    });
+  }
+  function idbDelete(id) {
+    idbOpen(function (db) {
+      if (!db) return;
+      var settled = false;
+      function done() { settled = true; }
+      try {
+        var tx = db.transaction(DB_STORE, 'readwrite');
+        tx.objectStore(DB_STORE).delete(id);
+        tx.onabort = done;
+        tx.onerror = done;
+        tx.oncomplete = done;
+      } catch (err) { settled = true; }
+    });
+  }
+
+  // ---- localStorage mirror + persistence -----------------------------------
+  function persistIndex() {
+    try {
+      localStorage.setItem(LS_INDEX, JSON.stringify({ v: 1, activeId: tabs.activeId,
+        tabs: tabs.list.map(function (t) {
+          return { id: t.id, name: t.name, createdAt: t.createdAt, updatedAt: t.updatedAt };
+        }) }));
+    } catch (err) { /* storage off/full: never break the session */ }
+  }
+
+  function captureActiveTab() {
+    var t = activeTab();
+    if (!t || !state.img) return t;       // empty tab: nothing to capture
+    t.scene = buildScene();
+    var w = originalImg ? (originalImg.naturalWidth || originalImg.width) : 0;
+    var h = originalImg ? (originalImg.naturalHeight || originalImg.height) : 0;
+    t.photo = { blob: originalBlob || null, type: originalBlob ? originalBlob.type : '',
+                name: photoName, width: w, height: h };
+    t.updatedAt = Date.now();
+    return t;
+  }
+
+  function persistTabsNow() {
+    if (persistSuppress) return;          // test wipe (§17.5): this document must not re-write
+    captureActiveTab();
+    persistIndex();
+    try {                                  // localStorage mirror: scene JSON per tab
+      for (var i = 0; i < tabs.list.length; i++) {
+        var tb = tabs.list[i], key = LS_SCENE + tb.id;
+        if (tb.scene) localStorage.setItem(key, JSON.stringify(tb.scene));
+        else localStorage.removeItem(key);
+      }
+    } catch (err) { /* quota/ privacy mode: IDB may still hold it; never crash */ }
+    idbOpen(function (db) {
+      if (!db) return;
+      // One notice per completed save cycle: clear only when EVERY put
+      // succeeded, otherwise name a failed tab (preferring the active one —
+      // that is the photo the user is looking at). Retried every cycle, so a
+      // later full success clears the notice truthfully.
+      var queue = [];
+      for (var j = 0; j < tabs.list.length; j++) {
+        if (tabs.list[j].scene || tabs.list[j].photo) queue.push(tabs.list[j]);
+      }
+      if (!queue.length) return;
+      var active = activeTab();
+      var failed = [];                      // { tab, err } pairs
+      var pending = queue.length;
+      for (var k = 0; k < queue.length; k++) {
+        (function (tab) {
+          idbPut(tab, function (err) {
+            if (err) failed.push({ tab: tab, err: err });
+            pending--;
+            if (pending > 0) return;
+            if (!failed.length) { setTabNotice('save', ''); return; }
+            var blame = failed[0];
+            for (var m = 0; m < failed.length; m++) {
+              if (failed[m].tab === active) { blame = failed[m]; break; }   // active first
+            }
+            // §17.2: QuotaExceeded (or any write failure) names the tab, keeps
+            // the metadata (index + scene mirror are already written) and the
+            // session fully usable.
+            setTabNotice('save', blame.err.name === 'QuotaExceededError'
+              ? 'Storage full \u2014 photo for \u201c' + blame.tab.name + '\u201d not saved (its numbers are kept)'
+              : 'Could not save \u201c' + blame.tab.name + '\u201d locally (' + (blame.err.name || 'write error') + ')');
+          });
+        })(queue[k]);
+      }
+    });
+  }
+
+  function scheduleTabSave() {             // ~400 ms trailing debounce (§17.2)
+    clearTimeout(tabSaveTimer);
+    tabSaveTimer = setTimeout(function () { tabSaveTimer = null; persistTabsNow(); }, 400);
+  }
+  function flushTabSave() {
+    if (tabSaveTimer) { clearTimeout(tabSaveTimer); tabSaveTimer = null; }
+    persistTabsNow();
+  }
+  function cancelScheduledTabSave() {
+    if (tabSaveTimer) { clearTimeout(tabSaveTimer); tabSaveTimer = null; }
+  }
+
+  // ---- restore -------------------------------------------------------------
+  function blobToImage(blob, cb) {
+    try {
+      var url = URL.createObjectURL(blob);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); cb(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); cb(null); };
+      img.src = url;
+    } catch (err) { cb(null); }
+  }
+
+  // Restore = "load photo + applyScene(scene)" (§17.3): setPhoto resets to the
+  // as-loaded original, rotateScene re-bakes imageRotationDeg exactly ONCE (no
+  // points exist yet, so nothing moves), then applyScene maps the points with
+  // a zero rotation delta -> verbatim, never double-rotated, then fitView.
+  function restoreTab(tab) {
+    if (!tab) return;
+    var gen = ++restoreGen;               // supersedes any older in-flight restore
+    cancelScheduledTabSave();             // a stale capture must not race us
+    var blob = tab.photo && tab.photo.blob;
+    if (!blob) { restoreSceneOnly(tab, gen); return; }
+    blobToImage(blob, function (img) {
+      if (gen !== restoreGen) return;     // a newer user load won the race
+      cancelScheduledTabSave();
+      if (!img) { restoreSceneOnly(tab, gen); return; }
+      tab.pendingScene = null;
+      setPhoto(img, tab.photo.name || tab.name, blob);   // bumps gen — we are past our check
+      var rot = Number(tab.scene && tab.scene.imageRotationDeg) || 0;
+      if (tab.scene && Math.abs(rot) > 1e-12) rotateScene(rot);
+      if (tab.scene) { applyScene(tab.scene); setWarnExtra(''); }
+      fitView();
+      setTabNotice('nophoto', '');
+      refresh();
+    });
+  }
+
+  // Degraded restore (no photo blob): clear the bitmap, re-show #drop, and put
+  // the numbers back from the scene via the import path (allowNoPhoto — no
+  // bitmap means no rotation mapping, points restore verbatim). The scene is
+  // kept as pendingScene so re-loading the SAME photo re-applies the markers.
+  function restoreSceneOnly(tab, gen) {
+    if (gen != null && gen !== restoreGen) return;
+    cancelScheduledTabSave();
+    state.img = null;
+    originalImg = null;
+    originalBlob = null;
+    photoName = tab.photo ? stripExt(tab.photo.name) : '';
+    levelSnap = null;
+    state.rotationDeg = 0;
+    state.points = { rear: null, front: null, bb: null, saddle: null, tip: null,
+                     headtube: null, bar: null };
+    state.activeStep = null;
+    state.selected = null;
+    setWarnExtra('');
+    if (el.drop) el.drop.style.display = '';     // no photo -> invite a re-load
+    setText('checkOut', '');
+    syncScaleChips();
+    syncStepChips();
+    if (tab.scene) {
+      applyScene(tab.scene, true);               // the numbers restore (§17.2)
+      setWarnExtra('');
+      tab.pendingScene = tab.scene;
+    }
+    if (tab.scene || tab.photo) {
+      setTabNotice('nophoto', 'Photo for \u201c' + tab.name + '\u201d is not stored \u2014 load it again to see it (its numbers are restored)');
+    } else {
+      setTabNotice('nophoto', '');
+    }
+    refresh();
+  }
+
+  function switchTab(id) {
+    var target = tabById(id);
+    if (!target || id === tabs.activeId) return;
+    flushTabSave();                       // §17.4: save the CURRENT tab first
+    tabs.activeId = id;
+    persistIndex();
+    setTabNotice('tab', '');
+    restoreTab(target);
+    renderTabs();
+  }
+
+  function onNewBike() {                  // §17.4: + New bike
+    flushTabSave();
+    var n = tabs.list.length + 1;
+    var name = 'Bike ' + n;
+    while (tabByName(name)) { n++; name = 'Bike ' + n; }
+    var t = newTabRec(name);
+    tabs.list.push(t);
+    tabs.activeId = t.id;
+    persistIndex();
+    setTabNotice('tab', '');
+    restoreTab(t);                        // fresh empty tab: clear the live scene
+    renderTabs();
+    if (el.fileInput) el.fileInput.click();
+  }
+
+  function duplicateTab(tab) {
+    flushTabSave();                       // make sure the source is up to date
+    var i = tabs.list.indexOf(tab);
+    if (i < 0) return;
+    var copy = { id: newTabId(), name: tab.name + ' copy',
+                 createdAt: Date.now(), updatedAt: Date.now(),
+                 scene: tab.scene ? JSON.parse(JSON.stringify(tab.scene)) : null,
+                 photo: tab.photo ? { blob: tab.photo.blob, type: tab.photo.type,
+                                      name: tab.photo.name, width: tab.photo.width,
+                                      height: tab.photo.height } : null,
+                 pendingScene: null };
+    tabs.list.splice(i + 1, 0, copy);     // §17.4: right after the source
+    if (copy.scene) {
+      try { localStorage.setItem(LS_SCENE + copy.id, JSON.stringify(copy.scene)); }
+      catch (err) { /* mirror best-effort */ }
+    }
+    persistIndex();
+    switchTab(copy.id);                   // and make it active
+  }
+
+  function deleteTab(tab) {
+    if (tabs.list.length <= 1) {          // §17.4: never allow zero tabs
+      setTabNotice('tab', 'Cannot delete the only bike tab');
+      return;
+    }
+    var i = tabs.list.indexOf(tab);
+    if (i < 0) return;
+    cancelScheduledTabSave();             // no stale capture may land on a neighbour
+    var wasActive = tab.id === tabs.activeId;
+    tabs.list.splice(i, 1);
+    try { localStorage.removeItem(LS_SCENE + tab.id); } catch (err) { /* ignore */ }
+    idbDelete(tab.id);
+    if (wasActive) {
+      var next = tabs.list[i - 1] || tabs.list[i];   // previous, else next (§17.4)
+      tabs.activeId = next.id;
+      restoreTab(next);                   // replaces the live scene wholesale
+    }
+    // deleting a NON-active tab never touches state — the current scene stays
+    persistIndex();
+    renderTabs();
+  }
+
+  function exportTabJSON(tab) {
+    if (tab.id === tabs.activeId && state.img) { exportJSON(); return; }   // reuse the live path
+    if (!tab.scene) { setTabNotice('tab', 'Nothing saved for \u201c' + tab.name + '\u201d yet'); return; }
+    var blob = new Blob([JSON.stringify(tab.scene, null, 2) + '\n'], { type: 'application/json' });
+    download(blob, safeName(stripExt(tab.scene.photoName || tab.name)) + '-esta.json');
+  }
+  function exportTabPNG(tab) {
+    if (tab.id === tabs.activeId && state.img) { exportPNG(); return; }    // reuse the live path
+    setTabNotice('tab', 'Switch to \u201c' + tab.name + '\u201d to export its annotated PNG');
+  }
+
+  // ---- #tabMenu ------------------------------------------------------------
+  function tabMenuOpen() { return !!(el.tabMenu && !el.tabMenu.hidden); }
+  function closeTabMenu() {
+    if (!el.tabMenu) return;
+    el.tabMenu.hidden = true;
+    if (el.tabRenameInput) el.tabRenameInput.hidden = true;
+    menuTab = null;
+  }
+  function openTabMenu(tab, sx, sy, anchor) {
+    if (!el.tabMenu || !tab) return;
+    menuTab = tab;
+    var only = tabs.list.length <= 1;     // delete disabled on the last tab (§17.4)
+    var items = el.tabMenu.querySelectorAll('[data-act]');
+    for (var i = 0; i < items.length; i++) {
+      var del = items[i].getAttribute('data-act') === 'delete';
+      if (del) {
+        if (only) items[i].classList.add('disabled');
+        else items[i].classList.remove('disabled');
+      }
+    }
+    if (el.tabRenameInput) { el.tabRenameInput.hidden = true; el.tabRenameInput.value = ''; }
+    el.tabMenu.hidden = false;
+    var mw = el.tabMenu.offsetWidth, mh = el.tabMenu.offsetHeight;
+    var x = sx, y = sy;
+    if (anchor) { var r = anchor.getBoundingClientRect(); x = r.right - mw; y = r.bottom + 2; }
+    x = Math.max(4, Math.min(x, window.innerWidth - mw - 4));
+    y = Math.max(4, Math.min(y, window.innerHeight - mh - 4));
+    el.tabMenu.style.left = x + 'px';
+    el.tabMenu.style.top = y + 'px';
+  }
+  function startTabRename() {
+    if (!el.tabRenameInput || !menuTab) return;
+    el.tabRenameInput.hidden = false;
+    el.tabRenameInput.value = menuTab.name;
+    el.tabRenameInput.focus();
+    el.tabRenameInput.select();
+  }
+  function commitTabRename() {
+    if (renameCancel) { renameCancel = false; return; }
+    if (!el.tabRenameInput || el.tabRenameInput.hidden) return;
+    var v = String(el.tabRenameInput.value || '').trim();
+    var t = menuTab;
+    if (t && v && v !== t.name) {
+      t.name = v;
+      persistIndex();
+      renderTabs();
+    }
+    closeTabMenu();
+  }
+  function cancelTabRename() {            // Escape: value untouched, menu closes
+    renameCancel = true;
+    closeTabMenu();
+  }
+
+  // ---- tab strip rendering -------------------------------------------------
+  function tabLabel(tab) {
+    var e = null;
+    if (tab.id === tabs.activeId) {
+      var res = currentResults();
+      e = res ? res.e : null;
+    } else if (tab.scene && tab.scene.results) {
+      e = tab.scene.results.eSTA;         // last-saved eSTA for inactive tabs
+    }
+    if (e == null || !isFinite(e)) return tab.name;
+    return tab.name + ' - ' + fmt1(e) + '\u00b0';   // e.g. "Aero - 73.6°"
+  }
+  function updateTabLabels() {
+    var host = el.bikeTabs;
+    if (!host || !host.querySelectorAll) return;
+    var kids = host.querySelectorAll('md-primary-tab');
+    for (var i = 0; i < kids.length; i++) {
+      var tab = tabById(kids[i].getAttribute('data-tab-id'));
+      if (!tab) continue;
+      var lbl = tabLabel(tab);
+      var span = kids[i].querySelector('.tab-lbl');
+      if (span && span.textContent !== lbl) span.textContent = lbl;
+    }
+  }
+  function renderTabs() {
+    var host = el.bikeTabs;
+    if (!host) return;
+    while (host.firstChild) host.removeChild(host.firstChild);
+    for (var i = 0; i < tabs.list.length; i++) {
+      (function (tab) {
+        var t = document.createElement('md-primary-tab');
+        t.setAttribute('data-tab-id', tab.id);
+        var isActive = tab.id === tabs.activeId;
+        if (isActive) t.active = true;
+        var lbl = document.createElement('span');
+        lbl.className = 'tab-lbl';
+        lbl.textContent = tabLabel(tab);
+        t.appendChild(lbl);
+        if (isActive) {
+          var mb = document.createElement('span');
+          mb.id = 'btnTabMenu';
+          mb.className = 'tab-menu-btn';
+          mb.textContent = '\u22ee';
+          mb.setAttribute('role', 'button');
+          mb.setAttribute('aria-label', 'Bike tab menu');
+          // direct listener: must stopPropagation BEFORE md's internal
+          // content-click re-dispatch would activate the tab (§17.4 menu
+          // button opens the menu, it never switches tabs)
+          mb.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            blurActiveElement();
+            if (tabMenuOpen() && menuTab === tab) closeTabMenu();
+            else openTabMenu(tab, ev.clientX, ev.clientY, mb);
+          });
+          t.appendChild(mb);
+        }
+        host.appendChild(t);
+      })(tabs.list[i]);
+    }
+    var act = host.querySelector('md-primary-tab[active]') || host.firstElementChild;
+    if (act) { try { host.activeTab = act; } catch (err) { /* component tracks it itself */ } }
+    el.btnTabMenu = $('btnTabMenu');      // dynamic id: keep the cache fresh (§17.4)
+  }
+
+  function blurActiveElement() {
+    var ae = document.activeElement;
+    if (ae && ae !== document.body && typeof ae.blur === 'function') ae.blur();
+  }
+
+  // ---- strip events --------------------------------------------------------
+  function onTabStripClick(e) {
+    if (longPressFired) { longPressFired = false; return; }   // menu already opened
+    var tgt = e.target;
+    if (!tgt || !tgt.closest) return;
+    if (tgt.closest('#tabMenu')) return;      // the menu owns its clicks/focus (rename input!)
+    var tabEl = tgt.closest('[data-tab-id]');
+    if (!tabEl) return;
+    // §17.4 (5c): blur after activation so a click-focused tab can never
+    // swallow arrow keys / Space — they keep driving the canvas handlers.
+    blurActiveElement();
+    var id = tabEl.getAttribute('data-tab-id');
+    if (tabMenuOpen() && menuTab && menuTab.id === id) closeTabMenu();
+    switchTab(id);
+  }
+  function onTabStripContextMenu(e) {
+    var tabEl = e.target && e.target.closest ? e.target.closest('[data-tab-id]') : null;
+    if (!tabEl) return;
+    e.preventDefault();                   // desktop right-click -> #tabMenu
+    var tab = tabById(tabEl.getAttribute('data-tab-id'));
+    if (tab) openTabMenu(tab, e.clientX, e.clientY, null);
+  }
+  function onTabStripPointerDown(e) {
+    cancelTabLongPress();
+    if (e.pointerType !== 'touch') return; // long-press is the touch affordance (§17.4)
+    var tabEl = e.target && e.target.closest ? e.target.closest('[data-tab-id]') : null;
+    if (!tabEl) return;
+    var tab = tabById(tabEl.getAttribute('data-tab-id'));
+    if (!tab) return;
+    longPress = { x: e.clientX, y: e.clientY, tab: tab,
+                  timer: setTimeout(function () {
+                    if (!longPress) return;
+                    longPressFired = true;   // the follow-up click must not switch
+                    openTabMenu(tab, longPress.x, longPress.y, null);
+                  }, 550) };
+  }
+  function onTabStripPointerMove(e) {
+    if (!longPress) return;
+    if (Math.abs(e.clientX - longPress.x) > 10 || Math.abs(e.clientY - longPress.y) > 10)
+      cancelTabLongPress();               // finger scrolled instead of long-pressing
+  }
+  function cancelTabLongPress() {
+    if (!longPress) return;
+    clearTimeout(longPress.timer);
+    longPress = null;
+  }
+
+  // ---- startup: index + scenes from localStorage, photos from IndexedDB ----
+  function tabsInit() {
+    var idx = null;
+    try { idx = JSON.parse(localStorage.getItem(LS_INDEX) || 'null'); }
+    catch (err) { idx = null; }
+    if (idx && idx.tabs && idx.tabs.length) {
+      for (var i = 0; i < idx.tabs.length; i++) {
+        var it = idx.tabs[i];
+        if (!it || !it.id) continue;
+        var rec = { id: String(it.id), name: String(it.name || 'Bike'),
+                    createdAt: Number(it.createdAt) || Number(it.updatedAt) || Date.now(),
+                    updatedAt: Number(it.updatedAt) || Date.now(),
+                    scene: null, photo: null, pendingScene: null };
+        try {
+          var s = localStorage.getItem(LS_SCENE + rec.id);
+          if (s) rec.scene = JSON.parse(s);
+        } catch (err2) { rec.scene = null; }
+        tabs.list.push(rec);
+      }
+      tabs.activeId = idx.activeId || null;
+    }
+    if (!tabs.list.length) {              // §17.2: first-ever load -> exactly one empty tab
+      tabs.list.push(newTabRec('Bike 1'));
+    }
+    if (!tabById(tabs.activeId)) tabs.activeId = tabs.list[0].id;
+    persistIndex();
+    renderTabs();
+    hydrateFromIDB();
+  }
+
+  function hydrateFromIDB() {
+    var restored = false;
+    var timer = setTimeout(function () {   // an open() that never settles == unavailable
+      if (restored) return;
+      setTabNotice('noidb', 'Local photo storage is unavailable \u2014 photos won\u2019t be kept; your numbers are saved in this browser');
+      if (!state.img) restoreTab(activeTab());
+      restored = true;
+    }, 1500);
+    idbGetAll(function (recs, dbOk) {
+      if (dbOk) setTabNotice('noidb', ''); // storage healthy: clear a stale degrade notice
+      else setTabNotice('noidb', 'Local photo storage is unavailable \u2014 photos won\u2019t be kept; your numbers are saved in this browser');
+      if (dbOk) {
+        for (var i = 0; i < recs.length; i++) {
+          var r = recs[i], t = r && tabById(r.id);
+          if (!t) continue;                // record for a deleted tab: ignore
+          // names/active come from the localStorage index only — an IDB record
+          // may be older (a rename never reaches the store until the next save)
+          if (!t.scene && r.scene) t.scene = r.scene;   // LS mirror wins when present
+          if (r.photo) t.photo = r.photo;
+        }
+      }
+      if (!restored) {
+        restored = true;
+        clearTimeout(timer);
+        if (!state.img) restoreTab(activeTab());
+      } else if (dbOk && !state.img) {
+        restoreTab(activeTab());           // late-arriving DB: photo still restorable
+      }
+      renderTabs();
+    });
   }
 
   // ------------------------------------------------------------------- wiring
@@ -1489,7 +2155,9 @@
                'btnDemo', 'btnPng',
                'btnJson', 'btnImport', 'thetaSlider', 'presets', 'arcOut', 'ghostOut', 'checkOut',
                'calOut', 'outE', 'outD', 'outS', 'outH', 'outTipS', 'outTipSUnit',
-               'outTipH', 'outHT', 'outBar', 'outBarVsHT', 'warn'];
+               'outTipH', 'outHT', 'outBar', 'outBarVsHT', 'warn',
+               'tabStrip', 'bikeTabs', 'btnNewBike', 'tabMenu', 'tabRenameInput',
+               'tabNotice', 'btnTabMenu'];
     for (var i = 0; i < ids.length; i++) el[ids[i]] = $(ids[i]);
   }
 
@@ -1532,7 +2200,47 @@
     if (el.canvas) el.canvas.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('pointerdown', function (e) {
       if (toolMenuOpen() && !(el.toolMenu && el.toolMenu.contains(e.target))) closeToolMenu();
+      // §17.4: the tab menu closes on any outside pointerdown — but never when
+      // the pointerdown is on the menu button itself (that click toggles it).
+      if (tabMenuOpen() && !(el.tabMenu && el.tabMenu.contains(e.target)) &&
+          !(e.target && e.target.closest && e.target.closest('#btnTabMenu'))) closeTabMenu();
     }, true);
+
+    // ---- §17.4 tab strip: delegated clicks, right-click menu, touch long-press
+    if (el.tabStrip) {
+      el.tabStrip.addEventListener('click', onTabStripClick);
+      el.tabStrip.addEventListener('contextmenu', onTabStripContextMenu);
+      el.tabStrip.addEventListener('pointerdown', onTabStripPointerDown);
+      el.tabStrip.addEventListener('pointermove', onTabStripPointerMove);
+      el.tabStrip.addEventListener('pointerup', cancelTabLongPress);
+      el.tabStrip.addEventListener('pointercancel', cancelTabLongPress);
+    }
+    if (el.btnNewBike) el.btnNewBike.addEventListener('click', onNewBike);
+    if (el.tabMenu) {
+      var tabItems = el.tabMenu.querySelectorAll('[data-act]');
+      for (i = 0; i < tabItems.length; i++) {
+        (function (item) {
+          item.addEventListener('click', function () {
+            var act = item.getAttribute('data-act');
+            if (act === 'rename') { startTabRename(); return; }
+            var t = menuTab;
+            closeTabMenu();
+            if (!t) return;
+            if (act === 'duplicate') duplicateTab(t);
+            else if (act === 'delete') deleteTab(t);
+            else if (act === 'export-json') exportTabJSON(t);
+            else if (act === 'export-png') exportTabPNG(t);
+          });
+        })(tabItems[i]);
+      }
+    }
+    if (el.tabRenameInput) {
+      el.tabRenameInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); commitTabRename(); }
+        else if (e.key === 'Escape') { e.stopPropagation(); cancelTabRename(); }
+      });
+      el.tabRenameInput.addEventListener('blur', commitTabRename);
+    }
 
     if (el.wheelbaseInput) {
       el.wheelbaseInput.addEventListener('input', onWheelbaseInput);
@@ -1546,12 +2254,14 @@
       state.scaleSource = 'wheelbase';
       setWarnExtra('');
       syncScaleChips();
+      scheduleTabSave();   // §17.2: scale-source switch
       refresh();
     });
     if (el.btnScaleDiagonal) el.btnScaleDiagonal.addEventListener('click', function () {
       state.scaleSource = 'diagonal';
       setWarnExtra('');
       syncScaleChips();
+      scheduleTabSave();
       refresh();
     });
     if (el.btnProtractor) el.btnProtractor.addEventListener('change', function (e) {
@@ -1604,12 +2314,53 @@
     syncStepChips();
     syncScaleChips();
     refresh();
+    tabsInit();                           // §17: restore the tab strip + active tab
     if (window.ResizeObserver && el.canvasWrap) {
       try { new ResizeObserver(function () { resize(); }).observe(el.canvasWrap); }
       catch (err) { /* window resize fallback below */ }
     }
     window.addEventListener('resize', resize);
+    // §17.2: flush any pending autosave when the page is hidden/unloaded
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) flushTabSave();
+    });
+    window.addEventListener('pagehide', flushTabSave);
   }
+
+  // Test hook (§17.5): close the app's IndexedDB handle so a test can delete
+  // the database deterministically before reloading.
+  window.__estaCloseIDB = function () {
+    try { if (idbDb) { idbDb.close(); idbDb = null; } } catch (err) { /* ignore */ }
+  };
+  // Test hook (§17.5): wipe ALL tab storage (localStorage index + scene keys +
+  // the IndexedDB database) and suppress further persistence from THIS document
+  // — otherwise the visibilitychange/pagehide flush would re-write everything
+  // during the reload that follows the wipe. Resolves once the delete settles.
+  window.__estaStorageWipe = function () {
+    persistSuppress = true;
+    if (tabSaveTimer) { clearTimeout(tabSaveTimer); tabSaveTimer = null; }
+    try {
+      var keys = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('esta.tabs.') === 0) keys.push(k);
+      }
+      for (var j = 0; j < keys.length; j++) localStorage.removeItem(keys[j]);
+    } catch (err) { /* ignore */ }
+    window.__estaCloseIDB();
+    return new Promise(function (resolve) {
+      var settled = false;
+      function finish() { if (settled) return; settled = true; resolve(true); }
+      setTimeout(finish, 3000);          // blocked-open fallback: never hang the test
+      try {
+        if (typeof indexedDB === 'undefined') { finish(); return; }
+        var rq = indexedDB.deleteDatabase(DB_NAME);
+        rq.onsuccess = finish;
+        rq.onerror = finish;
+        rq.onblocked = finish;
+      } catch (err3) { finish(); }
+    });
+  };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

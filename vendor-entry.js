@@ -8,3 +8,5 @@ import '@material/web/chips/filter-chip.js'; // note: 'chips' (plural) in @mater
 import '@material/web/slider/slider.js';
 import '@material/web/switch/switch.js';
 import '@material/web/textfield/outlined-text-field.js';
+import '@material/web/tabs/tabs.js';          // round 11: multi-bike tab strip
+import '@material/web/tabs/primary-tab.js';  // round 11: one md-primary-tab per bike
