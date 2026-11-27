@@ -1,0 +1,169 @@
+import { build } from "../domain/chart-geometry";
+import type { ChartSceneV7, GeometryField, Point } from "../domain/types";
+
+const GUIDE = build({
+  stackMm: 560, reachMm: 385, wheelbaseMm: 1000, chainstayMm: 410,
+  bbDropMm: 70, seatTubeAngleDeg: 74, seatTubeLengthMm: 520,
+  headTubeAngleDeg: 73, headTubeLengthMm: 150,
+  saddleDiagonalMm: 700, saddleAngleDeg: 76, barStackMm: 620, barReachMm: 475,
+});
+const LABELS: Record<GeometryField, string> = {
+  stackMm: "Stack", reachMm: "Reach", wheelbaseMm: "Wheelbase",
+  chainstayMm: "Chainstay", bbDropMm: "BB drop", seatTubeAngleDeg: "Seat-tube angle",
+  seatTubeLengthMm: "Seat-tube length", headTubeAngleDeg: "Head-tube angle",
+  headTubeLengthMm: "Head-tube length", effectiveTopTubeMm: "Effective top tube",
+  saddleDiagonalMm: "Saddle diagonal", saddleAngleDeg: "Saddle eSTA",
+  barStackMm: "Handlebar stack", barReachMm: "Handlebar reach",
+};
+
+type Props = {
+  scene: ChartSceneV7 | null;
+  values: Partial<Record<GeometryField, string>>;
+  mode: "frame" | "fit";
+  activeField: GeometryField | null;
+  onSelect: (field: GeometryField) => void;
+};
+
+export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Props) {
+  const source = scene ?? GUIDE;
+  // Fit the geometry, not the labels: controls stay legible at any bike size.
+  const points = [
+    ...Object.values(source.points), source.frame.seatTop, source.frame.headBottom,
+  ].filter((p): p is Point => p !== null);
+  const minX = Math.min(...points.map((p) => p.x));
+  const maxX = Math.max(...points.map((p) => p.x));
+  const minY = Math.min(...points.map((p) => p.y));
+  const maxY = Math.max(...points.map((p) => p.y));
+  const scale = Math.min(540 / Math.max(1, maxX - minX), 320 / Math.max(1, maxY - minY));
+  const project = (p: Point): Point => ({
+    x: 480 + (p.x - (minX + maxX) / 2) * scale,
+    y: 330 + (p.y - (minY + maxY) / 2) * scale,
+  });
+  const bb = project(source.points.bb!);
+  const rear = project(source.points.rear!);
+  const front = project(source.points.front!);
+  const head = project(source.points.headtube!);
+  const seat = source.frame.seatTop && project(source.frame.seatTop);
+  const lower = source.frame.headBottom && project(source.frame.headBottom);
+  const saddle = source.points.saddle && project(source.points.saddle);
+  const bar = source.points.bar && project(source.points.bar);
+  const line = (a: Point, b: Point, className?: string) => (
+    <line className={className} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+  );
+  function control(field: GeometryField, x: number, y: number) {
+    const raw = values[field]?.trim();
+    const derivedReach = field === "reachMm" && !raw && scene;
+    const value = derivedReach
+      ? `${scene.results.headtubeReachMm!.toFixed(1)} mm · derived`
+      : raw ? `${raw}${field.endsWith("Deg") ? "°" : " mm"}` : "—";
+    return (
+      <g
+        className={`chart-dimension${activeField === field ? " is-active" : ""}`}
+        role="button"
+        tabIndex={0}
+        aria-label={`Edit ${LABELS[field]}`}
+        data-field={field}
+        onClick={() => onSelect(field)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onSelect(field);
+          }
+        }}
+      >
+        <rect className="chart-hit" x={x - 76} y={y - 24} width="152" height="48" rx="6" />
+        <text className="chart-dimension-label" x={x} y={y - 5} textAnchor="middle">{LABELS[field]}</text>
+        <text className="chart-dimension-value" x={x} y={y + 14} textAnchor="middle">{value}</text>
+      </g>
+    );
+  }
+  function dimension(a: Point, b: Point, from: Point, to: Point) {
+    return (
+      <g className="chart-dimension-line">
+        {line(a, from)}
+        {line(b, to)}
+        <line className="chart-measure-line" x1={from.x} y1={from.y} x2={to.x} y2={to.y} />
+        <circle cx={from.x} cy={from.y} r="2.5" />
+        <circle cx={to.x} cy={to.y} r="2.5" />
+      </g>
+    );
+  }
+  function leader(a: Point | null, b: Point) {
+    return a && <g className="chart-dimension-line">{line(a, b)}</g>;
+  }
+  const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const axleY = rear.y;
+  const wheelY = Math.max(bb.y, axleY) + 95;
+  const reachY = head.y - 60;
+  const stackX = 850;
+  const fit = mode === "fit";
+  return (
+    <div className="chart-diagram-wrap">
+      <svg className="chart-diagram" viewBox="0 0 1000 700" role="group"
+        aria-label={scene ? "Bicycle frame geometry diagram" : "Illustrative bicycle frame geometry guide"}>
+        <g className="chart-datum">
+          {line({ x: 160, y: axleY }, { x: 800, y: axleY })}
+          {line({ x: bb.x, y: 160 }, { x: bb.x, y: 540 })}
+        </g>
+        <g className="chart-frame">
+          {line(rear, bb)}
+          {seat && line(bb, seat)}
+          {seat && line(seat, head)}
+          {lower && line(bb, lower)}
+          {lower && line(head, lower)}
+        </g>
+        <g className="chart-point">
+          {[bb, rear, front, head, seat, lower].map((p, i) =>
+            p && <circle key={i} cx={p.x} cy={p.y} r={i === 0 ? 7 : 4} />)}
+        </g>
+        <g className="chart-point-name">
+          <text x={rear.x} y={rear.y - 16} textAnchor="middle">Rear axle</text>
+          <text x={front.x} y={front.y - 16} textAnchor="middle">Front axle</text>
+          <text x={bb.x - 14} y={bb.y + 20} textAnchor="end">BB</text>
+        </g>
+        {!fit && <>
+          {dimension(bb, head, { x: bb.x, y: reachY }, { x: head.x, y: reachY })}
+          {dimension(bb, head, { x: stackX, y: bb.y }, { x: stackX, y: head.y })}
+          {dimension(rear, front, { x: rear.x, y: wheelY }, { x: front.x, y: wheelY })}
+          {dimension(rear, bb, { x: rear.x - 25, y: rear.y + 55 }, { x: bb.x - 25, y: bb.y + 55 })}
+          {dimension(bb, { x: bb.x, y: axleY }, { x: bb.x + 70, y: bb.y }, { x: bb.x + 70, y: axleY })}
+          {leader(midpoint(bb, { x: bb.x, y: axleY }), { x: bb.x + 150, y: bb.y + 45 })}
+          {leader(seat && midpoint(bb, seat), { x: 130, y: 320 })}
+          {leader(lower && midpoint(head, lower), { x: 765, y: 250 })}
+          {leader(source.geometry.seatTubeAngleDeg == null ? null : bb, { x: 130, y: 175 })}
+          {leader(source.geometry.headTubeAngleDeg == null ? null : head, { x: 800, y: 165 })}
+          {control("effectiveTopTubeMm", 420, 55)}
+          {control("reachMm", (bb.x + head.x) / 2, reachY)}
+          {control("stackMm", 885, (head.y + bb.y) / 2)}
+          {control("wheelbaseMm", (rear.x + front.x) / 2, wheelY + 28)}
+          {control("chainstayMm", (rear.x + bb.x) / 2 - 25, (rear.y + bb.y) / 2 + 55)}
+          {control("bbDropMm", bb.x + 150, bb.y + 45)}
+          {control("seatTubeAngleDeg", 130, 175)}
+          {control("seatTubeLengthMm", 130, 320)}
+          {control("headTubeAngleDeg", 800, 165)}
+          {control("headTubeLengthMm", 765, 250)}
+        </>}
+        {fit && <>
+          <g className="chart-fit">
+            {saddle && line(bb, saddle)}
+            {saddle && line({ x: saddle.x - 36, y: saddle.y }, { x: saddle.x + 36, y: saddle.y })}
+            {bar && <circle cx={bar.x} cy={bar.y} r="7" />}
+          </g>
+          {saddle && dimension(bb, saddle,
+            { x: bb.x - 65, y: bb.y }, { x: saddle.x - 65, y: saddle.y })}
+          {leader(saddle && midpoint(bb, saddle), { x: 150, y: 330 })}
+          {bar && dimension(bb, bar, { x: bb.x, y: 110 }, { x: bar.x, y: 110 })}
+          {bar && dimension(bb, bar, { x: 850, y: bb.y }, { x: 850, y: bar.y })}
+          {leader(saddle, { x: 180, y: 165 })}
+          {control("saddleAngleDeg", 180, 165)}
+          {control("saddleDiagonalMm", 150, 330)}
+          {control("barReachMm", 610, 110)}
+          {control("barStackMm", 885, 330)}
+        </>}
+        <text className="chart-diagram-caption" x="500" y="675" textAnchor="middle">
+          {fit ? "Saddle and bar positions are independent of frame tube angles." : "Frame dimensions only · wheel, fork and component sizes are not inferred."}
+        </text>
+      </svg>
+    </div>
+  );
+}

@@ -111,6 +111,8 @@ The tab strip holds **one tab per bike**: either photo measurements or geometry-
 
 ## Geometry charts — compare a frame without a photo
 
+Manual entry opens a **diagram-first geometry workbench**, inspired by Bike Geometry Calculator. Select **Frame geometry** or **Bike fit** to choose the dimensions shown; click a diagram label (or focus it and press Enter/Space) to focus its input. Valid measurements redraw the schematic to scale as you type. Incomplete or invalid inputs show an explicitly labelled **measurement guide**, not guessed geometry; its example positions never populate your fields or get saved. A derived reach is labelled on the diagram while its input stays blank. On narrow screens, scroll the diagram to see all dimensions; the inputs and Save/Cancel controls remain below it.
+
 Use **`+ New bike` → Enter measurements** to enter a manufacturer's geometry chart in the new tab. Give it a name and frame size, then enter:
 
 - **Stack and reach:** vertical and horizontal distances from BB centre to the top centre of the head tube.

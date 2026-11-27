@@ -1,5 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { GeometryField } from "../domain/types";
+import { build, fields } from "../domain/chart-geometry";
+import { ChartDiagram } from "./ChartDiagram";
+import { Chip } from "./material";
 import { fmt, type StoreProps } from "./shared";
 
 type Field = {
@@ -149,9 +152,40 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
   const { chartForm, editor, compare } = snapshot;
   const chart = !compare.active ? editor.chartScene : null;
   const input = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [mode, setMode] = useState<"frame" | "fit">("frame");
+  const [activeField, setActiveField] = useState<GeometryField | null>(null);
+  const preview = useMemo(() => {
+    if (!chartForm.open) return { scene: null, error: "" };
+    try {
+      return {
+        scene: build(Object.fromEntries(fields.map((key) => {
+          const raw = (chartForm.values[key] || "").trim();
+          return [key, raw === "" ? null : Number(raw)];
+        }))),
+        error: "",
+      };
+    } catch (error) {
+      return {
+        scene: null,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }, [chartForm.open, chartForm.values]);
+  function selectField(key: GeometryField) {
+    const field = form.current?.elements.namedItem(key);
+    if (field instanceof HTMLInputElement) {
+      field.focus();
+      field.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }
   useEffect(() => {
     if (chartForm.open) input.current?.focus();
-  }, [chartForm.open]);
+  }, [chartForm.open, chartForm.editId]);
+  useEffect(() => {
+    setActiveField(null);
+    setMode("frame");
+  }, [chartForm.editId]);
   const g = chart?.geometry;
   const summary =
     chart && g
@@ -178,14 +212,51 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
   return (
     <section
       id="chartPanel"
+      className={chartForm.open ? "chart-editor" : undefined}
       hidden={!chart && !chartForm.open}
       aria-labelledby="chartHeading"
     >
-      <h3 id="chartHeading">Geometry chart</h3>
+      {chartForm.open && (
+        <div className="chart-preview">
+          <header className="chart-preview-heading">
+            <div>
+              <span className="chart-eyebrow">Geometry workbench</span>
+              <h2>{chartForm.name.trim() || "Untitled bike"}</h2>
+              <p>Click a dimension to edit it. Distances in mm, angles in degrees.</p>
+            </div>
+            <div className="chart-modes" role="group" aria-label="Diagram dimensions">
+              <Chip selected={mode === "frame"} onClick={() => setMode("frame")}>
+                Frame geometry
+              </Chip>
+              <Chip selected={mode === "fit"} onClick={() => setMode("fit")}>
+                Bike fit
+              </Chip>
+            </div>
+          </header>
+          <ChartDiagram
+            scene={preview.scene}
+            values={chartForm.values}
+            mode={mode}
+            activeField={activeField}
+            onSelect={selectField}
+          />
+          <div className="chart-preview-status" role="status">
+            <strong>{preview.scene ? "Live preview" : "Measurement guide — not your geometry"}</strong>
+            <span>
+              {preview.scene
+                ? "To scale · BB origin · level axles. Only supplied tube and fit positions are drawn."
+                : `${preview.error} The guide shows where dimensions are measured; no example values are saved.`}
+            </span>
+            <span className="chart-pan-hint">Scroll the diagram to see all dimensions.</span>
+          </div>
+        </div>
+      )}
+      <div className="chart-inputs">
+      <h3 id="chartHeading">{chartForm.open ? "Enter measurements" : "Geometry chart"}</h3>
       <p>
-        Copy the dimensions for one frame size. Distances in mm, angles in
-        degrees. Compare uses the same BB origin and horizontal axle datum as
-        your photo bikes.
+        {chartForm.open
+          ? "Copy one frame size. Required fields are marked *. Changes stay in this draft until saved."
+          : "Frame geometry and optional fit positions, relative to the BB."}
       </p>
       <div id="chartSummary" hidden={!g || chartForm.open}>
         {summary}
@@ -197,6 +268,7 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
         id="chartForm"
         noValidate
         hidden={!chartForm.open}
+        ref={form}
         onKeyDown={(event) => {
           if (
             event.key === "Enter" &&
@@ -211,70 +283,90 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
           store.commands.saveChartForm();
         }}
       >
-        <label>
-          Bike name / frame size
-          <input
-            id="chartName"
-            name="name"
-            type="text"
-            maxLength={120}
-            placeholder="e.g. Endurance — size 54"
-            ref={input}
-            value={chartForm.name}
-            onChange={(event) =>
-              store.commands.setChartName(event.currentTarget.value)
-            }
-          />
-        </label>
-        {groups.map((group) => (
-          <fieldset key={group.title}>
-            <legend>{group.title}</legend>
-            {group.before && <small>{group.before}</small>}
-            {group.fields.map((field) => (
-              <div key={field.key}>
-                <label>
-                  {field.label}
-                  <input
-                    name={field.key}
-                    type="number"
-                    min={field.min}
-                    max={field.max}
-                    step="any"
-                    required={field.required}
-                    placeholder={field.placeholder}
-                    value={chartForm.values[field.key] ?? ""}
-                    onChange={(event) =>
-                      store.commands.setChartField(
-                        field.key,
-                        event.currentTarget.validity.badInput
-                          ? "invalid"
-                          : event.currentTarget.value,
-                      )
-                    }
-                  />
-                </label>
-                {field.after && <small>{field.after}</small>}
+        <div className="chart-fields">
+          <label>
+            Bike name / frame size
+            <input
+              id="chartName"
+              name="name"
+              type="text"
+              maxLength={120}
+              placeholder="e.g. Endurance — size 54"
+              ref={input}
+              value={chartForm.name}
+              onChange={(event) =>
+                store.commands.setChartName(event.currentTarget.value)
+              }
+            />
+          </label>
+          {groups.map((group) => (
+            <fieldset key={group.title}>
+              <legend>{group.title}</legend>
+              {group.before && <small>{group.before}</small>}
+              <div className="chart-field-grid">
+                {group.fields.map((field) => (
+                  <div
+                    key={field.key}
+                    className={activeField === field.key ? "chart-field is-active" : "chart-field"}
+                  >
+                    <label>
+                      {field.label}
+                      <input
+                        id={`chart-${field.key}`}
+                        name={field.key}
+                        type="number"
+                        min={field.min}
+                        max={field.max}
+                        step="any"
+                        required={field.required}
+                        placeholder={field.placeholder}
+                        value={chartForm.values[field.key] ?? ""}
+                        onFocus={() => {
+                          setActiveField(field.key);
+                          setMode(/^(saddle|bar)/.test(field.key) ? "fit" : "frame");
+                        }}
+                        onChange={(event) =>
+                          store.commands.setChartField(
+                            field.key,
+                            event.currentTarget.validity.badInput
+                              ? "invalid"
+                              : event.currentTarget.value,
+                          )
+                        }
+                      />
+                    </label>
+                    {field.after && <small>{field.after}</small>}
+                  </div>
+                ))}
               </div>
-            ))}
-            {group.after && <small>{group.after}</small>}
-          </fieldset>
-        ))}
-        <p id="chartError" role="alert">
-          {chartForm.error}
-        </p>
-        <div className="chart-actions">
-          <md-filled-button id="btnSaveChart" type="submit">
-            {chart ? "Save geometry" : "Add chart bike"}
-          </md-filled-button>
-          <md-outlined-button
-            id="btnCancelChart"
-            type="button"
-            onClick={store.commands.closeChartForm}
-          >
-            Cancel
-          </md-outlined-button>
+              {group.after && (
+                <details>
+                  <summary>Measurement notes</summary>
+                  <small>{group.after}</small>
+                </details>
+              )}
+            </fieldset>
+          ))}
+        </div>
+        <div className="chart-form-footer">
+          <p id="chartError" role="alert">
+            {chartForm.error}
+          </p>
+          <div className="chart-actions">
+            <md-filled-button id="btnSaveChart" type="submit">
+              {chart ? "Save geometry" : "Add chart bike"}
+            </md-filled-button>
+            <md-outlined-button
+              id="btnCancelChart"
+              type="button"
+              onClick={store.commands.closeChartForm}
+            >
+              Cancel
+            </md-outlined-button>
+          </div>
         </div>
       </form>
+      </div>
     </section>
   );
 }

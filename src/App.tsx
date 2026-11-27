@@ -17,15 +17,16 @@ export function App({ store }: { store: AppStore }) {
   useEffect(() => store.start(), [store]);
   const props = { store, snapshot };
   return (
-    <div id="app">
+    <div id="app" className={snapshot.chartForm.open ? "chart-editing" : undefined}>
       <div id="left">
         <BikeTabs {...props} />
         <Toolbar {...props} photoInput={photoInput} />
+        {snapshot.chartForm.open && <ChartPanel {...props} />}
         <CanvasWorkspace {...props} photoInput={photoInput} />
       </div>
-      <div id="sidebar">
+      <div id="sidebar" hidden={snapshot.chartForm.open}>
         <ComparePanel {...props} />
-        <ChartPanel {...props} />
+        {!snapshot.chartForm.open && <ChartPanel {...props} />}
         <PhotoPanel {...props} />
       </div>
     </div>
