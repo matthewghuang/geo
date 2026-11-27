@@ -1,0 +1,103 @@
+import type { AppStore } from "../app/store";
+import { drawScene } from "./scene-renderer";
+import { paintCompare } from "./compare-renderer";
+import { attachInteractions } from "./interactions";
+import { publishCompare, publishGhost } from "../app/browser-hooks";
+
+export function attachSurface(
+  store: AppStore,
+  canvas: HTMLCanvasElement,
+  wrapper: HTMLElement,
+): () => void {
+  const runtime = store.runtime;
+  runtime.canvas = canvas;
+  runtime.wrapper = wrapper;
+
+  function draw(): void {
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const snapshot = store.getSnapshot();
+    context.setTransform(runtime.dpr, 0, 0, runtime.dpr, 0, 0);
+    context.fillStyle = "#23262a";
+    context.fillRect(0, 0, runtime.logicalWidth, runtime.logicalHeight);
+    canvas.style.cursor =
+      runtime.drag?.mode === "pan"
+        ? "grabbing"
+        : runtime.spaceDown
+          ? "grab"
+          : snapshot.editor.activeStep &&
+              !snapshot.compare.active &&
+              !snapshot.editor.chartScene
+            ? "crosshair"
+            : runtime.img || snapshot.compare.active
+              ? "grab"
+              : "default";
+    if (snapshot.compare.active) {
+      paintCompare(context, runtime.logicalWidth, runtime.logicalHeight, store);
+      return;
+    }
+    publishCompare(store, {
+      active: false,
+      commonPxPerMm: null,
+      origin: null,
+      refId: null,
+      overlay: snapshot.compare.overlay,
+      opacity: snapshot.compare.opacity,
+      alignMode: snapshot.compare.alignMode,
+      view: { ...runtime.view },
+      excluded: [],
+      bikes: [],
+      photos: { ready: 0, wanted: 0 },
+    });
+    if (runtime.img) {
+      drawScene(
+        context,
+        {
+          tx: runtime.view.x,
+          ty: runtime.view.y,
+          zoom: runtime.view.zoom,
+          w: runtime.logicalWidth,
+          h: runtime.logicalHeight,
+          image: runtime.img,
+          legend: false,
+          loupe: true,
+          L: 1,
+        },
+        store,
+      );
+    } else {
+      publishGhost(store, null);
+    }
+  }
+
+  function resize(): void {
+    const bounds = wrapper.getBoundingClientRect();
+    runtime.logicalWidth = Math.max(1, bounds.width);
+    runtime.logicalHeight = Math.max(1, bounds.height);
+    runtime.dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.round(runtime.logicalWidth * runtime.dpr));
+    canvas.height = Math.max(
+      1,
+      Math.round(runtime.logicalHeight * runtime.dpr),
+    );
+    draw();
+  }
+
+  runtime.redraw = draw;
+  const observer =
+    typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
+  observer?.observe(wrapper);
+  window.addEventListener("resize", resize);
+  const detach = attachInteractions(store, canvas);
+  resize();
+  return () => {
+    detach();
+    observer?.disconnect();
+    window.removeEventListener("resize", resize);
+    if (runtime.redraw === draw) runtime.redraw = () => {};
+    if (runtime.canvas === canvas) {
+      runtime.canvas = null;
+      runtime.wrapper = null;
+    }
+  };
+}

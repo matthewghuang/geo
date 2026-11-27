@@ -1,0 +1,169 @@
+import * as Geom from "./geometry";
+import type {
+  Calibration,
+  SceneCalibrationInput,
+  Projection,
+  Point,
+} from "./types";
+export interface CrossCheck {
+  label: "wheelbase" | "diagonal";
+  reads: number;
+  ref: number | null;
+  delta?: number;
+  pct?: number | null;
+}
+export interface GhostData {
+  theta: number;
+  g80: Point;
+  gtip: Point;
+  setback80: number;
+  setbackTip: number;
+  now80: number;
+  nowTip: number;
+  d80: number;
+  dTip: number;
+}
+export function sceneCalibration(
+  scene: SceneCalibrationInput,
+): Calibration | null {
+  var p = scene.points;
+  if (!Geom || !p.rear || !p.front) return null;
+  var cal = Geom.calibration(p.rear, p.front, scene.wheelbaseMm);
+  var up = cal.up.y > 0 ? { x: -cal.up.x, y: -cal.up.y } : cal.up;
+  var out = {
+    mmPerPx: cal.mmPerPx,
+    pxPerMm: cal.pxPerMm,
+    forward: cal.forward,
+    up: up,
+    // Camera roll folded into (-90, 90]: a left-facing photo's raw ~180 deg
+    // reads 0.0 for a level shot. Identity for right-facing photos (their raw
+    // roll is atan2(forward.y, forward.x) with forward.x > 0, already in range).
+    rollDeg: foldRoll(cal.rollDeg),
+  };
+  var blk = scene.calibration;
+  if (blk.source === "diagonal") {
+    var diag = Number(blk.diagonalMm);
+    if (!(diag > 0) || !p.bb || !p.saddle) return null;
+    var sBB = Geom.len(Geom.sub(p.saddle, p.bb));
+    if (!(sBB > 0)) return null;
+    out.mmPerPx = diag / sBB; // pxPerMm = |S - BB| px / diagonalMm
+    out.pxPerMm = sBB / diag;
+  }
+  return out;
+}
+export function foldRoll(rollDeg: number): number {
+  if (rollDeg > 90) return rollDeg - 180;
+  if (rollDeg <= -90) return rollDeg + 180;
+  return rollDeg;
+}
+export function getCal(scene: SceneCalibrationInput): Calibration | null {
+  try {
+    return sceneCalibration(scene);
+  } catch {
+    return null;
+  }
+}
+export function crossCheckData(
+  scene: SceneCalibrationInput,
+): CrossCheck | null {
+  var p = scene.points;
+  if (!Geom || !p.rear || !p.front || !p.bb || !p.saddle) return null;
+  var cal = getCal(scene);
+  if (!cal) return null;
+  var axlePx = Geom.len(Geom.sub(p.front, p.rear));
+  var sBB = Geom.len(Geom.sub(p.saddle, p.bb));
+  if (!(axlePx > 0 && sBB > 0)) return null;
+  if (scene.calibration.source === "diagonal") {
+    var impliedWheel = axlePx * cal.mmPerPx;
+    var dW = impliedWheel - scene.wheelbaseMm;
+    return {
+      label: "wheelbase",
+      reads: impliedWheel,
+      ref: scene.wheelbaseMm,
+      delta: dW,
+      pct: scene.wheelbaseMm ? (dW / scene.wheelbaseMm) * 100 : null,
+    };
+  }
+  var impliedDiag = sBB * cal.mmPerPx;
+  if (!(
+    scene.calibration.diagonalMm != null && scene.calibration.diagonalMm > 0
+  ))
+    return { label: "diagonal", reads: impliedDiag, ref: null };
+  var dD = impliedDiag - scene.calibration.diagonalMm;
+  return {
+    label: "diagonal",
+    reads: impliedDiag,
+    ref: scene.calibration.diagonalMm,
+    delta: dD,
+    pct: (dD / scene.calibration.diagonalMm) * 100,
+  };
+}
+export function currentResults(
+  scene: SceneCalibrationInput,
+): {
+  e: number;
+  d: number;
+  q: Projection;
+  roll: number;
+  cal: Calibration;
+} | null {
+  var cal = getCal(scene),
+    p = scene.points;
+  if (!cal || !p.bb || !p.saddle) return null;
+  return {
+    e: Geom.eSTA(p.saddle, p.bb, cal),
+    d: Geom.distanceMm(p.saddle, p.bb, cal),
+    q: Geom.project(p.saddle, p.bb, cal),
+    roll: cal.rollDeg,
+    cal: cal,
+  };
+}
+export function tipResults(
+  scene: SceneCalibrationInput,
+): (Projection & { dist: number }) | null {
+  var cal = getCal(scene),
+    p = scene.points;
+  if (!cal || !p.bb || !p.tip) return null;
+  var q = Geom.project(p.tip, p.bb, cal);
+  return { ...q, dist: Geom.distanceMm(p.tip, p.bb, cal) };
+}
+export function stackReachResults(
+  scene: SceneCalibrationInput,
+  key: "headtube" | "bar",
+): { stack: number; reach: number } | null {
+  var cal = getCal(scene),
+    p = scene.points;
+  if (!cal || !p.bb || !p[key]) return null;
+  var q = Geom.project(p[key], p.bb, cal);
+  return { stack: q.height, reach: -q.setback };
+}
+export function ghostData(
+  scene: SceneCalibrationInput,
+  theta: number,
+): GhostData | null {
+  var cal = getCal(scene),
+    p = scene.points;
+  if (!cal || !p.bb || !p.saddle || !p.tip) return null;
+  var Rmm = Geom.distanceMm(p.saddle, p.bb, cal);
+  var g80 = Geom.pointAtAngle(p.bb, cal, theta, Rmm);
+  var off = Geom.sub(p.tip, p.saddle);
+  var gtip = { x: g80.x + off.x, y: g80.y + off.y };
+  var now80 = Geom.project(p.saddle, p.bb, cal);
+  var nowTip = Geom.project(p.tip, p.bb, cal);
+  var q80 = Geom.project(g80, p.bb, cal);
+  var qTip = Geom.project(gtip, p.bb, cal);
+  return {
+    theta: theta,
+    g80: g80,
+    gtip: gtip,
+    setback80: q80.setback,
+    setbackTip: qTip.setback,
+    now80: now80.setback,
+    nowTip: nowTip.setback,
+    d80: q80.setback - now80.setback,
+    dTip: qTip.setback - nowTip.setback,
+  };
+}
+export function crossCheckWarning(cc: CrossCheck | null): boolean {
+  return cc?.pct != null && Math.abs(cc.pct) > 2;
+}

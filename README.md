@@ -6,9 +6,9 @@ Everything runs **entirely in your browser**. There is no server, no upload, no 
 
 ## How to open
 
-**Double-click `index.html`.** That's it — no install, no server, no build step needed to *use* the tool. It works from `file://` in any modern browser (Chrome, Firefox, Safari, Edge).
+**Open the built `dist/index.html` by double-clicking it.** Keep the complete `dist/` directory together: its JavaScript, stylesheet and fonts are local assets. Users need no server, package manager, installation or runtime network access. Developers build the distribution using the commands below.
 
-(If you prefer a server: `python3 -m http.server` in this folder, then open `http://localhost:8000`.)
+For an existing installation, keep the root `index.html` at its original location and build alongside it. It loads the same application bundle and retains the existing browser-storage URL. Moving `dist/` elsewhere or using another browser can use a different storage location; transfer measurements with JSON and the matching original photo rather than assuming storage follows the files.
 
 ## The click flow (7 steps — the last three optional)
 
@@ -83,20 +83,43 @@ Toggle **Protractor** (needs both axles + BB placed). You get:
 
 ## Bike tabs — several bikes, saved locally
 
-The tab strip at the top of the window holds **one tab per bike** — each tab keeps that bike's own photo, markers, calibration and image rotation, and the label shows the bike name with its eSTA at a glance (e.g. `Aero - 73.6°`): live on the active tab, last-saved on the others.
+The tab strip holds **one tab per bike**: either photo measurements or geometry-chart inputs. Photo tabs show the bike name and measured eSTA (e.g. `Aero - 73.6°`); chart tabs are marked `· chart` and show eSTA only when an explicit saddle position is supplied.
 
-- **`+ New bike`** creates a tab, makes it active, and opens the photo picker. The tab is named after the photo's base name once you choose one, else `Bike N`.
+- **`+ New bike`** creates and activates an empty tab with two starting choices: **Measure from a photo → Choose photo** opens the image picker; **Enter geometry manually → Enter measurements** opens the geometry-chart form. Both methods populate that same tab, without creating another one. Photo tabs take the image's base name once loaded; manual tabs use the name entered in the form.
+  Empty tabs retain the choice screen when revisited or reloaded. Cancelling the photo picker leaves both choices available; cancelling manual entry returns to the choice screen.
 - **Switching tabs** saves the current bike first, then restores the target: photo → rotation → scene → fitted view, so measurements are identical to when you left them.
 - **The tab menu** — the `⋮` button on the active tab, **right-click** on desktop, **long-press** on touch — offers **Rename** (inline field: Enter commits, Escape cancels), **Duplicate** (scene + photo copied into a new tab inserted right after the source), **Delete** (removes the tab; deleting the *active* tab selects the previous neighbour, falling forward to the next one when it was first; deleting a *non-active* tab never touches the scene you're looking at; the last remaining tab cannot be deleted), **Export JSON** and **Export PNG** (both reuse the normal export paths for that tab — the menu offers to switch first when a non-active tab's PNG is requested).
 - The strip never steals canvas input: Space still pans, right-click still opens the marker menu, markers drag and the wheel zooms exactly as before.
 
 **Where the data lives — everything stays on your machine:**
 
-- **IndexedDB (primary):** database `esta-photo-tool`, version 1, object store `tabs`, keyed by the tab id. A record is `{ id, name, createdAt, updatedAt, scene, photo }` where `scene` is *exactly* the version-6 JSON export object and `photo.blob` is the **original as-loaded bitmap** (the picked `File`, or a PNG of the demo canvas) — never the baked leveled copy. Restore re-applies `imageRotationDeg` once on that original and then applies the scene — identical to "load photo + import JSON", so a tab saved while leveled comes back with identical measurements *and* identical point coordinates.
+- **IndexedDB (primary):** database `esta-photo-tool`, version 1, object store `tabs`, keyed by tab id. A record is `{ id, name, createdAt, updatedAt, scene, photo }`. Photo scenes retain the version-6 JSON schema; `photo.blob` stores the original bitmap, not a leveled copy. Restore reapplies `imageRotationDeg` once before restoring markers. Geometry-chart scenes use version 7 with canonical `geometry` inputs and `photo: null`; their schematic is regenerated, not saved as a photo.
 - **localStorage (mirror):** `esta.tabs.index.v1` (tab ids, names, active tab) and `esta.tabs.scene.<tab-id>` (the scene JSON per tab). The mirror keeps the *numbers* alive even when a photo write fails or IndexedDB is unavailable.
 - **Autosave:** debounced ~400 ms after any scene change (marker place/drag/nudge, calibration edits, scale-source switch, Level / Rotate / Reset, imports), plus on tab switch and on `visibilitychange`/`pagehide`.
 - **Degradation (never a crash):** if IndexedDB can't be opened, tabs restore their numbers from the localStorage mirror and a one-line notice in the strip explains; switching to a tab whose photo isn't stored shows a "load it again" notice — re-loading the same photo re-applies the saved markers automatically. A `QuotaExceededError` on the write shows a friendly notice naming the tab whose photo couldn't be saved; the metadata, the numbers and the session keep working.
-- **Not per-tab:** viewport pan/zoom, protractor on/off and the preview angle θ are app-global. A tab's `scene` is the v6 export object verbatim — the JSON schema and its v1–v6 import acceptance are unchanged.
+- **Not per-tab:** viewport pan/zoom, protractor on/off and preview angle θ are app-global. Photo JSON exports remain v6 with v1–v6 imports; chart JSON exports/imports use v7.
+
+## Geometry charts — compare a frame without a photo
+
+Use **`+ New bike` → Enter measurements** to enter a manufacturer's geometry chart in the new tab. Give it a name and frame size, then enter:
+
+- **Stack and reach:** vertical and horizontal distances from BB centre to the top centre of the head tube.
+- **Wheelbase, chainstay length and BB drop:** chainstay is the straight-line BB-to-rear-axle distance. Positive drop puts the BB below the axles; negative values represent BB rise. Both axles are assumed to be at equal height.
+- **Optional tube angles and lengths:** seat-tube length is measured from BB centre to top centre; head-tube length is along the steering axis. A tube length requires its corresponding angle. Unknown tube endpoints are omitted from the schematic rather than guessed.
+- **Reach fallback:** if reach is unavailable, supply effective/horizontal top tube and seat-tube angle. Reach = top tube − stack / tan(seat-tube angle). This assumes the seat axis passes through the BB and the horizontal top tube is measured at head-tube-top height. Manufacturer conventions vary; prefer published reach when available. Explicit reach takes precedence.
+
+Click **Add chart bike** to populate the current tab. The tool draws a labelled, dimensionally scaled schematic. **Edit geometry** reopens the inputs; **Save geometry** updates the same bike. Invalid or incomplete entries leave the saved bike unchanged; **Cancel** discards the form (returning an empty tab to the method chooser). Chart points cannot be dragged: edit the dimensions instead. Pan, zoom, PNG and JSON export remain available.
+
+**Unsaved manual entry stays with its bike while you switch tabs.** Returning to that bike reopens its draft with the entered name, measurements and validation feedback intact, including when you visit Compare or create another bike. Drafts are kept separately for each bike in the current page session; they do not change saved geometry until **Save** succeeds. **Cancel** discards that bike's draft. Save your work before refreshing or closing the page.
+
+**A frame's seat-tube angle is not saddle eSTA.** Frame dimensions alone do not establish saddle or handlebar position. To compare those fit points, optionally enter both the actual BB→saddle 80 mm-point diagonal and saddle eSTA, and/or both handlebar stack and reach. Use the same handlebar reference point on the chart and photo bike. Without those inputs, the corresponding comparison cells stay **—**, not invented fit values. Frame stack/reach exclude the headset, spacers and stem.
+
+Open **`+ Compare`** to compare chart and photo bikes together. Both use the existing BB alignment, horizontal axle datum and common mm scale. Choose a reference bike for signed deltas; include/exclude bikes as usual. A photo comparison needs its optional **Head tube** marker for a frame stack/reach delta. Photo overlays apply only to bikes with actual photos.
+
+Chart bikes support the normal rename, duplicate, delete and local persistence workflow. **JSON** exports a self-contained v7 scene containing `source: "geometry-chart"`, its name and geometry inputs. **Import** opens it as a new chart tab without requiring a photo, recomputing points from the inputs. Photo JSON imports still target the current photo bike and require its matching photo.
+
+The chart-entry workflow is inspired by [Bike Geometry Calculator](https://bikegeocalc.com/); no external service or runtime dependency is used.
+
 
 ## Photo guide — get a good photo
 
@@ -129,30 +152,37 @@ Modern browsers automatically apply the EXIF rotation tag when displaying a phot
 
 ## Develop / build
 
-The app itself is **three static files** — `index.html`, `app.js`, `geometry.js` — with no runtime dependencies. The `package.json`, `vendor-entry.js`, and `vendor/material.js` files are **build-time only**: they produce the locally-bundled Material Web Components (`vendor/material.js`) so the UI works from `file://`. You never need them to *use* the tool.
+The application uses **React 19 and strict TypeScript**. React owns the controls, forms, tabs, menus and readouts; a small external store owns active editing and persistence. The imperative canvas engine is shared by live display and PNG export. Pure domain modules under `src/domain/` own geometry, scene normalization and comparison math.
 
-Rebuild the vendor bundle (only needed if you add/remove Material components):
-
-```
-npm install                      # installs @material/web + esbuild (dev only)
-npx esbuild vendor-entry.js --bundle --format=iife --minify --outfile=vendor/material.js
+```sh
+npm ci
+npm run build                    # strict typecheck, then production bundle
 ```
 
-`vendor/material.js` is a classic-script IIFE — checked into the repo so the app opens from `file://` without any build step.
+The build writes a local classic-script IIFE (`dist/app.js`), `dist/app.css`, `dist/index.html`, and `dist/vendor/fonts/`, including font attribution. React and all Material registrations are bundled together; there are no runtime module fetches, CDN dependencies or generated chunks. The generated `dist/` is gitignored; test photos are not included.
 
-The geometry math (`geometry.js`) is pure and unit-tested in Node with zero dependencies:
-
+```sh
+npm run dev                      # StrictMode development app at http://127.0.0.1:5173
+npm run typecheck                # strict compiler check without emitting files
 ```
-node test/geometry.test.js       # or: npm test
-```
 
-Expected output ends with `10 tests passed`.
+The optional development server watches the same output paths. Stop it before creating the final production build.
+
+The migration preserves photo JSON v1–v6 imports/v6 exports, chart v7 JSON, existing localStorage envelopes and IndexedDB `esta-photo-tool` version 1. Photo decoding is guarded by tab ownership and lifecycle generations; only original photo blobs are persisted, with saved rotation reapplied during restore. Viewport and protractor preview remain session-only.
 
 ### Tests
 
-- **Unit tests** — `node test/geometry.test.js` (or `npm test`). 10 tests, plain Node, zero dependencies.
-- **Browser acceptance** — `node test/acceptance.js`. Loads the real `index.html` from `file://` in headless Chromium and exercises the full app: Material component upgrade, demo scene, protractor (slider/presets/switch), wheelbase scaling, PNG/JSON export, import round-trip, a real-photo click flow (load photo → 4 clicks → readouts → export → re-import), orientation invariance (the left-facing case via `testdata/bike_left.jpg` must measure identically to its right-facing mirror), interaction fidelity (a dragged marker lands where it was dropped, the readouts track the drag and restore when it's dragged back, arrow-key nudge is 1 image px / Shift = 5 px, the `#calOut` px/mm figure updates live when an axle marker moves, step-chip select / Escape cancel / no point placed on an empty click, wheel zoom about the cursor (the image point under the cursor stays fixed), drag-pan keeps markers' image-space coordinates, and the loupe inset is drawn only while a step is active), and the warning paths ("saddle forward of BB?" setback warning and the import photoName-mismatch warning). Round-2 coverage: the saddle-diagonal calibration mode (diagonal-mode px/mm, readouts, scale-invariance of eSTA across modes, the amber cross-check at a wrong diagonal), JSON v2 export + v1/v2 import compat, and the vendored-Roboto font checks (`document.fonts.check`, `md-*` computed font-family). Round-3 coverage: the optional saddle tip (demo readouts 90.0/646.3 under the straight-line height convention, live drag updates, the "mm ahead" rendering when the tip lands in front of the BB, JSON round-trip carrying `points.tip` + `results.tipSetbackMm`/`tipHeightMm`, and v1/v2/pre-v4 import compat), the always-on BB vertical line (canvas pixel probe at the expected column), and the current schema version. Round-4 coverage: the ghost saddle at the target eSTA — the `#ghostOut` altered-setback readout against the demo fixture at θ=80 and θ=74 (tol 0.15), the ghost tip pixel position (state hook, ±1.5 px), the equal tip/80 mm-point Δ consequence, a violet-pixel probe of the ghost in the PNG export (with a protractor-off control), tip-drag offset preservation, and the hint text when the tip is missing. Round-5 coverage: the height = diagonal convention (`#outH` text-equals-`#outD`, constant preview height with 0.0 height Δ, `heightMm === diagonalMm` in the JSON). Round-6 coverage: the Level image / Reset rotation buttons (disabled-state gating on roll and on the snapshot, the `rotateScene(3)` test hook, roll → 0.00 with every readout invariant and BB back at (500,700), the leveled bitmap proven in the PNG export via the baked "wheelbase 1000 mm" text position, reset restoring the +3° state and re-leveling) and the ghost's side-profile silhouette (perpendicular violet extent at the ghost 80 mm point inside 25–55 mm — the old top-down footprint measured 58.15 mm there — plus the unchanged nose-box probe). Round-7 coverage: the optional head tube + handlebar markers (demo stack/reach 540.0/380.0 and 610.0/470.0, the `+90.0 reach / +70.0 stack` bar-vs-head-tube delta, live head-tube drag updates, the left-facing mirrored demo reproducing the same values via the calibrated up/forward vectors, rotation invariance under `rotateScene(3)`, and em-dash readouts when the points are absent from v2/v4 imports), the v5 JSON schema (`points.headtube`/`points.bar` + `headtubeStackMm`/`headtubeReachMm`/`barStackMm`/`barReachMm`, v1–v5 import compat), and the right-click marking-tool menu (7 items in chip order, active-tool highlight, Escape closes only the menu, and a right-click/right-drag never marks or pans). Round-9 coverage: the rotation-aware JSON schema v6 — `imageRotationDeg` tracked through rotate / Level image / Reset rotation and exported (0 on a fresh photo), imports mapping points across orientations onto the same physical features (same-session round-trip with unchanged readouts, the rotated export onto the original photo and the original export onto the rotated display landing on the fixture coords, the Level-button flow with a non-cancelling follow-up rotation, a v5 file without the field behaving as rotation 0, and the v1–v6 version guard text). Round-10 coverage: the level-import fixtures (`testdata/levelbug-unrotated.json` / `levelbug-rotated.json`, two exports of the same 4080×3072 photo) exercised through a synthetic blank 4080×3072 bitmap — a leveled export imported onto the original photo landing on the unrotated fixture coords with the results-block readouts, the Level-button flow with a re-import asserted against `R(currentRotationDeg − 0)` computed in-test (plus the cross-check against the rotated fixture), `imageRotationDeg` stored at full precision (−roll to 1e-9, never 3-dp rounded), the fixture-based same-orientation identity, and an export/import round trip at rotation 3 reproducing the measurements in both directions. Round-11 coverage: the multi-bike tab strip (three tabs on three different synthetic photos with fixture-exact numbers, switch round trips with byte-identical readouts, reload persistence of names/labels/points/readouts/active tab, storage evidence via direct IndexedDB object-store reads plus the localStorage mirror, rename Enter/Escape, duplicate, delete with non-active isolation, previous/next neighbour selection and the zero-tab guard, the leveled rotation round trip with identical point coordinates, Space/arrow input safety with a focused `md-primary-tab`, and both storage degradations — `indexedDB.open()` failing and a `QuotaExceededError` on write — with restore, notice and session-continuity assertions). 243 checks; exits nonzero on any failure. Needs `npm i -D playwright` once; it reuses the cached Chromium in `~/.cache/ms-playwright` (no browser download required).
-- **Large-photo robustness** — `node test/large-photo.test.js` (or `npm run test:large`). Loads a generated ~42 MP photo (8000 px wide, upscaled from `testdata/bike.jpg`), places four points, and checks the readouts, the PNG export's 30 MP downscale cap (`MAX_EXPORT_PX` — asserted both ≤ 3.1×10⁷ and ≥ 2×10⁷ px² so the big path really ran), the JSON export/import round-trip on the big image (including the version-6 JSON contract: `calibration` block, `imageRotationDeg`, points/results/wheelbase fields, the optional `tip`/`headtube`/`bar` points and their `tipSetbackMm`/`tipHeightMm`/`headtubeStackMm`/`headtubeReachMm`/`barStackMm`/`barReachMm` results, `heightMm` equal to `diagonalMm`, no photo data embedded), and a degenerate 8×8 image that must not break the page (the demo self-check has to PASS again afterwards). Zero console errors and zero page errors throughout. The fixtures are generated into the gitignored `testdata/` on first run — the ffmpeg commands live in the test script itself.
+```sh
+npx playwright install chromium  # once, if Chromium is not already cached
+npm run build
+npm test
+npm run test:acceptance
+npm run test:large
+```
+
+- **Numerical tests** — TypeScript tests run through `tsx`, covering photo projection/rotation and chart reconstruction, tube endpoints, derived reach, signed BB drop, explicit saddle/bar positions, JSON roundtrip and invalid inputs.
+- **Browser acceptance** — opens production `dist/index.html` from `file://` in an offline Chromium context. Exercises real Material interactions, photo placement/drag/nudge, Space-pan and cursor-anchored zoom, left-facing geometry, calibration, protractor/ghost pixel checks, PNG/JSON downloads, legacy rotation fixtures, tabs/rename/duplicate/delete, local-save and storage-failure recovery. Also covers same-tab chooser/manual cancellation, invalid and valid chart submissions by button and Enter, chart JSON/reload/derived-reach editing, chart PNG pixels, mixed photo/chart comparison, inclusion/reference/overlay controls, original root-URL storage continuity, and delayed-decode ownership. Independent comparison geometry, rendered-pixel alignment and three-photo overlay heap checks remain in the harness. Runtime HTTP(S)/WebSocket attempts and console/page errors fail the run.
+- **Large-photo robustness** — requires `ffmpeg` and `ffprobe`; generates fixtures under gitignored `testdata/` if needed. Loads and measures an approximately 42MP original, exercises the 30MP PNG export cap (output must be between 20MP and 31MP), verifies JSON roundtrip, and recovers from an 8×8 image through Demo. Runs offline with runtime-network and console/page-error checks.
 
 The `testdata/` directory (the acceptance photos `bike.jpg` / `bike_left.jpg` + `ATTRIBUTION.md`, plus the round-10 level-import fixtures `levelbug-unrotated.json` / `levelbug-rotated.json` — both required: the harness fails outright without them) is **gitignored** — it is test input only, not part of the shipped app. Recreate the two photos from a fresh clone (the Commons original faces left; `bike.jpg` is its mirror so the harness covers both orientations):
 

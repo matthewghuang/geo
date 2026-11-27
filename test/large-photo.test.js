@@ -1,12 +1,12 @@
 // test/large-photo.test.js — robustness suite: very large photos + degenerate images.
-// Plain node + playwright (no framework). Run: node test/large-photo.test.js
+// Playwright robustness harness. Run: npm run test:large
 //
 // Covers the untested paths:
 //   1. ~42 MP photo (8000 px wide, upscaled from testdata/bike.jpg) loads, renders, accepts
 //      4 clicks, and produces finite readouts.
-//   2. PNG export hits the MAX_EXPORT_PX = 3e7 downscale branch in app.js exportPNG():
+//   2. PNG export hits the MAX_EXPORT_PX = 3e7 downscale branch in exports.ts:
 //      exported IHDR must be <= 3.1e7 px^2 but >= 2e7 px^2 (proves the cap actually ran).
-//   3. JSON export on the big image round-trips through require('../geometry.js') math.
+//   3. JSON export on the big image round-trips through typed geometry math.
 //   4. Reload + import restores the big-image session bit-for-bit in the readouts.
 //   5. Degenerate 8x8 image: no pageerrors, page stays interactive, demo self-check recovers.
 //   6. Zero console errors and zero page errors throughout.
@@ -19,16 +19,19 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const G = require('../geometry.js');
+const { pathToFileURL } = require('url');
+const G = require('../src/domain/geometry.ts');
 
 const ROOT = path.resolve(__dirname, '..');
-const PAGE_URL = 'file://' + path.join(ROOT, 'index.html');
+const ENTRY = path.join(ROOT, 'dist', 'index.html');
+if (!fs.existsSync(ENTRY)) throw new Error('Build missing: run npm run build before large-photo verification.');
+const PAGE_URL = pathToFileURL(ENTRY).href;
 const TD = path.join(ROOT, 'testdata');
 const BIKE = path.join(TD, 'bike.jpg');        // source photo (2816x1880, gitignored)
 const BIG = path.join(TD, 'bike_large.jpg');   // generated: ~8000x5338 ≈ 42.7 MP
 const TINY = path.join(TD, 'tiny.png');        // generated: degenerate 8x8
 const DL = path.join(os.tmpdir(), 'esta-large-dl');   // scratch for downloads (removed at exit)
-const MAX_EXPORT_PX = 3e7;                     // mirrors app.js MAX_EXPORT_PX
+const MAX_EXPORT_PX = 3e7;
 
 // landmark fractions of bike.jpg content (testdata/ATTRIBUTION.md) — the upscaled
 // fixture is the same picture, so the same fractions land on the same features
@@ -79,7 +82,7 @@ function ensureFixtures() {
   }
   return big;
 }
-// fitView() from app.js, replicated: zoom = min(cssW/iw, cssH/ih)*0.98 clamped [0.05, 40], centered
+// Independent fit oracle: min(cssW/iw, cssH/ih)*0.98, clamped [0.05, 40], centered.
 function fitView(cssW, cssH, iw, ih) {
   let zoom = Math.min(cssW / iw, cssH / ih) * 0.98;
   zoom = Math.min(40, Math.max(0.05, zoom));
@@ -114,7 +117,7 @@ async function readouts(page) {
 async function loadPhoto(page, file, timeoutMs) {
   // §17: tab restore-on-load can keep #drop hidden from a PREVIOUSLY restored
   // photo while the new file is still decoding, so waiting on #drop alone could
-  // pass early. Wait for the user-load counter (app.js bumps it only when a
+  // pass early. Wait for the user-load counter (images.ts bumps it only when a
   // file-input photo finished loading) — strictly stronger, same intent.
   const seq0 = await page.evaluate(() => window.__estaPhotoSeq || 0);
   await page.setInputFiles('#fileInput', file);
@@ -147,9 +150,8 @@ async function heapMB(page, cdp) {
   fs.mkdirSync(DL, { recursive: true });
 
   // ---- browser --------------------------------------------------------------
-  const CHROME = '/root/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome';
-  let exe = fs.existsSync(CHROME) ? CHROME : null;
-  if (!exe) {   // fallback: any cached chromium (same spirit as test/acceptance.js)
+  let exe = null;
+  if (!exe) {
     const base = path.join(process.env.HOME || '/root', '.cache/ms-playwright');
     for (const d of (fs.existsSync(base) ? fs.readdirSync(base) : [])) {
       for (const rel of ['chrome-headless-shell-linux64/chrome-headless-shell', 'chrome-linux64/chrome']) {
@@ -161,7 +163,10 @@ async function heapMB(page, cdp) {
   }
   const browser = await chromium.launch({ headless: true, executablePath: exe,
                                           args: ['--enable-precise-memory-info'] });
-  const context = await browser.newContext({ acceptDownloads: true });
+  const context = await browser.newContext({ acceptDownloads: true, offline: true });
+  const networkAttempts = [];
+  context.on('request', request => { if (/^https?:/i.test(request.url())) networkAttempts.push(request.url()); });
+  context.on('page', p => p.on('websocket', socket => networkAttempts.push(socket.url())));
   const page = await context.newPage();
   // JS heap via CDP Performance metrics (performance.memory is flaky in headless builds)
   const cdp = await context.newCDPSession(page);
@@ -186,7 +191,9 @@ async function heapMB(page, cdp) {
     // ================= 1. BIG IMAGE (~42.7 MP) =================
     mark('big-load');
     await page.goto(PAGE_URL, { waitUntil: 'load' });
-    await page.waitForTimeout(500);   // let md-* components upgrade
+    await page.waitForSelector('#btnDemo');
+    await page.evaluate(() => Promise.all(['md-filled-button', 'md-filter-chip', 'md-switch',
+      'md-outlined-text-field'].map(name => customElements.whenDefined(name))));
     await loadPhoto(page, BIG, 60000);
     done('big-load');
     await sampleHeap('after 42 MP load');
@@ -373,6 +380,8 @@ async function heapMB(page, cdp) {
       consoleErrors.join(' | '));
     check('page: zero pageerror events across the whole run', pageErrors.length === 0,
       pageErrors.join(' | '));
+    check('network: zero runtime HTTP(S)/WebSocket attempts while offline',
+      networkAttempts.length === 0, networkAttempts.join(' | '));
     if (benign.length) note('benign console messages (favicon-class): ' + benign.join(' | '));
   } finally {
     await browser.close().catch(() => {});

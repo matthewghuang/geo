@@ -1,0 +1,243 @@
+import { fmt, isChoosing, signed, type StoreProps } from "./shared";
+import { crossCheckWarning } from "../domain/measurements";
+import { arcComponents, len, sub } from "../domain/geometry";
+import { Chip, Slider, TextField } from "./material";
+
+export function PhotoPanel(props: StoreProps) {
+  const { store, snapshot } = props;
+  const { editor, protractor, compare } = snapshot;
+  const commands = store.commands;
+  const data = snapshot.measurements;
+  const { cal, result, tip, ht, bar, cross, ghost } = data;
+  const p = editor.points;
+  const calText =
+    cal && p.rear && p.front
+      ? (editor.scaleSource === "diagonal"
+          ? `${editor.diagonalMm} mm (saddle diagonal) = ${p.saddle && p.bb ? fmt(len(sub(p.saddle, p.bb))) : "—"} px`
+          : `${editor.wheelbaseMm} mm = ${fmt(len(sub(p.front, p.rear)))} px`) +
+        ` → ${cal.pxPerMm.toFixed(3)} px/mm · roll ${fmt(cal.rollDeg)}°`
+      : "—";
+  const warns = [data.error];
+  if (
+    !cal &&
+    !data.error &&
+    editor.scaleSource === "diagonal" &&
+    p.rear &&
+    p.front &&
+    !(editor.diagonalMm && editor.diagonalMm > 0)
+  )
+    warns.push("enter the saddle diagonal to scale");
+  if (result) {
+    if (result.e < 60 || result.e > 90) warns.push("check points");
+    if (result.q.setback < 20) warns.push("saddle forward of BB?");
+  }
+  if (
+    !Number.isFinite(Number(editor.wheelbaseRaw)) ||
+    !(Number(editor.wheelbaseRaw) > 0)
+  )
+    warns.push("enter a valid wheelbase");
+  if (
+    editor.diagonalRaw &&
+    (!Number.isFinite(Number(editor.diagonalRaw)) ||
+      !(Number(editor.diagonalRaw) > 0))
+  )
+    warns.push("enter a valid saddle diagonal");
+  if (snapshot.warning) warns.push(snapshot.warning);
+  const arc =
+    result && protractor.on ? arcComponents(result.d, protractor.theta) : null;
+  const theta = protractor.theta
+    .toFixed(2)
+    .replace(/\.?0+$/, "")
+    .replace("-", "−");
+  const crossText = cross
+    ? `${cross.label} reads ${fmt(cross.reads)} mm` +
+      (cross.ref != null && cross.delta != null && cross.pct != null
+        ? ` (Δ ${signed(cross.delta)}, ${signed(cross.pct)}%)`
+        : "")
+    : "";
+  return (
+    <div
+      id="photoPanel"
+      hidden={
+        !!editor.chartScene ||
+        compare.active ||
+        snapshot.chartForm.open ||
+        isChoosing(props)
+      }
+    >
+      <h3>Calibration</h3>
+      <div id="scaleFrom">
+        <span className="lbl">Scale from</span>
+        <Chip
+          id="btnScaleWheelbase"
+          selected={editor.scaleSource !== "diagonal"}
+          disabled={compare.active || !!editor.chartScene}
+          onClick={() => commands.setScaleSource("wheelbase")}
+        >
+          Wheelbase
+        </Chip>
+        <Chip
+          id="btnScaleDiagonal"
+          selected={editor.scaleSource === "diagonal"}
+          disabled={compare.active || !!editor.chartScene}
+          onClick={() => commands.setScaleSource("diagonal")}
+        >
+          Saddle diagonal (BB→80 mm point)
+        </Chip>
+      </div>
+      <div id="calFields">
+        <TextField
+          id="wheelbaseInput"
+          type="number"
+          label="wheelbase (mm)"
+          value={editor.wheelbaseRaw}
+          min="100"
+          step="1"
+          disabled={compare.active || !!editor.chartScene}
+          onValue={commands.setWheelbase}
+        />
+        <TextField
+          id="diagonalInput"
+          type="number"
+          label="saddle diagonal (mm)"
+          placeholder="e.g. 650"
+          min="1"
+          step="0.1"
+          value={editor.diagonalRaw}
+          disabled={compare.active || !!editor.chartScene}
+          onValue={commands.setDiagonal}
+        />
+      </div>
+      <div id="calOut">{calText}</div>
+      <div id="levelRow">
+        <md-text-button
+          id="btnLevel"
+          disabled={
+            compare.active ||
+            !!editor.chartScene ||
+            !(store.runtime.img && cal && Math.abs(cal.rollDeg) > 0.05)
+          }
+          onClick={commands.levelScene}
+        >
+          Level image
+        </md-text-button>
+        <md-text-button
+          id="btnResetRot"
+          disabled={
+            compare.active || !!editor.chartScene || !store.runtime.levelSnap
+          }
+          onClick={commands.resetRotation}
+        >
+          Reset rotation
+        </md-text-button>
+      </div>
+      <div id="crossCheck" className={crossCheckWarning(cross) ? "amber" : ""}>
+        {crossText}
+      </div>
+      <div id="calCaption">
+        eSTA is scale-independent — calibration only sets the mm readouts
+        (diagonal, setback, height).
+      </div>
+      <h3>Saddle vs BB</h3>
+      <div>
+        eSTA:{" "}
+        <span className="val" id="outE">
+          {result ? fmt(result.e) + "°" : "—"}
+        </span>
+      </div>
+      <div>
+        Diagonal:{" "}
+        <span className="val" id="outD">
+          {fmt(result?.d)}
+        </span>{" "}
+        mm
+      </div>
+      <div>
+        Setback:{" "}
+        <span className="val" id="outS">
+          {fmt(result?.q.setback)}
+        </span>{" "}
+        mm
+      </div>
+      <div>
+        Height:{" "}
+        <span className="val" id="outH">
+          {fmt(result?.d)}
+        </span>{" "}
+        mm
+      </div>
+      <div id="tipRow">
+        Tip setback:{" "}
+        <span className="val" id="outTipS">
+          {tip ? fmt(Math.abs(tip.setback)) : "—"}
+        </span>{" "}
+        <span id="outTipSUnit">
+          {tip && tip.setback < 0 ? "mm ahead" : "mm"}
+        </span>
+      </div>
+      <div>
+        Tip height:{" "}
+        <span className="val" id="outTipH">
+          {fmt(tip?.dist)}
+        </span>{" "}
+        mm
+      </div>
+      <div id="warn" className="warn">
+        {warns.filter(Boolean).join(" · ")}
+      </div>
+      <h3>Frame &amp; bar vs BB</h3>
+      <div id="outHT">
+        Head tube: stack {fmt(ht?.stack)} · reach {fmt(ht?.reach)} mm
+      </div>
+      <div id="outBar">
+        Handlebar: stack {fmt(bar?.stack)} · reach {fmt(bar?.reach)} mm
+      </div>
+      <div id="outBarVsHT">
+        {ht && bar
+          ? `Bar vs head tube: ${signed(bar.reach - ht.reach)} reach / ${signed(bar.stack - ht.stack)} stack`
+          : ""}
+      </div>
+      <h3>Protractor</h3>
+      <Slider
+        id="thetaSlider"
+        min={60}
+        max={90}
+        step={0.5}
+        value={protractor.theta}
+        disabled={compare.active}
+        onValue={commands.setTheta}
+      />
+      <div id="presets">
+        {[74, 76, 78, 80, 82].map((value) => (
+          <Chip
+            key={value}
+            data-theta={value}
+            selected={Math.abs(protractor.theta - value) < 0.251}
+            disabled={compare.active}
+            onClick={() => commands.setTheta(value)}
+          >
+            {value}°
+          </Chip>
+        ))}
+      </div>
+      <div id="arcOut">
+        {arc && result
+          ? `at ${theta}°: setback ${fmt(arc.setback)}, height ${fmt(result.d)} · Δ vs now: ${signed(arc.setback - result.q.setback)} / 0.0 mm`
+          : "—"}
+      </div>
+      <div id="ghostOut">
+        {!protractor.on
+          ? "—"
+          : ghost
+            ? `Ghost tip setback: ${fmt(ghost.nowTip)} → ${fmt(ghost.setbackTip)} mm (Δ ${signed(ghost.dTip)})\nGhost 80 mm setback: ${fmt(ghost.now80)} → ${fmt(ghost.setback80)} mm (Δ ${signed(ghost.d80)})`
+            : "Place the saddle tip to enable the ghost saddle."}
+      </div>
+      <div
+        id="checkOut"
+        className={snapshot.selfCheck.includes("FAIL") ? "fail" : ""}
+      >
+        {snapshot.selfCheck}
+      </div>
+    </div>
+  );
+}

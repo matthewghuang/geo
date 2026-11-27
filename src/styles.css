@@ -1,0 +1,138 @@
+
+  /* ---- Vendored Roboto (Apache-2.0, vendor/fonts/ATTRIBUTION.md) — no CDN ---- */
+  @font-face {
+    font-family: 'Roboto';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('./vendor/fonts/roboto-latin-400-normal.woff2') format('woff2');
+  }
+  @font-face {
+    font-family: 'Roboto';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('./vendor/fonts/roboto-latin-500-normal.woff2') format('woff2');
+  }
+
+  /* ---- Material 3 theme: small neutral token set (no baseline purple) ---- */
+  :root {
+    --md-ref-typeface-plain: 'Roboto', system-ui, sans-serif;
+    --md-ref-typeface-brand: 'Roboto', system-ui, sans-serif;
+    --md-sys-color-primary: #2f4858;
+    --md-sys-color-on-primary: #ffffff;
+    --md-sys-color-primary-container: #dbe6ee;
+    --md-sys-color-on-primary-container: #10222e;
+    --md-sys-color-secondary: #4c5c66;
+    --md-sys-color-secondary-container: #e5eaed;
+    --md-sys-color-on-secondary-container: #1b262c;
+    --md-sys-color-surface: #fafbfc;
+    --md-sys-color-on-surface: #1a1f22;
+    --md-sys-color-on-surface-variant: #40484d;
+    --md-sys-color-surface-container: #eef1f3;
+    --md-sys-color-outline: #97a2a9;
+    --md-sys-color-outline-variant: #d7dce0;
+  }
+
+  html,body{margin:0;height:100%;font:13px/1.4 'Roboto',system-ui,-apple-system,"Segoe UI",sans-serif}
+  [hidden]{display:none!important}
+  #app{display:flex;height:100%}
+  #left{flex:1;display:flex;flex-direction:column;min-width:0}
+  #toolbar{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid #d7dce0;background:#f4f6f7;flex-wrap:wrap}
+  #toolbar .lbl{color:#40484d;white-space:nowrap}
+  #brand{font-weight:700;color:#2f4858;margin-right:4px;white-space:nowrap}
+  md-slider{width:150px;display:inline-block;vertical-align:middle}
+  md-switch{--md-switch-selected-track-color:#2f4858;--md-switch-selected-handle-color:#2f4858}
+  #canvasWrap{flex:1;position:relative;overflow:hidden;background:#222}
+  #canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+  #drop{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#e8eaec;background:rgba(20,22,24,.55);padding:10px 16px;border-radius:8px;pointer-events:none;font-size:14px}
+  #bikeSourceChooser{position:absolute;inset:0;z-index:1;display:flex;align-items:center;
+    justify-content:center;overflow:auto;padding:24px;box-sizing:border-box;color:#e8eaec}
+  .source-card{max-width:560px;padding:28px;border:1px solid #536976;border-radius:16px;background:#23262a}
+  .source-card h2{margin:0 0 8px;font-size:24px}
+  .source-card p{margin:8px 0 20px;color:#c4cdd3}
+  .source-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+  .source-options section{padding:16px;border:1px solid #536976;border-radius:10px}
+  .source-options h3{margin:0;font-size:16px}
+  .source-options p{min-height:4em;margin:8px 0 16px}
+  .source-options md-outlined-button{--md-outlined-button-label-text-color:#e8eaec;
+    --md-outlined-button-outline-color:#97a2a9}
+  #sidebar{width:290px;border-left:1px solid #d7dce0;padding:10px;overflow:auto;background:#fafbfc}
+  #scaleFrom{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:2px 0 6px}
+  #scaleFrom .lbl{color:#40484d}
+  #calFields{display:flex;flex-direction:column;gap:2px}
+  #calFields md-outlined-text-field{width:100%}
+  #crossCheck{color:#40484d;min-height:1.2em}
+  #crossCheck.amber{color:#b06a00;font-weight:600}
+  #calCaption{color:#5a646b;font-size:12px;margin-top:4px}
+  #levelRow{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 4px}
+  #ghostOut{white-space:pre-line;min-height:1.2em}
+  #presets{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
+  md-filter-chip{--md-filter-chip-selected-container-color:#dbe6ee;--md-filter-chip-selected-label-text-color:#10222e}
+  /* Keep the active marking step visually distinct. */
+  md-filter-chip.step.on{outline:2px solid #2f4858;outline-offset:1px}
+  .val{font-weight:600}
+  .warn{color:#b00;min-height:1.2em}
+  .fail{color:#c62828}
+  h3{margin:12px 0 4px}
+  /* ---- §13.3 right-click marking-tool menu (Material tokens) ---- */
+  #toolMenu, #tabMenu{position:absolute;z-index:10;min-width:176px;padding:4px 0;border-radius:10px;
+    background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);
+    box-shadow:0 3px 10px rgba(0,0,0,.3);color:var(--md-sys-color-on-surface)}
+  #toolMenu .tmi, #tabMenu .tmi{padding:7px 14px;cursor:pointer;white-space:nowrap}
+  #toolMenu .tmi:hover, #tabMenu .tmi:hover{background:var(--md-sys-color-secondary-container)}
+  #toolMenu .tmi.on{background:var(--md-sys-color-primary-container);
+    color:var(--md-sys-color-on-primary-container);font-weight:600}
+  /* #tabMenu drops in the viewport: #tabStrip scrolls horizontally (its
+     overflow would clip an absolutely-positioned child), and fixed children
+     are not clipped by ancestor overflow. */
+  #tabMenu{position:fixed;z-index:12}
+  #tabMenu .tmi.disabled{opacity:.45;cursor:default}
+  #tabMenu .tmi.disabled:hover{background:transparent}
+  /* ---- §17.4 multi-bike tab strip: first child of #left, normal flow (the
+     flex:1 #canvasWrap below resizes honestly through the ResizeObserver) ---- */
+  #tabStrip{display:flex;align-items:center;gap:8px;padding:2px 8px;position:relative;
+    border-bottom:1px solid var(--md-sys-color-outline-variant);
+    background:var(--md-sys-color-surface-container);overflow-x:auto;white-space:nowrap}
+  #bikeTabs{flex:0 0 auto}
+  #btnNewBike{flex:0 0 auto}
+  #tabNotice{flex:0 0 auto;margin-left:auto;padding-left:12px;color:#b06a00;font-size:12px}
+  #tabRenameInput{box-sizing:border-box;width:calc(100% - 16px);margin:4px 8px 6px;padding:5px 8px;
+    border:1px solid var(--md-sys-color-outline);border-radius:6px;font:inherit;
+    background:var(--md-sys-color-surface);color:var(--md-sys-color-on-surface)}
+  /* ---- §18 compare panel (sidebar, visible only while Compare is active) ---- */
+  #btnCompare{flex:0 0 auto}
+  #comparePanel{border-bottom:1px solid var(--md-sys-color-outline-variant);padding-bottom:6px}
+  #comparePanel h3{margin-top:4px}
+  #cmpBikes{display:flex;flex-direction:column;gap:3px;margin:4px 0}
+  #cmpBikes .cmp-inc{display:flex;gap:6px;align-items:center;font-size:12px}
+  #cmpRefRow,#cmpOverlayRow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  #cmpRefRow .lbl,#cmpOverlayRow .lbl{color:#40484d}
+  #cmpRef{font:inherit;max-width:170px;border:1px solid var(--md-sys-color-outline);
+    border-radius:6px;padding:3px 4px;background:var(--md-sys-color-surface);
+    color:var(--md-sys-color-on-surface)}
+  #cmpAlign{color:#5a646b;font-size:12px;margin:4px 0}
+  #cmpLegendWrap{overflow-x:auto;margin-top:4px}
+  #cmpLegend{border-collapse:collapse;font-size:10px;width:100%}
+  #cmpLegend th,#cmpLegend td{border-bottom:1px solid var(--md-sys-color-outline-variant);
+    padding:2px 3px;text-align:right;white-space:nowrap}
+  #cmpLegend th.cmp-name,#cmpLegend td.cmp-name{text-align:left}
+  #cmpLegend .cmp-sw{width:9px;height:9px;border-radius:2px;padding:0}
+  #cmpLegend tr.cmp-excluded td{color:#b06a00;text-align:left}
+  #cmpLegend .cmp-delta{color:#2f4858}
+  #chartPanel h3{margin-top:4px}
+  #chartPanel p{color:#40484d;font-size:12px}
+  #chartForm fieldset{margin:12px 0;padding:8px;border:1px solid #d7dce0;border-radius:8px}
+  #chartForm legend{font-weight:500;color:#2f4858}
+  #chartForm label{display:flex;flex-direction:column;gap:3px;margin:8px 0;color:#40484d}
+  #chartForm input{box-sizing:border-box;width:100%;padding:8px;border:1px solid #97a2a9;
+    border-radius:5px;font:inherit;background:#fff;color:#1a1f22}
+  #chartForm input:focus{outline:2px solid #2f4858;outline-offset:1px}
+  #chartForm small{display:block;color:#5a646b;font-size:11px}
+  #chartForm .chart-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+  #chartSummary{white-space:pre-line;font-size:13px;line-height:1.7;margin:8px 0}
+  #chartError{color:#b00}
+  #chartError:empty{display:none}
+
+#root { height: 100%; }
+.tab-menu-btn { margin-left: 8px; padding: 4px 8px; cursor: pointer; }

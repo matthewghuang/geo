@@ -1,15 +1,15 @@
-// test/geometry.test.js — plain Node, zero deps. Run: node test/geometry.test.js
-'use strict';
-const assert = require('assert');
-const G = require('../geometry.js');
+// Geometry numerical regression cases. Run: npm test.
+import assert from 'node:assert';
+import * as G from '../src/domain/geometry';
+import type { Point } from '../src/domain/types';
 
 let passed = 0;
-function ok(name, fn) { fn(); passed++; console.log('PASS ' + name); }
-function approx(a, b, eps) {
+function ok(name: string, fn: () => void) { fn(); passed++; console.log('PASS ' + name); }
+function approx(a: number, b: number, eps?: number) {
   eps = eps || 1e-9;
   assert.ok(Math.abs(a - b) < eps, a + ' !~= ' + b + ' (eps ' + eps + ')');
 }
-function rotate(p, deg) {
+function rotate(p: Point, deg: number) {
   const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
   return { x: p.x * c - p.y * s, y: p.x * s + p.y * c };
 }

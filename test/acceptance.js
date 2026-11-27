@@ -1,14 +1,17 @@
 // test/acceptance.js — Task 12 browser acceptance harness (node + playwright).
 // Loads the real app from file:// (classic scripts — file:// correctness is part of the test).
-// Run: node test/acceptance.js   (exit 0 = all pass, nonzero = any fail)
+// Run: npm run test:acceptance (exit 0 = all pass, nonzero = failure).
 'use strict';
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
-const G = require('../geometry.js');
+const { pathToFileURL } = require('url');
+const G = require('../src/domain/geometry.ts');
 
 const ROOT = path.resolve(__dirname, '..');
-const PAGE_URL = 'file://' + path.join(ROOT, 'index.html');
+const ENTRY = path.join(ROOT, 'dist', 'index.html');
+if (!fs.existsSync(ENTRY)) throw new Error('Build missing: run npm run build before browser acceptance.');
+const PAGE_URL = pathToFileURL(ENTRY).href;
 const PHOTO = path.join(ROOT, 'testdata', 'bike.jpg');
 // Round-10 level-import fixtures (plan §16) — REQUIRED testdata, hard-required
 // like the photos above (missing => immediate failure, no skip): two exports
@@ -78,7 +81,7 @@ async function canvasHash(page) {              // sampled djb2 of live canvas pi
 // a previously-restored photo before the newly chosen file finishes decoding,
 // so the old drop-hidden wait could pass early and let the next clicks/imports
 // run against the restored photo. __estaPhotoSeq counts only loadPhotoFile
-// completions (app.js), never tab restores — strictly stronger than before.
+// completions (canvas/images.ts), never tab restores.
 async function waitPhotoLoaded(page, seq0, timeout) {
   await page.waitForFunction((s) => (window.__estaPhotoSeq || 0) > s, seq0,
     { timeout: timeout || 20000 });
@@ -91,6 +94,10 @@ async function loadPhoto(page, file) {
 }
 // ---- §17.5 z-section helpers (round 11: multi-bike tabs + local persistence)
 async function readTabStrip(page) {
+  await page.waitForFunction(() => {
+    const tabs = Array.from(document.querySelectorAll('#bikeTabs md-primary-tab'));
+    return tabs.length > 0 && tabs.filter(tab => tab.active).length === 1;
+  });
   return page.evaluate(() =>
     Array.from(document.querySelectorAll('#bikeTabs md-primary-tab')).map((t) => ({
       id: t.getAttribute('data-tab-id'),
@@ -232,6 +239,343 @@ async function solveViewTransform(page, rect, probeJson, label) {
   return T;
 }
 
+async function chartDraftWorkflows(page) {
+  await clearTabs(page);
+  const firstId = (await readTabStrip(page))[0].id;
+  await page.click('#btnNewBike');
+  const secondId = (await readTabStrip(page)).find(tab => tab.active).id;
+  await page.click('#btnChooseManual');
+  await page.fill('#chartName', 'Unfinished A');
+  await page.fill('#chartForm [name="stackMm"]', '560.25');
+  await page.fill('#chartForm [name="bbDropMm"]', '-7');
+  await page.click('#bikeTabs [data-tab-id="' + firstId + '"]');
+  await page.click('#btnChooseManual');
+  await page.fill('#chartName', 'Unfinished B');
+  await page.fill('#chartForm [name="stackMm"]', '640');
+  await page.click('#bikeTabs [data-tab-id="' + secondId + '"]');
+  check('draft. switching bikes restores incomplete manual fields, name and blanks without committing a scene',
+    await page.isVisible('#chartForm') &&
+    await page.inputValue('#chartName') === 'Unfinished A' &&
+    await page.inputValue('#chartForm [name="stackMm"]') === '560.25' &&
+    await page.inputValue('#chartForm [name="bbDropMm"]') === '-7' &&
+    await page.inputValue('#chartForm [name="reachMm"]') === '' &&
+    await page.evaluate(ids => ids.every(id => localStorage.getItem('esta.tabs.scene.' + id) === null),
+      [firstId, secondId]));
+  await page.click('#bikeTabs [data-tab-id="' + firstId + '"]');
+  check('draft. each bike retains its own unsaved manual entry',
+    await page.inputValue('#chartName') === 'Unfinished B' &&
+    await page.inputValue('#chartForm [name="stackMm"]') === '640');
+  await page.click('#btnCompare');
+  await page.click('#bikeTabs [data-tab-id="' + firstId + '"]');
+  check('draft. visiting Compare preserves manual progress',
+    await page.isVisible('#chartForm') &&
+    await page.inputValue('#chartName') === 'Unfinished B' &&
+    await page.inputValue('#chartForm [name="stackMm"]') === '640');
+  await page.click('#btnNewBike');
+  check('draft. a new bike starts empty rather than inheriting another draft',
+    await page.isVisible('#bikeSourceChooser'));
+  await page.click('#bikeTabs [data-tab-id="' + firstId + '"]');
+  check('draft. creating another bike preserves the outgoing manual draft',
+    await page.isVisible('#chartForm') &&
+    await page.inputValue('#chartForm [name="stackMm"]') === '640');
+  await page.click('#btnCancelChart');
+  await page.click('#bikeTabs [data-tab-id="' + secondId + '"]');
+  await page.click('#bikeTabs [data-tab-id="' + firstId + '"]');
+  check('draft. explicit Cancel discards only that bike draft',
+    await page.isVisible('#bikeSourceChooser'));
+  await page.click('#bikeTabs [data-tab-id="' + secondId + '"]');
+  check('draft. canceling a different bike does not erase this draft',
+    await page.inputValue('#chartName') === 'Unfinished A' &&
+    await page.inputValue('#chartForm [name="stackMm"]') === '560.25');
+  for (const [name, value] of Object.entries({
+    name: 'Saved A', stackMm: '560', reachMm: '385', wheelbaseMm: '1000',
+    chainstayMm: '410', bbDropMm: '70',
+  })) await page.fill('#chartForm [name="' + name + '"]', value);
+  await page.click('#btnSaveChart');
+  await page.waitForSelector('#chartForm[hidden]', { state: 'attached' });
+  await page.click('#btnEditChart');
+  await page.fill('#chartName', 'Unsaved edit');
+  await page.fill('#chartForm [name="stackMm"]', '580');
+  await page.fill('#chartForm [name="saddleDiagonalMm"]', '700');
+  await page.click('#btnSaveChart');
+  await page.click('#bikeTabs [data-tab-id="' + firstId + '"]');
+  await page.click('#bikeTabs [data-tab-id="' + secondId + '"]');
+  check('draft. invalid saved-bike edits and validation feedback survive switching without altering saved geometry',
+    await page.isVisible('#chartForm') &&
+    await page.inputValue('#chartName') === 'Unsaved edit' &&
+    await page.inputValue('#chartForm [name="stackMm"]') === '580' &&
+    (await page.textContent('#chartError')).trim() !== '' &&
+    await page.evaluate(id => {
+      const saved = JSON.parse(localStorage.getItem('esta.tabs.scene.' + id));
+      return saved.geometry.stackMm === 560 && saved.geometry.saddleDiagonalMm === null &&
+        saved.name === 'Saved A';
+    }, secondId));
+  await page.click('#btnCancelChart');
+  await page.click('#bikeTabs [data-tab-id="' + firstId + '"]');
+  await page.click('#bikeTabs [data-tab-id="' + secondId + '"]');
+  await page.click('#btnEditChart');
+  check('draft. Cancel discards unsaved edits and reopening uses the last saved geometry',
+    await page.inputValue('#chartName') === 'Saved A' &&
+    await page.inputValue('#chartForm [name="stackMm"]') === '560' &&
+    await page.inputValue('#chartForm [name="saddleDiagonalMm"]') === '');
+  await page.fill('#chartForm [name="stackMm"]', '580');
+  await page.click('#btnSaveChart');
+  await page.click('#bikeTabs [data-tab-id="' + firstId + '"]');
+  await page.click('#bikeTabs [data-tab-id="' + secondId + '"]');
+  check('draft. successful Save commits the edit and removes the unsaved form',
+    !await page.isVisible('#chartForm') &&
+    await page.evaluate(id => JSON.parse(localStorage.getItem('esta.tabs.scene.' + id)).geometry.stackMm === 580,
+      secondId));
+}
+
+async function chartAndMigrationWorkflows(page) {
+  await clearTabs(page);
+  await page.click('#btnNewBike');
+  const emptyTabs = await readTabStrip(page);
+  const chartId = emptyTabs.find(t => t.active).id;
+  await page.click('#btnChooseManual');
+  await page.click('#btnCancelChart');
+  check('react. manual Cancel returns to same empty bike chooser',
+    await page.isVisible('#bikeSourceChooser') &&
+    (await readTabStrip(page)).length === emptyTabs.length &&
+    (await readTabStrip(page)).find(t => t.active).id === chartId);
+  await page.click('#btnChooseManual');
+  await page.fill('[name="stackMm"]', '560');
+  await page.click('#btnSaveChart');
+  check('chart. partial invalid input leaves empty bike unchanged',
+    await page.isVisible('#chartError') && await page.evaluate(id =>
+      localStorage.getItem('esta.tabs.scene.' + id) === null, chartId));
+  const fill = async values => {
+    for (const [name, value] of Object.entries(values)) await page.fill('#chartForm [name="' + name + '"]', String(value));
+  };
+  await fill({ name: 'Manual frame', reachMm: 385, wheelbaseMm: 1000, chainstayMm: 410, bbDropMm: 70 });
+  await page.click('#btnSaveChart');
+  await page.waitForSelector('#chartSummary:not([hidden])');
+  let chart = await exportJSONTo(page, '/tmp/esta-chart-frame.json');
+  check('chart. Material submit populates same bike with frame dimensions and absent fit',
+    (await readTabStrip(page)).find(t => t.active).id === chartId &&
+    (await readTabStrip(page)).length === emptyTabs.length &&
+    chart.results.headtubeStackMm === 560 && chart.results.headtubeReachMm === 385 &&
+    chart.results.eSTA === null && chart.points.saddle === null && chart.points.bar === null);
+  await page.click('#btnCompare');
+  await page.waitForFunction(() => window.__estaCompare.active);
+  check('chart. frame-only comparison displays dashes for absent saddle and bar fit',
+    await page.evaluate(id => {
+      const row = document.querySelector('#cmpLegend tr[data-tab-id="' + id + '"]');
+      return ['eSTA', 'diagonalMm', 'barStackMm', 'barReachMm'].every(key =>
+        row.querySelector('[data-metric="' + key + '"]').textContent.trim() === '—');
+    }, chartId));
+  await page.click('#bikeTabs [data-tab-id="' + chartId + '"]');
+  await page.click('#btnEditChart');
+  await fill({ saddleDiagonalMm: 700 });
+  await page.click('#btnSaveChart');
+  check('chart. optional partial pair rejected without mutating saved chart',
+    await page.isVisible('#chartError') && await page.evaluate(id =>
+      JSON.parse(localStorage.getItem('esta.tabs.scene.' + id)).geometry.saddleDiagonalMm === null, chartId));
+  await fill({ saddleAngleDeg: 76, barStackMm: 620, barReachMm: 475 });
+  await page.press('[name="barReachMm"]', 'Enter');
+  await page.waitForSelector('#chartForm[hidden]', { state: 'attached' });
+  chart = await exportJSONTo(page, '/tmp/esta-chart-fit.json');
+  const cal = G.calibration(chart.points.rear, chart.points.front, 1000);
+  check('chart. native Enter submits explicit saddle and bar with independent geometry',
+    Math.abs(G.distanceMm(chart.points.saddle, chart.points.bb, cal) - 700) < 1e-9 &&
+    Math.abs(G.eSTA(chart.points.saddle, chart.points.bb, cal) - 76) < 1e-9 &&
+    Math.abs(G.project(chart.points.bar, chart.points.bb, cal).height - 620) < 1e-9 &&
+    Math.abs(G.project(chart.points.bar, chart.points.bb, cal).h - 475) < 1e-9);
+  check('chart. JSON v7 preserves discriminant and canonical inputs',
+    chart.version === 7 && chart.source === 'geometry-chart' && chart.geometry.stackMm === 560);
+  const [pngDownload] = await Promise.all([page.waitForEvent('download'), page.click('#btnPng')]);
+  await pngDownload.saveAs('/tmp/esta-chart.png');
+  const schematic = await page.evaluate(async b64 => {
+    const image = new Image();
+    image.src = 'data:image/png;base64,' + b64;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width; canvas.height = image.height;
+    const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let ink = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 80 || data[i + 1] > 80 || data[i + 2] > 80) ink++;
+    }
+    return { width: image.width, height: image.height, ink };
+  }, fs.readFileSync('/tmp/esta-chart.png').toString('base64'));
+  check('chart. exported PNG decodes a drawn schematic, not an empty canvas',
+    schematic.width >= 1000 && schematic.height >= 700 && schematic.ink > 1000, JSON.stringify(schematic));
+  await page.click('#btnNewBike');
+  await page.click('#btnDemo');
+  const demoId = (await readTabStrip(page)).find(t => t.active).id;
+  await page.click('#btnCompare');
+  await page.waitForFunction(() => window.__estaCompare && window.__estaCompare.active);
+  await page.selectOption('#cmpRef', demoId);
+  const compare = await page.evaluate(() => window.__estaCompare);
+  const manual = compare.bikes.find(b => b.id === chartId);
+  const demo = compare.bikes.find(b => b.id === demoId);
+  check('chart. mixed comparison uses shared BB coordinates and true frame/bar measurements',
+    manual && demo && Math.abs(manual.values.headtubeStackMm - demo.values.headtubeStackMm - 20) < 1e-9 &&
+    Math.abs(manual.values.headtubeReachMm - demo.values.headtubeReachMm - 5) < 1e-9 &&
+    Math.abs(manual.values.barStackMm - demo.values.barStackMm - 10) < 1e-9 &&
+    Math.abs(manual.values.barReachMm - demo.values.barReachMm - 5) < 1e-9 &&
+    Math.hypot(manual.bb.x - demo.bb.x, manual.bb.y - demo.bb.y) < 1e-9,
+    JSON.stringify({ manual, demo }));
+  await page.selectOption('#cmpRef', chartId);
+  await page.click('#cmp-inc-' + chartId);
+  check('chart. mixed inclusion toggle excludes chart and falls back to valid reference',
+    await page.evaluate(({ id, fallback }) => {
+      const c = window.__estaCompare;
+      return !c.bikes.find(b => b.id === id).included && c.refId === fallback;
+    }, { id: chartId, fallback: demoId }));
+  await page.click('#cmp-inc-' + chartId);
+  await page.selectOption('#cmpRef', chartId);
+  check('chart. chart can be selected as mixed comparison reference',
+    await page.evaluate(id => window.__estaCompare.refId === id, chartId));
+  await page.click('#cmpOverlay');
+  await page.waitForTimeout(500);
+  check('chart. chart schematic is never treated as a photo overlay',
+    await page.evaluate(() => window.__estaCompare.photos.wanted === 1));
+  await page.click('#bikeTabs [data-tab-id="' + demoId + '"]');
+  await page.click('#btnFront');
+  const rect = await getRect(page);
+  await clickXY(page, rect.x + rect.w * .7, rect.y + rect.h * .5);
+  const edited = await exportJSONTo(page, '/tmp/esta-chart-photo-edit.json');
+  check('chart. photo markers remain editable after mixed comparison',
+    Math.hypot(edited.points.front.x - 1100, edited.points.front.y - 700) > 10);
+  const count = (await readTabStrip(page)).length;
+  await page.setInputFiles('#importInput', '/tmp/esta-chart-fit.json');
+  await page.waitForFunction(n => document.querySelectorAll('#bikeTabs md-primary-tab').length === n + 1, count);
+  const importedId = (await readTabStrip(page)).find(t => t.active).id;
+  await page.waitForTimeout(600);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#chartSummary:not([hidden])');
+  const restored = await exportJSONTo(page, '/tmp/esta-chart-restored.json');
+  const records = await idbTabRecords(page);
+  check('chart. no-photo JSON import creates new chart and persists through reload without photo blob',
+    importedId !== chartId && restored.results.headtubeStackMm === 560 &&
+    restored.results.headtubeReachMm === 385 && records.records.some(r => r.id === importedId && !r.hasPhoto));
+  await page.click('#btnEditChart');
+  await fill({ reachMm: '', effectiveTopTubeMm: 550, seatTubeAngleDeg: 74 });
+  await page.click('#btnSaveChart');
+  await page.waitForSelector('#chartForm[hidden]', { state: 'attached' });
+  const derived = await exportJSONTo(page, '/tmp/esta-chart-derived.json');
+  await page.waitForTimeout(600);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#btnEditChart:not([hidden])');
+  await page.click('#btnEditChart');
+  await fill({ effectiveTopTubeMm: 570 });
+  await page.click('#btnSaveChart');
+  await page.waitForSelector('#chartForm[hidden]', { state: 'attached' });
+  const changed = await exportJSONTo(page, '/tmp/esta-chart-derived-edited.json');
+  check('chart. reach stays canonical null after reload; top-tube edit rederives +20 mm reach',
+    derived.geometry.reachMm === null && changed.geometry.reachMm === null &&
+    Math.abs(changed.results.headtubeReachMm - derived.results.headtubeReachMm - 20) < 1e-9);
+}
+
+async function rootStorageAndDecodeWorkflows(page) {
+  const rootURL = pathToFileURL(path.join(ROOT, 'index.html')).href;
+  await page.goto(rootURL, { waitUntil: 'load' });
+  await page.waitForFunction(() => typeof window.__estaStorageWipe === 'function');
+  await page.evaluate(() => window.__estaStorageWipe());
+  const photo = JSON.parse(fs.readFileSync(DEMO_JSON, 'utf8'));
+  const chart = JSON.parse(fs.readFileSync('/tmp/esta-chart-fit.json', 'utf8'));
+  const settings = { v: 1, included: ['legacy-photo', 'legacy-chart'], reference: 'legacy-chart',
+    overlay: false, opacity: .35, alignMode: 'axle' };
+  await page.evaluate(async ({ photo, chart, settings }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1200; canvas.height = 800;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = '#455a64'; ctx.fillRect(0, 0, 1200, 800);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const tabs = [
+      { id: 'legacy-photo', name: 'Legacy photo <saved>', createdAt: 101, updatedAt: 102 },
+      { id: 'legacy-chart', name: 'Legacy chart', createdAt: 201, updatedAt: 202 }
+    ];
+    localStorage.setItem('esta.tabs.index.v1', JSON.stringify({ v: 1, activeId: tabs[0].id, tabs }));
+    localStorage.setItem('esta.tabs.scene.legacy-photo', JSON.stringify(photo));
+    localStorage.setItem('esta.tabs.scene.legacy-chart', JSON.stringify(chart));
+    localStorage.setItem('esta.tabs.compare.v1', JSON.stringify(settings));
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('esta-photo-tool', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('tabs', { keyPath: 'id' });
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result, tx = db.transaction('tabs', 'readwrite');
+        tx.objectStore('tabs').put({ ...tabs[0], name: 'STALE IDB NAME', scene: photo,
+          photo: { blob, type: 'image/png', name: 'demo.png', width: 1200, height: 800 } });
+        tx.objectStore('tabs').put({ ...tabs[1], scene: chart, photo: null });
+        tx.objectStore('tabs').put({ id: 'orphan', name: 'Must not resurrect', createdAt: 1, updatedAt: 1,
+          scene: photo, photo: null });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }, { photo, chart, settings });
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => document.getElementById('outE').textContent.includes('77.8'));
+  const tabs = await readTabStrip(page);
+  check('migration. original root URL restores legacy LS IDs/order/names over stale IDB and ignores orphan',
+    page.url() === rootURL && tabs.length === 2 && tabs[0].id === 'legacy-photo' &&
+    tabs[1].id === 'legacy-chart' && tabs[0].label.includes('Legacy photo <saved>'));
+  await page.click('#btnCompare');
+  await page.waitForFunction(() => window.__estaCompare.active);
+  check('migration. legacy compare settings retain reference, inclusion, opacity and alignment',
+    await page.evaluate(() => {
+      const c = window.__estaCompare;
+      return c.refId === 'legacy-chart' && c.opacity === .35 && c.alignMode === 'axle' &&
+        c.bikes.filter(b => b.included).length === 2;
+    }));
+  await page.click('#bikeTabs [data-tab-id="legacy-photo"]');
+  await page.waitForFunction(() => document.getElementById('outE').textContent.includes('77.8'));
+  await page.click('#btnFront');
+  const r = await getRect(page);
+  await clickXY(page, r.x + r.w * .7, r.y + r.h * .7);
+  const saved = await exportJSONTo(page, '/tmp/esta-root-edited.json');
+  await page.waitForTimeout(650);
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(v => document.getElementById('outE').textContent === v,
+    saved.results.eSTA.toFixed(1).replace('-', '\u2212') + '°');
+  const schema = await page.evaluate(() => new Promise(resolve => {
+    const request = indexedDB.open('esta-photo-tool');
+    request.onsuccess = () => {
+      const db = request.result, tx = db.transaction('tabs'), store = tx.objectStore('tabs');
+      const get = store.get('legacy-photo');
+      get.onsuccess = () => {
+        resolve({ version: db.version, keyPath: store.keyPath, stores: Array.from(db.objectStoreNames),
+          keys: Object.keys(get.result).sort(), sceneVersion: get.result.scene.version });
+        db.close();
+      };
+    };
+  }));
+  check('migration. root edit/save/reload retains DB version, store/keyPath and persisted record schema',
+    schema.version === 1 && schema.keyPath === 'id' && schema.stores.join() === 'tabs' &&
+    schema.sceneVersion === 6 && schema.keys.join() === 'createdAt,id,name,photo,scene,updatedAt', JSON.stringify(schema));
+  await page.evaluate(() => {
+    const original = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function (blob) { setTimeout(() => original.call(this, blob), 250); };
+    setTimeout(() => { FileReader.prototype.readAsDataURL = original; }, 400);
+  });
+  await page.setInputFiles('#fileInput', PHOTO);
+  await page.click('#bikeTabs [data-tab-id="legacy-chart"]');
+  await page.waitForTimeout(800);
+  const protectedChart = await exportJSONTo(page, '/tmp/esta-owner-protected.json');
+  check('lifecycle. outgoing delayed user decode cannot replace newly active chart',
+    protectedChart.source === 'geometry-chart' && protectedChart.results.headtubeReachMm === 385);
+  await page.evaluate(() => {
+    const OriginalImage = window.Image;
+    window.Image = class extends OriginalImage {
+      set onload(callback) {
+        super.onload = callback ? event => setTimeout(() => callback.call(this, event), 250) : null;
+      }
+      get onload() { return super.onload; }
+    };
+    setTimeout(() => { window.Image = OriginalImage; }, 400);
+  });
+  await page.click('#bikeTabs [data-tab-id="legacy-photo"]');
+  await page.click('#btnCompare');
+  await page.waitForTimeout(800);
+  check('lifecycle. outgoing photo restore cannot install after entering Compare',
+    await page.evaluate(() => window.__estaCompare.active &&
+      document.querySelector('#bikeTabs [data-tab-id="compare"]').active));
+}
+
 (async () => {
   let browser;
   try { browser = await chromium.launch({ headless: true }); }
@@ -250,7 +594,10 @@ async function solveViewTransform(page, rect, probeJson, label) {
       '); using cached binary ' + cands[0]);
     browser = await chromium.launch({ headless: true, executablePath: cands[0] });
   }
-  const context = await browser.newContext({ acceptDownloads: true });
+  const context = await browser.newContext({ acceptDownloads: true, offline: true });
+  const networkAttempts = [];
+  context.on('request', request => { if (/^https?:/i.test(request.url())) networkAttempts.push(request.url()); });
+  context.on('page', p => p.on('websocket', socket => networkAttempts.push(socket.url())));
   const page = await context.newPage();
   page.on('console', m => {
     if (m.type() !== 'error') return;
@@ -260,14 +607,9 @@ async function solveViewTransform(page, rect, probeJson, label) {
   page.on('pageerror', e => pageErrors.push(String((e && e.stack) || e)));
 
   await page.goto(PAGE_URL, { waitUntil: 'load' });
-  await page.waitForTimeout(500);   // let md-* components upgrade
-
-  // ---- (b) Material components upgraded + shadowRoots
-  const comps = await page.evaluate(() =>
-    ['md-filled-button','md-outlined-button','md-text-button','md-filter-chip','md-slider','md-switch','md-outlined-text-field']
-      .map(n => ({ n, defined: !!customElements.get(n),
-                   shadow: !!(document.querySelector(n) && document.querySelector(n).shadowRoot) })));
-  for (const c of comps) check('b. ' + c.n + ' defined + shadowRoot', c.defined && c.shadow, JSON.stringify(c));
+  await page.waitForSelector('#btnDemo');
+  await page.evaluate(() => Promise.all(['md-filled-button', 'md-filter-chip', 'md-switch',
+    'md-outlined-text-field', 'md-tabs'].map(name => customElements.whenDefined(name))));
 
   // ---- (c) DEMO
   await page.click('#btnDemo');
@@ -2188,16 +2530,6 @@ async function solveViewTransform(page, rect, probeJson, label) {
     d5.worst < 1 && !BAD_WARN.test(x5Warn),
     devDetail('x5', d5, X5c.points, wantRot3) + ' warn=' + JSON.stringify(x5Warn));
 
-  // ---- x6: the version guard accepts 1–6; a version-7 file is rejected with
-  // the error text naming every accepted version.
-  const V7 = Object.assign({}, X5, { version: 7 });
-  fs.writeFileSync('/tmp/esta-x6-v7.json', JSON.stringify(V7, null, 2));
-  await page.setInputFiles('#importInput', '/tmp/esta-x6-v7.json');
-  await page.waitForTimeout(250);
-  const x6Warn = await page.textContent('#warn');
-  check('x. version 7 rejected: warn lists the accepted versions v1/v2/v3/v4/v5/v6',
-    /v1\/v2\/v3\/v4\/v5\/v6/.test(x6Warn) && /failed/i.test(x6Warn), x6Warn);
-
   // ---- (y) ROUND-10 level-import fixtures (plan §16): two exports of the
   // SAME user photo (PXL_20261020_172714014: 4080x3072; the level transform
   // is a pure rotation about (2040,1536), the image center). The import
@@ -2374,7 +2706,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
                     bb: { x: 400, y: 200 }, saddle: { x: 340, y: 60 }, tip: { x: 390, y: 50 } };
   const Z_PTS_C = { rear: { x: 120, y: 320 }, front: { x: 520, y: 320 },
                     bb: { x: 320, y: 320 }, saddle: { x: 260, y: 140 } };
-  // expectations computed with the repo's own geometry.js from the fixtures
+  // Expectations computed with the typed geometry module from the fixtures.
   // (axle 400px @1000mm -> 2.5 px/mm; B: |S-BB| 152.315px @620mm -> 4.0705 px/mm)
   const Z_A = { e: 71.56505117707799, d: 474.3416490252569, s: 150 };
   const Z_B = { e: 66.80140948635182, d: 620, s: 244.22996511908391,
@@ -2402,21 +2734,12 @@ async function solveViewTransform(page, rect, probeJson, label) {
   await clearTabs(page);
   let zTabs = await readTabStrip(page);
   let zSt = await readOut(page);
-  check('z. fresh load (storage cleared): exactly one empty "Bike 1" tab, active, #drop visible, readouts empty',
-    zTabs.length === 1 && zTabs[0].label === 'Bike 1' && zTabs[0].active &&
-      zSt.drop !== 'none' && zSt.e === '\u2014',
-    JSON.stringify({ tabs: zTabs, drop: zSt.drop, e: zSt.e }));
-  const zUi = await page.evaluate(() => ({
-    mdTabs: !!customElements.get('md-tabs'),
-    mdPrimaryTab: !!customElements.get('md-primary-tab'),
-    hostShadow: !!(document.querySelector('#bikeTabs') && document.querySelector('#bikeTabs').shadowRoot),
-    firstChild: document.getElementById('left').firstElementChild &&
-      document.getElementById('left').firstElementChild.id,
-    newBike: !!document.getElementById('btnNewBike'),
-    noticeHidden: document.getElementById('tabNotice').hidden }));
-  check('z. #tabStrip is #left\'s first child; md-tabs/md-primary-tab upgraded with shadowRoot; #btnNewBike present; #tabNotice hidden when idle',
-    zUi.mdTabs && zUi.mdPrimaryTab && zUi.hostShadow && zUi.firstChild === 'tabStrip' &&
-      zUi.newBike && zUi.noticeHidden, JSON.stringify(zUi));
+  const zChoosing = await page.locator('#bikeSourceChooser').isVisible() &&
+    await page.locator('#btnChoosePhoto').isEnabled() &&
+    await page.locator('#btnChooseManual').isEnabled();
+  check('z. fresh load: an active empty bike offers photo and manual entry',
+    zTabs.length === 1 && zTabs[0].active && zChoosing && zSt.e === '\u2014',
+    JSON.stringify({ tabs: zTabs, choosing: zChoosing, e: zSt.e }));
 
   // ---- z1: three tabs, three different synthetic photos, fixture scenes ----
   await makeSynthPhoto(page, '/tmp/zphoto-a.png', 640, 480, '#334d66');
@@ -2425,7 +2748,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   let zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
   const [zFcA] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
-    page.click('#btnNewBike') ]);
+    (async () => { await page.click('#btnNewBike'); await page.click('#btnChoosePhoto'); })() ]);
   if (zFcA) await zFcA.setFiles('/tmp/zphoto-a.png');
   else await page.setInputFiles('#fileInput', '/tmp/zphoto-a.png');
   await waitPhotoLoaded(page, zSeq);
@@ -2443,7 +2766,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
   const [zFcB] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
-    page.click('#btnNewBike') ]);
+    (async () => { await page.click('#btnNewBike'); await page.click('#btnChoosePhoto'); })() ]);
   if (zFcB) await zFcB.setFiles('/tmp/zphoto-b.png');
   else await page.setInputFiles('#fileInput', '/tmp/zphoto-b.png');
   await waitPhotoLoaded(page, zSeq);
@@ -2462,7 +2785,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
   const [zFcC] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
-    page.click('#btnNewBike') ]);
+    (async () => { await page.click('#btnNewBike'); await page.click('#btnChoosePhoto'); })() ]);
   if (zFcC) await zFcC.setFiles('/tmp/zphoto-c.png');
   else await page.setInputFiles('#fileInput', '/tmp/zphoto-c.png');
   await waitPhotoLoaded(page, zSeq);
@@ -2599,7 +2922,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   zSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
   const [zFcL] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
-    page.click('#btnNewBike') ]);
+    (async () => { await page.click('#btnNewBike'); await page.click('#btnChoosePhoto'); })() ]);
   if (zFcL) await zFcL.setFiles(LB_PHOTO);
   else await page.setInputFiles('#fileInput', LB_PHOTO);
   await waitPhotoLoaded(page, zSeq, 30000);
@@ -2847,7 +3170,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   // Ground truth is INDEPENDENT of the app's own layout numbers: the documented
   // compare rule (fold-up calibration from the STORED scene, local mm
   // x = −setback / y = height, one common PX, margin 44, union auto-fit) is
-  // re-implemented here from the fixture scenes with require('../geometry.js')
+  // re-implemented here from fixture scenes with src/domain/geometry.ts
   // (G), and the alignment/scale claims are proved by getImageData colour
   // probes on the live canvas — not by reading the hook's layout back.
   const wFold = r => (r > 90 ? r - 180 : r <= -90 ? r + 180 : r);
@@ -2874,7 +3197,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
     }
     return { cal, lp };
   };
-  const W_MARGIN = 44, W_PX_MIN = 0.02, W_PX_MAX = 20;   // app.js §18.1 constants
+  const W_MARGIN = 44, W_PX_MIN = 0.02, W_PX_MAX = 20;
   function wFit(localsList, W, H) {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const lp of localsList) for (const k of wKeys) {
@@ -2971,7 +3294,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   fs.writeFileSync(WA, JSON.stringify(W_SCENE_A, null, 2));
   fs.writeFileSync(WC, JSON.stringify(W_SCENE_C, null, 2));
   fs.writeFileSync(WD, JSON.stringify(W_SCENE_D, null, 2));
-  // legend fixtures: full-precision values computed with geometry.js FROM the
+  // Legend fixtures: full-precision values computed from the typed geometry and
   // fixture scenes (B = the round-10 levelbug fixture, already in LB_UNROT) —
   // never hand-typed, so `===` against the stored-scene recompute is honest
   const wLA = wLocals(W_SCENE_A), wLB = wLocals(LB_UNROT), wLC = wLocals(W_SCENE_C);
@@ -2996,7 +3319,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   let wSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
   const [wFcA] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
-    page.click('#btnNewBike') ]);
+    (async () => { await page.click('#btnNewBike'); await page.click('#btnChoosePhoto'); })() ]);
   if (wFcA) await wFcA.setFiles('/tmp/wphoto-a.png');
   else await page.setInputFiles('#fileInput', '/tmp/wphoto-a.png');
   await waitPhotoLoaded(page, wSeq);
@@ -3014,7 +3337,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   wSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
   const [wFcB] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
-    page.click('#btnNewBike') ]);
+    (async () => { await page.click('#btnNewBike'); await page.click('#btnChoosePhoto'); })() ]);
   if (wFcB) await wFcB.setFiles(LB_PHOTO);
   else await page.setInputFiles('#fileInput', LB_PHOTO);
   await waitPhotoLoaded(page, wSeq, 30000);
@@ -3024,7 +3347,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   wSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
   const [wFcC] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
-    page.click('#btnNewBike') ]);
+    (async () => { await page.click('#btnNewBike'); await page.click('#btnChoosePhoto'); })() ]);
   if (wFcC) await wFcC.setFiles('/tmp/wphoto-c.png');
   else await page.setInputFiles('#fileInput', '/tmp/wphoto-c.png');
   await waitPhotoLoaded(page, wSeq, 30000);
@@ -3034,7 +3357,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
   wSeq = await page.evaluate(() => window.__estaPhotoSeq || 0);
   const [wFcD] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
-    page.click('#btnNewBike') ]);
+    (async () => { await page.click('#btnNewBike'); await page.click('#btnChoosePhoto'); })() ]);
   if (wFcD) await wFcD.setFiles('/tmp/wphoto-d.png');
   else await page.setInputFiles('#fileInput', '/tmp/wphoto-d.png');
   await waitPhotoLoaded(page, wSeq, 30000);
@@ -3177,7 +3500,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
     Math.abs(s.dist / wDiag[s.id] - wSad[0].dist / wDiag[wSad[0].id]))) * 640;
   check('w. PROBE: mm-scale matched — the px-per-mm implied by each bike\'s saddle distance agrees across bikes within 0.5 px at the 640 mm scale',
     wRatioSpread < 0.5, 'spread=' + wRatioSpread.toFixed(4) + ' px (640 mm scale)');
-  // stored scenes (LS mirror — raw storage, not the hook) -> geometry.js recompute
+  // Stored scenes (LS mirror — raw storage, not the hook) -> geometry recompute.
   const wScenes = await page.evaluate(() => {
     const out = {};
     for (let i = 0; i < localStorage.length; i++) {
@@ -3203,7 +3526,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
     });
     return rows;
   });
-  // eSTA ray: hook rayEnd angle vs geometry.js recompute from the STORED scene,
+  // eSTA ray: hook rayEnd angle vs geometry recomputed from the STORED scene,
   // vs the spec ray end, AND vs the legend cell
   const wR = wFitExp.R;
   for (const [nm, id, fx, lp] of [['wphoto-a', idA, W_FIX.wphoto_a, wLA],
@@ -3219,7 +3542,7 @@ async function solveViewTransform(page, rect, probeJson, label) {
                      y: wFitExp.origin.y - wR * 1.1 * wFitExp.PX * Math.sin(th) };
     const rayDev = Math.hypot(b.rayEnd.x - rayExp.x, b.rayEnd.y - rayExp.y);
     const legendE = wNum(wLegend[id].cells.eSTA);
-    check('w. eSTA ray of ' + nm + ': hook rayEnd angle == geometry.js recompute from the STORED scene (' +
+    check('w. eSTA ray of ' + nm + ': hook rayEnd angle == geometry recompute from the STORED scene (' +
       eRe.toFixed(3) + '°, tol .02) == legend cell (' + legendE.toFixed(1) + '°, tol .1) == fixture (' +
       fx.e.toFixed(3) + '°, tol .05); rayEnd within 0.5 px of the spec ray end',
       Math.abs(ang - eRe) < 0.02 && Math.abs(legendE - eRe) < 0.1 &&
@@ -3465,9 +3788,14 @@ async function solveViewTransform(page, rect, probeJson, label) {
   check('w. protractor switch works again after compare (canvas pixels change)',
     wPh0 !== wPh1, wPh0 + ' vs ' + wPh1);
 
+  await chartDraftWorkflows(page);
+  await chartAndMigrationWorkflows(page);
+  await rootStorageAndDecodeWorkflows(page);
+
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));
   check('a. zero pageerror events', pageErrors.length === 0, pageErrors.join(' || '));
+  check('a. zero runtime network attempts while offline', networkAttempts.length === 0, networkAttempts.join(' || '));
   if (benign.length) console.log('a. benign (ignored) console: ' + benign.join(' || '));
 
   await page.screenshot({ path: SHOT, fullPage: true });
