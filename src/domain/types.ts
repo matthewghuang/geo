@@ -10,6 +10,10 @@ export const POINT_KEYS = [
   "tip",
   "headtube",
   "bar",
+  "headbottom",
+  "seattop",
+  "toprear",
+  "topfront",
 ] as const;
 export type PointKey = (typeof POINT_KEYS)[number];
 export type Points = Record<PointKey, Point | null>;
@@ -50,12 +54,20 @@ export interface SceneResults {
   barStackMm: number | null;
   barReachMm: number | null;
 }
+export interface PhotoGeometryResults {
+  frontCentreMm: number | null;
+  headTubeLengthMm: number | null;
+  headTubeAngleDeg: number | null;
+  effectiveSeatTubeAngleDeg: number | null;
+  effectiveTopTubeMm: number | null;
+  topTubeAngleDeg: number | null;
+}
 export interface PhotoSceneV6 extends SceneCalibrationInput {
   version: 6;
   tool: "esta-photo-tool";
   photoName: string;
   imageRotationDeg: number;
-  results: SceneResults;
+  results: SceneResults & PhotoGeometryResults;
 }
 export type GeometryField =
   | "stackMm"

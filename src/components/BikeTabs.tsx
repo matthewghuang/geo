@@ -6,7 +6,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { blurFocus, fmt, steps, type StoreProps } from "./shared";
+import { blurFocus, fmt, pointOptions, type StoreProps } from "./shared";
 import { Tabs } from "./material";
 
 export function BikeTabs({ store, snapshot }: StoreProps) {
@@ -333,34 +333,50 @@ export function ToolMenu({ store, snapshot }: StoreProps) {
   const menu = snapshot.menu;
   const position = useMenuPosition(ref, menu.tool, menu.x, menu.y, false, null);
   useOutside(ref, menu.tool, store);
+  useLayoutEffect(() => {
+    if (menu.tool) ref.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [menu.tool, menu.x, menu.y]);
   return (
-    <div id="toolMenu" hidden={!menu.tool} ref={ref} style={position}>
-      {steps.map((step) => (
-        <div
-          key={step.key}
-          className={
-            "tmi" + (snapshot.editor.activeStep === step.key ? " on" : "")
-          }
-          data-step={step.key}
-          role="menuitem"
-          tabIndex={0}
-          onClick={() => {
-            store.commands.setActiveStep(
-              snapshot.editor.activeStep === step.key ? null : step.key,
-            );
-            store.commands.closeMenus();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              store.commands.setActiveStep(step.key);
-              store.commands.closeMenus();
-            }
-          }}
-        >
-          {step.label}
-        </div>
-      ))}
+    <div
+      id="toolMenu"
+      role="menu"
+      aria-label="Place measurement point"
+      hidden={!menu.tool}
+      ref={ref}
+      style={position}
+      onKeyDown={(event) => {
+        if (event.key === " ") event.stopPropagation();
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const items = Array.from(event.currentTarget.querySelectorAll("button"));
+        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "Home" ? 0
+          : event.key === "End" ? items.length - 1
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items[next]?.focus();
+      }}
+    >
+      {pointOptions.map((point) => {
+        const placed = !!snapshot.editor.points[point.key];
+        return (
+          <button
+            type="button"
+            key={point.key}
+            className="tmi"
+            data-step={point.key}
+            role="menuitemcheckbox"
+            aria-checked={placed}
+            disabled={!menu.point}
+            onClick={() => {
+              if (menu.point) store.commands.placePoint(point.key, menu.point);
+            }}
+          >
+            <span className="point-check" aria-hidden="true">{placed ? "✓" : ""}</span>
+            {point.label}
+          </button>
+        );
+      })}
     </div>
   );
 }

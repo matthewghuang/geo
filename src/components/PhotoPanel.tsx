@@ -8,7 +8,7 @@ export function PhotoPanel(props: StoreProps) {
   const { editor, protractor, compare } = snapshot;
   const commands = store.commands;
   const data = snapshot.measurements;
-  const { cal, result, tip, ht, bar, cross, ghost } = data;
+  const { cal, result, tip, ht, bar, cross, ghost, frame } = data;
   const p = editor.points;
   const calText =
     cal && p.rear && p.front
@@ -197,6 +197,12 @@ export function PhotoPanel(props: StoreProps) {
           ? `Bar vs head tube: ${signed(bar.reach - ht.reach)} reach / ${signed(bar.stack - ht.stack)} stack`
           : ""}
       </div>
+      <h3>Frame geometry</h3>
+      <div id="outFrontCentre">Front centre: <span className="val">{fmt(frame.frontCentreMm)}</span> mm (BB to front hub)</div>
+      <div id="outHeadTubeLength">Head tube length: <span className="val">{fmt(frame.headTubeLengthMm)}</span> mm · angle <span className="val">{fmt(frame.headTubeAngleDeg)}</span>°</div>
+      <div id="outEffectiveSeatTubeAngle">Effective seat-tube angle: <span className="val">{fmt(frame.effectiveSeatTubeAngleDeg)}</span>° (BB→seat-tube top axis)</div>
+      <div id="outEffectiveTopTube">Effective top tube: <span className="val">{fmt(frame.effectiveTopTubeMm)}</span> mm · actual top-tube angle <span className="val">{fmt(frame.topTubeAngleDeg)}</span>°</div>
+      <div className="caption">Optional markers: head tube top/bottom, seat tube top, and top tube rear/front. Bar reference: centre inside stem clamp. Unavailable or degenerate geometry is shown as —.</div>
       <h3>Protractor</h3>
       <Slider
         id="thetaSlider"

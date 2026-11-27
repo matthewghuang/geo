@@ -1,7 +1,9 @@
 // Geometry numerical regression cases. Run: npm test.
 import assert from 'node:assert';
 import * as G from '../src/domain/geometry';
-import type { Point } from '../src/domain/types';
+import * as M from '../src/domain/measurements';
+import { buildScene, normalizePhotoScene } from '../src/domain/scenes';
+import type { Point, Points, SceneCalibrationInput } from '../src/domain/types';
 
 let passed = 0;
 function ok(name: string, fn: () => void) { fn(); passed++; console.log('PASS ' + name); }
@@ -18,6 +20,101 @@ const rear = { x: 100, y: 700 }, front = { x: 1100, y: 700 };
 const bb = { x: 500, y: 700 }, saddle = { x: 360, y: 50 };
 const cal = G.calibration(rear, front, 1000);
 const E_STA = 77.84505830277777, DIAG = 664.9060083951716;
+const photoPoints = (): Points => ({
+  rear, front, bb, saddle, tip: null, headtube: { x: 800, y: 100 },
+  bar: null, headbottom: { x: 850, y: 300 },
+  seattop: { x: 350, y: 100 }, toprear: { x: 350, y: 100 },
+  topfront: { x: 800, y: 100 },
+});
+const photoScene = (points = photoPoints(), source: 'wheelbase' | 'diagonal' = 'wheelbase'): SceneCalibrationInput => ({
+  points, wheelbaseMm: 1000,
+  calibration: { source, diagonalMm: source === 'diagonal' ? 1000 : null },
+});
+
+ok('photo geometry is invariant under rotated left-facing calibration', () => {
+  const base = M.photoGeometryResults(photoScene());
+  const transform = (p: Point | null): Point | null => p && rotate({ x: -p.x, y: p.y }, 3);
+  const original = photoPoints();
+  const transformed: Points = {
+    rear: transform(original.rear), front: transform(original.front),
+    bb: transform(original.bb), saddle: transform(original.saddle),
+    tip: transform(original.tip), headtube: transform(original.headtube),
+    bar: transform(original.bar), headbottom: transform(original.headbottom),
+    seattop: transform(original.seattop), toprear: transform(original.toprear),
+    topfront: transform(original.topfront),
+  };
+  const rearLeft = transform(rear)!, frontLeft = transform(front)!;
+  transformed.rear = rearLeft;
+  transformed.front = frontLeft;
+  const result = M.photoGeometryResults(photoScene(transformed));
+  for (const key of Object.keys(base) as (keyof typeof base)[]) {
+    if (base[key] != null) approx(result[key]!, base[key]! , 1e-6);
+  }
+});
+ok('diagonal calibration scales front centre and tube lengths', () => {
+  const result = M.photoGeometryResults(photoScene(photoPoints(), 'diagonal'));
+  approx(result.frontCentreMm!, 600 * 1000 / DIAG, 1e-8);
+  approx(result.headTubeLengthMm!, Math.hypot(50, 200) * 1000 / DIAG, 1e-8);
+});
+ok('effective seat angle uses seattop, not saddle', () => {
+  const points = photoPoints();
+  points.saddle = { x: 500, y: 100 };
+  const result = M.photoGeometryResults(photoScene(points));
+  approx(result.effectiveSeatTubeAngleDeg!, Math.atan2(600, 150) * 180 / Math.PI);
+});
+ok('optional geometry is null when markers are absent or degenerate', () => {
+  const points = photoPoints();
+  points.headtube = null;
+  points.headbottom = null;
+  points.seattop = bb;
+  points.toprear = points.topfront = null;
+  const result = M.photoGeometryResults(photoScene(points));
+  assert.equal(result.headTubeLengthMm, null);
+  assert.equal(result.headTubeAngleDeg, null);
+  assert.equal(result.effectiveSeatTubeAngleDeg, null);
+  assert.equal(result.effectiveTopTubeMm, null);
+  assert.equal(result.topTubeAngleDeg, null);
+  assert.ok(Object.values(result).every(v => v == null || Number.isFinite(v)));
+});
+ok('photo build/import persists new points and recomputes measurements', () => {
+  const scene = photoScene();
+  const built = buildScene({ ...scene, photoName: 'bike.jpg', rotationDeg: 0 });
+  assert.deepEqual(built.points.seattop, scene.points.seattop);
+  const imported = normalizePhotoScene(built, {
+    hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
+    rotationDeg: 0, wheelbaseMm: 1000,
+  });
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.deepEqual(imported.scene.points.topfront, scene.points.topfront);
+    assert.equal(imported.scene.results.effectiveSeatTubeAngleDeg,
+      Math.round(M.photoGeometryResults(scene).effectiveSeatTubeAngleDeg! * 10) / 10);
+  }
+});
+ok('old photo import fills new point markers with null', () => {
+  const built = buildScene({ ...photoScene(), photoName: 'bike.jpg', rotationDeg: 0 });
+  const old = {
+    ...built,
+    version: 5,
+    points: {
+      ...built.points,
+      headbottom: undefined,
+      seattop: undefined,
+      toprear: undefined,
+      topfront: undefined,
+    },
+  };
+  const imported = normalizePhotoScene(old, {
+    hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
+    rotationDeg: 0, wheelbaseMm: 1000,
+  });
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.scene.points.headbottom, null);
+    assert.equal(imported.scene.points.seattop, null);
+    assert.equal(imported.scene.results.effectiveSeatTubeAngleDeg, null);
+  }
+});
 
 ok('scale: 1000 px over 1000 mm', () => {
   approx(cal.mmPerPx, 1); approx(cal.pxPerMm, 1);

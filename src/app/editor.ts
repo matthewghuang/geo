@@ -1,6 +1,5 @@
 import type { AppCommands, AppStore } from "./store";
 import { emptyPoints, compareSettings } from "./store";
-import type { PointKey } from "../domain/types";
 import { importScene } from "../domain/scenes";
 import { newTab } from "../persistence/tabs";
 import { bitmapSize } from "./runtime";
@@ -11,22 +10,12 @@ import {
   levelScene,
   resetRotation,
 } from "../canvas/images";
-const NEXT: Record<PointKey, PointKey | null> = {
-  rear: "front",
-  front: "bb",
-  bb: "saddle",
-  saddle: "tip",
-  tip: "headtube",
-  headtube: "bar",
-  bar: null,
-};
 export function createEditorCommands(
   store: AppStore,
 ): Pick<
   AppCommands,
   | "setTheta"
   | "setProtractor"
-  | "setActiveStep"
   | "selectPoint"
   | "placePoint"
   | "movePoint"
@@ -109,13 +98,6 @@ export function createEditorCommands(
         s.protractor.on = on;
       });
     },
-    setActiveStep(key) {
-      if (!editable() || (!store.runtime.img && key !== null)) return;
-      store.update((s) => {
-        s.editor.activeStep = s.editor.activeStep === key ? null : key;
-        s.menu.tool = false;
-      });
-    },
     selectPoint(key) {
       if (!editable()) return;
       store.update((s) => {
@@ -127,7 +109,8 @@ export function createEditorCommands(
       store.update((s) => {
         s.editor.points[key] = { ...point };
         s.editor.selected = key;
-        s.editor.activeStep = NEXT[key];
+        s.menu.tool = false;
+        s.menu.point = null;
         s.warning = "";
       }, true);
     },
@@ -167,7 +150,6 @@ export function createEditorCommands(
       store.update((s) => {
         s.editor.points = emptyPoints();
         s.editor.selected = null;
-        s.editor.activeStep = "rear";
         s.warning = "";
       }, true);
     },

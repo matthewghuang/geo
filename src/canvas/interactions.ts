@@ -47,12 +47,29 @@ export function attachInteractions(
     );
   }
 
+  let candidate:
+    | {
+        pointerId: number;
+        start: Point;
+        image: Point;
+        hit: PointKey | null;
+        viewX: number;
+        viewY: number;
+        spacePan: boolean;
+      }
+    | null = null;
+
   listen(canvas, "pointerdown", (event) => {
     const snapshot = store.getSnapshot();
     if (event.button !== 0 || (!runtime.img && !snapshot.compare.active))
       return;
     const point = position(event);
     runtime.pointer = { ...point, inside: true };
+    if (snapshot.menu.tool || snapshot.menu.tabId || snapshot.menu.renameId) {
+      commands.closeMenus();
+      candidate = null;
+      return;
+    }
     const locked = snapshot.compare.active || !!snapshot.editor.chartScene;
     let hit: PointKey | null = null;
     if (!locked && !runtime.spaceDown) {
@@ -70,27 +87,16 @@ export function attachInteractions(
         }
       }
     }
-    if (!locked && !runtime.spaceDown && (hit || snapshot.editor.activeStep)) {
-      const key = hit || snapshot.editor.activeStep!;
-      if (hit) commands.selectPoint(key);
-      else commands.placePoint(key, imagePosition(point));
-      runtime.drag = {
-        mode: "marker",
-        key,
-        x: point.x,
-        y: point.y,
-        startX: runtime.view.x,
-        startY: runtime.view.y,
-      };
-    } else {
-      runtime.drag = {
-        mode: "pan",
-        x: point.x,
-        y: point.y,
-        startX: runtime.view.x,
-        startY: runtime.view.y,
-      };
-    }
+    if (hit) commands.selectPoint(hit);
+    candidate = {
+      pointerId: event.pointerId,
+      start: point,
+      image: imagePosition(point),
+      hit: locked || runtime.spaceDown ? null : hit,
+      viewX: runtime.view.x,
+      viewY: runtime.view.y,
+      spacePan: runtime.spaceDown,
+    };
     try {
       canvas.setPointerCapture(event.pointerId);
     } catch {
@@ -102,23 +108,49 @@ export function attachInteractions(
   listen(canvas, "pointermove", (event) => {
     const point = position(event);
     runtime.pointer = { ...point, inside: true };
-    const drag = runtime.drag;
-    if (drag?.mode === "marker" && !runtime.spaceDown && drag.key) {
-      commands.movePoint(drag.key, imagePosition(point));
-    }
-    if (drag?.mode === "pan") {
-      runtime.view.x = drag.startX + point.x - drag.x;
-      runtime.view.y = drag.startY + point.y - drag.y;
+    const pending = candidate;
+    if (pending && pending.pointerId === event.pointerId) {
+      if (!runtime.drag && Math.hypot(point.x - pending.start.x, point.y - pending.start.y) >= 4) {
+        const locked = store.getSnapshot().compare.active || !!store.getSnapshot().editor.chartScene;
+        runtime.drag = {
+          mode: pending.hit && !locked && !runtime.spaceDown ? "marker" : "pan",
+          ...(pending.hit && !locked && !runtime.spaceDown ? { key: pending.hit } : {}),
+          x: pending.start.x,
+          y: pending.start.y,
+          startX: pending.viewX,
+          startY: pending.viewY,
+        };
+      }
+      if (runtime.drag?.mode === "marker" && runtime.drag.key)
+        commands.movePoint(runtime.drag.key, imagePosition(point));
+      else if (runtime.drag?.mode === "pan") {
+        runtime.view.x = pending.viewX + point.x - pending.start.x;
+        runtime.view.y = pending.viewY + point.y - pending.start.y;
+      }
     }
     store.redraw();
   });
 
-  const endDrag = () => {
+  const finish = (event: PointerEvent, cancelled: boolean) => {
+    const pending = candidate;
+    if (!pending || pending.pointerId !== event.pointerId) return;
+    candidate = null;
+    const dragged = !!runtime.drag;
     runtime.drag = null;
-    store.redraw();
+    if (!cancelled && !dragged && !pending.spacePan && !store.getSnapshot().compare.active &&
+        !store.getSnapshot().editor.chartScene && runtime.img) {
+      store.update((draft) => {
+        draft.menu.tool = true;
+        draft.menu.tabId = null;
+        draft.menu.renameId = null;
+        draft.menu.x = pending.start.x;
+        draft.menu.y = pending.start.y;
+        draft.menu.point = pending.image;
+      });
+    } else store.redraw();
   };
-  listen(canvas, "pointerup", endDrag);
-  listen(canvas, "pointercancel", endDrag);
+  listen(canvas, "pointerup", (event) => finish(event, false));
+  listen(canvas, "pointercancel", (event) => finish(event, true));
   listen(canvas, "pointerleave", () => {
     runtime.pointer.inside = false;
     store.redraw();
@@ -146,12 +178,16 @@ export function attachInteractions(
   listen(canvas, "contextmenu", (event) => {
     event.preventDefault();
     const snapshot = store.getSnapshot();
-    if (snapshot.compare.active || snapshot.editor.chartScene) return;
+    if (snapshot.compare.active || snapshot.editor.chartScene || !runtime.img)
+      return;
     const point = position(event);
     store.update((draft) => {
       draft.menu.tool = true;
+      draft.menu.tabId = null;
+      draft.menu.renameId = null;
       draft.menu.x = point.x;
       draft.menu.y = point.y;
+      draft.menu.point = imagePosition(point);
     });
   });
 
@@ -173,12 +209,8 @@ export function attachInteractions(
           draft.menu.renameId = null;
           draft.menu.renameValue = "";
         });
-      } else if (snapshot.menu.tool) {
-        store.update((draft) => {
-          draft.menu.tool = false;
-        });
       } else {
-        commands.setActiveStep(null);
+        commands.closeMenus();
       }
       return;
     }

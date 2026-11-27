@@ -23,7 +23,6 @@ export function createBikeCommands(
   | "setRenameValue"
   | "commitRename"
   | "cancelRename"
-  | "toggleToolMenu"
 > {
   function persistIndex() {
     const s = store.getSnapshot();
@@ -52,6 +51,7 @@ export function createBikeCommands(
         d.menu.tabId = null;
         d.menu.renameId = null;
         d.menu.tool = false;
+        d.menu.point = null;
       });
       persistIndex();
       store.notice("tab", "");
@@ -72,6 +72,7 @@ export function createBikeCommands(
         d.menu.tabId = null;
         d.menu.renameId = null;
         d.menu.tool = false;
+        d.menu.point = null;
       });
       persistCompare();
       persistIndex();
@@ -227,11 +228,11 @@ export function createBikeCommands(
       if (!store.getSnapshot().tabs.some((t) => t.id === id)) return;
       store.update((d) => {
         d.menu = {
-          ...d.menu,
           tabId: id,
           x,
           y,
           tool: false,
+          point: null,
           renameId: null,
           renameValue: "",
         };
@@ -242,6 +243,7 @@ export function createBikeCommands(
         d.menu.tabId = null;
         d.menu.renameId = null;
         d.menu.tool = false;
+        d.menu.point = null;
       });
     },
     beginRename(id: string) {
@@ -265,14 +267,6 @@ export function createBikeCommands(
     },
     cancelRename() {
       commands.closeMenus();
-    },
-    toggleToolMenu() {
-      const s = store.getSnapshot();
-      if (s.compare.active || s.editor.chartScene || s.chartForm.open) return;
-      store.update((d) => {
-        d.menu.tool = !d.menu.tool;
-        d.menu.tabId = null;
-      });
     },
   };
   return commands;

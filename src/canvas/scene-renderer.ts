@@ -1,4 +1,5 @@
 import type { PointKey, Calibration } from "../domain/types";
+import { POINT_KEYS } from "../domain/types";
 import type { AppStore, AppSnapshot } from "../app/store";
 import type { AppRuntime } from "../app/runtime";
 import * as Geom from "../domain/geometry";
@@ -24,15 +25,7 @@ export interface DrawOptions {
   loupe: boolean;
   L: number;
 }
-const KEYS: PointKey[] = [
-  "rear",
-  "front",
-  "bb",
-  "saddle",
-  "tip",
-  "headtube",
-  "bar",
-];
+const KEYS: PointKey[] = [...POINT_KEYS];
 const COLORS: Record<PointKey, string> = {
   rear: "#3b82f6",
   front: "#3b82f6",
@@ -41,6 +34,10 @@ const COLORS: Record<PointKey, string> = {
   tip: "#ef7d1a",
   headtube: "#0d9488",
   bar: "#c026d3",
+  headbottom: "#0f766e",
+  seattop: "#65a30d",
+  toprear: "#ea580c",
+  topfront: "#f97316",
 };
 const LBL2: Record<PointKey, string> = {
   rear: "RE",
@@ -50,6 +47,10 @@ const LBL2: Record<PointKey, string> = {
   tip: "TIP",
   headtube: "HT",
   bar: "HB",
+  headbottom: "HBOT",
+  seattop: "ST",
+  toprear: "TTR",
+  topfront: "TTF",
 };
 const PRESETS = [74, 76, 78, 80, 82];
 const BBV_COLOR = "#4682b4"; // BB vertical reference line (steel blue, §9.3)
@@ -138,6 +139,7 @@ function paint(
   publishGhost(render.store, null);
   if (cal && render.snapshot.editor.points.bb)
     drawBBVertical(ctx, cal, opts, labels, render);
+  drawFrameGuides(ctx, cal, opts, labels, render);
   if (render.snapshot.protractor.on && cal && render.snapshot.editor.points.bb)
     drawProtractor(ctx, cal, opts, labels, render);
   if (
@@ -425,6 +427,57 @@ function drawGhostSaddle(
   });
 }
 
+function drawFrameGuides(
+  ctx: CanvasRenderingContext2D,
+  cal: Calibration | null,
+  o: DrawOptions,
+  labels: Label[],
+  render: RenderContext,
+) {
+  if (!cal) return;
+  const p = render.snapshot.editor.points;
+  const line = (a: { x: number; y: number } | null, b: { x: number; y: number } | null, color: string, dash: number[], label: string) => {
+    if (!a || !b) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5 / o.zoom;
+    ctx.setLineDash(dash.map((v) => v / o.zoom));
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
+    labels.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, text: label, color });
+  };
+  line(p.headtube, p.headbottom, "#0f766e", [6, 4], "Head axis");
+  line(p.bb, p.seattop, "#65a30d", [6, 4], "Seat axis");
+  line(p.toprear, p.topfront, "#ea580c", [6, 4], "Top tube");
+  const top = p.headtube, bb = p.bb, seat = p.seattop;
+  if (top && bb && seat) {
+    const seatHeight = (seat.x - bb.x) * cal.up.x + (seat.y - bb.y) * cal.up.y;
+    const topHeight = (top.x - bb.x) * cal.up.x + (top.y - bb.y) * cal.up.y;
+    if (Math.abs(seatHeight) > 1e-8) {
+      const s = topHeight / seatHeight;
+      if (Number.isFinite(s)) {
+        const hit = { x: bb.x + s * (seat.x - bb.x), y: bb.y + s * (seat.y - bb.y) };
+        const delta = (hit.x - top.x) * cal.forward.x + (hit.y - top.y) * cal.forward.y;
+        if (Number.isFinite(delta)) {
+          ctx.save();
+          ctx.strokeStyle = "#84cc16";
+          ctx.lineWidth = 1.5 / o.zoom;
+          ctx.setLineDash([3 / o.zoom, 4 / o.zoom]);
+          ctx.beginPath();
+          ctx.moveTo(top.x, top.y);
+          ctx.lineTo(top.x + cal.forward.x * delta, top.y + cal.forward.y * delta);
+          ctx.stroke();
+          ctx.restore();
+          labels.push({ x: top.x + cal.forward.x * delta / 2, y: top.y + cal.forward.y * delta / 2, text: "Effective TT", color: "#84cc16" });
+        }
+      }
+    }
+  }
+}
+
 function drawMarkers(
   ctx: CanvasRenderingContext2D,
   o: DrawOptions,
@@ -490,16 +543,18 @@ function drawLabels(
   ctx.restore();
 }
 
-// 4x loupe inset, follows the cursor while a step is active.
+// 4x loupe inset, follows the cursor over a photo.
 function drawLoupe(
   ctx: CanvasRenderingContext2D,
   o: DrawOptions,
   render: RenderContext,
 ) {
   if (
-    !render.snapshot.editor.activeStep ||
     !render.runtime.img ||
-    !render.runtime.pointer.inside
+    !render.runtime.pointer.inside ||
+    render.runtime.spaceDown ||
+    render.snapshot.compare.active ||
+    render.snapshot.editor.chartScene
   )
     return;
   var L = o.L;
@@ -509,12 +564,8 @@ function drawLoupe(
   var cx = x0 + size / 2,
     cy = y0 + size / 2;
   var imgPt = {
-    x:
-      (render.runtime.pointer.x - render.runtime.view.x) /
-      render.runtime.view.zoom,
-    y:
-      (render.runtime.pointer.y - render.runtime.view.y) /
-      render.runtime.view.zoom,
+    x: (render.runtime.pointer.x - render.runtime.view.x) / render.runtime.view.zoom,
+    y: (render.runtime.pointer.y - render.runtime.view.y) / render.runtime.view.zoom,
   };
   ctx.save();
   ctx.beginPath();
@@ -528,7 +579,6 @@ function drawLoupe(
   ctx.translate(-imgPt.x, -imgPt.y);
   ctx.drawImage(render.runtime.img, 0, 0);
   ctx.restore();
-  // center crosshair + frame + caption
   ctx.save();
   var ca = 8 * L;
   ctx.strokeStyle = "rgba(255,255,255,0.9)";
@@ -545,7 +595,7 @@ function drawLoupe(
   ctx.fillStyle = "rgba(255,255,255,0.85)";
   ctx.textAlign = "right";
   ctx.textBaseline = "bottom";
-  ctx.fillText(LOUPE_ZOOM + "\u00d7", x0 + size - 3 * L, y0 + size - 3 * L);
+  ctx.fillText(LOUPE_ZOOM + "×", x0 + size - 3 * L, y0 + size - 3 * L);
   ctx.restore();
 }
 
@@ -607,25 +657,48 @@ function drawLegend(
     lines.splice(
       li++,
       0,
-      "handlebar stack " +
+      "bar clamp centre stack " +
         fmt1(sr.stack) +
         " mm    reach " +
         fmt1(sr.reach) +
         " mm",
     );
+  const frame = render.snapshot.measurements.frame;
+  const f = (n: number | null, unit: string) =>
+    n == null ? "\u2014" : fmt1(n) + unit;
+  if (frame.frontCentreMm != null)
+    lines.splice(li++, 0, "front centre " + f(frame.frontCentreMm, " mm"));
+  if (frame.headTubeLengthMm != null || frame.headTubeAngleDeg != null)
+    lines.splice(li++, 0, "head tube " + f(frame.headTubeLengthMm, " mm") + "    angle " + f(frame.headTubeAngleDeg, "\u00b0"));
+  if (frame.effectiveSeatTubeAngleDeg != null)
+    lines.splice(li++, 0, "effective seat angle " + f(frame.effectiveSeatTubeAngleDeg, "\u00b0"));
+  if (frame.effectiveTopTubeMm != null || frame.topTubeAngleDeg != null)
+    lines.splice(li++, 0, "effective top tube " + f(frame.effectiveTopTubeMm, " mm") + "    actual top-tube angle " + f(frame.topTubeAngleDeg, "\u00b0"));
   var fs = Math.max(11, Math.round(o.h * 0.02));
   var lh = fs * 1.35,
     pad = fs * 0.6;
   ctx.save();
-  ctx.font = "600 " + fs + "px " + FONT;
   var maxw = 0,
     i;
+  // Cap the legend to the export width with smaller text on portrait exports.
+  for (i = 0; i < 3 && fs > 8; i++) {
+    ctx.font = "600 " + fs + "px " + FONT;
+    maxw = 0;
+    for (var j = 0; j < lines.length; j++)
+      maxw = Math.max(maxw, ctx.measureText(lines[j]).width);
+    if (maxw + pad * 2 <= o.w - fs * 2) break;
+    fs = Math.max(8, Math.floor(fs * 0.8));
+    lh = fs * 1.35;
+    pad = fs * 0.6;
+  }
+  ctx.font = "600 " + fs + "px " + FONT;
+  maxw = 0;
   for (i = 0; i < lines.length; i++)
     maxw = Math.max(maxw, ctx.measureText(lines[i]).width);
-  var bw = maxw + pad * 2,
+  var bw = Math.min(maxw + pad * 2, o.w - fs * 2),
     bh = lines.length * lh + pad;
   var bx = fs,
-    by = o.h - bh - fs;
+    by = Math.max(fs, o.h - bh - fs);
   ctx.fillStyle = "rgba(255,255,255,0.88)";
   ctx.strokeStyle = "rgba(0,0,0,0.45)";
   ctx.lineWidth = Math.max(1, fs * 0.08);

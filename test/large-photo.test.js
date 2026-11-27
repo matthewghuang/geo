@@ -94,10 +94,9 @@ function pngInfo(buf) {
   return { sigOk, w: buf.length > 24 ? buf.readUInt32BE(16) : 0,
                  h: buf.length > 24 ? buf.readUInt32BE(20) : 0 };
 }
-async function clickXY(page, x, y) {          // place a marker; no move between down/up
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.up();
+async function clickXY(page, x, y, key) {
+  await page.mouse.click(x, y);
+  await page.click('#toolMenu [data-step="' + key + '"]');
 }
 async function canvasRect(page) {
   return page.evaluate(() => {
@@ -218,9 +217,9 @@ async function heapMB(page, cdp) {
     note('canvas CSS ' + rect.w.toFixed(1) + 'x' + rect.h.toFixed(1) +
       ', fit zoom ' + v.zoom.toFixed(5) + ' (image shown at ' +
       (iw * v.zoom).toFixed(0) + 'x' + (ih * v.zoom).toFixed(0) + ' px)');
-    for (const k of ['rear', 'front', 'bb', 'saddle']) {   // auto-advance: rear->front->bb->saddle
+    for (const k of ['rear', 'front', 'bb', 'saddle']) {
       const [fx, fy] = LM[k];
-      await clickXY(page, rect.x + v.x + fx * iw * v.zoom, rect.y + v.y + fy * ih * v.zoom);
+      await clickXY(page, rect.x + v.x + fx * iw * v.zoom, rect.y + v.y + fy * ih * v.zoom, k);
       await page.waitForTimeout(80);
     }
     await page.waitForTimeout(250);
@@ -352,8 +351,9 @@ async function heapMB(page, cdp) {
     const peBefore = pageErrors.length, ceBefore = consoleErrors.length;
     await loadPhoto(page, TINY, 15000);
     const trect = await canvasRect(page);
-    for (const [fx, fy] of [[0.15, 0.25], [0.55, 0.30], [0.35, 0.65], [0.25, 0.85]]) {
-      await clickXY(page, trect.x + trect.w * fx, trect.y + trect.h * fy);
+    for (const [k, fx, fy] of [['rear', 0.15, 0.25], ['front', 0.55, 0.30],
+      ['bb', 0.35, 0.65], ['saddle', 0.25, 0.85]]) {
+      await clickXY(page, trect.x + trect.w * fx, trect.y + trect.h * fy, k);
       await page.waitForTimeout(80);
     }
     await page.waitForTimeout(250);

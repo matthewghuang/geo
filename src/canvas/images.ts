@@ -67,8 +67,9 @@ export function applyPhotoScene(
       scene.calibration.diagonalMm == null
         ? ""
         : String(scene.calibration.diagonalMm);
-    d.editor.activeStep = null;
     d.editor.selected = null;
+    d.menu.tool = false;
+    d.menu.point = null;
     d.warning = result.notice;
   });
   return true;
@@ -103,12 +104,13 @@ export function installBitmap(
     s.editor = {
       ...s.editor,
       points: emptyPoints(),
-      activeStep: "rear",
       selected: null,
       rotationDeg: 0,
       photoName,
       chartScene: null,
     };
+    s.menu.tool = false;
+    s.menu.point = null;
     s.warning = "";
     s.selfCheck = "";
     const tab = s.tabs.find((t) => t.id === id);
@@ -302,6 +304,8 @@ export function rotateScene(store: AppStore, deg: number): void {
   store.update((d) => {
     d.editor.points = points;
     d.editor.rotationDeg = norm180(d.editor.rotationDeg + deg);
+    d.menu.tool = false;
+    d.menu.point = null;
   }, true);
 }
 export function levelScene(store: AppStore): void {
@@ -341,6 +345,8 @@ export function resetRotation(store: AppStore): void {
   store.update((d) => {
     d.editor.points = snap.points;
     d.editor.rotationDeg = norm180(snap.rotationDeg);
+    d.menu.tool = false;
+    d.menu.point = null;
   }, true);
 }
 function sceneOnly(store: AppStore, id: string): void {
@@ -353,7 +359,6 @@ function sceneOnly(store: AppStore, id: string): void {
     s.editor = {
       ...s.editor,
       points: emptyPoints(),
-      activeStep: null,
       selected: null,
       rotationDeg: 0,
       photoName: name,
@@ -399,8 +404,9 @@ export function restoreTab(store: AppStore, id: string): void {
     s.editor.points = emptyPoints();
     s.editor.photoName = "";
     s.editor.rotationDeg = 0;
-    s.editor.activeStep = null;
     s.editor.selected = null;
+    s.menu.tool = false;
+    s.menu.point = null;
     s.warning = "";
     s.selfCheck = "";
   });
@@ -418,7 +424,6 @@ export function restoreTab(store: AppStore, id: string): void {
           diagonalMm: null,
           diagonalRaw: "",
           rotationDeg: 0,
-          activeStep: null,
           selected: null,
           chartScene: scene,
           photoName: tab.name,

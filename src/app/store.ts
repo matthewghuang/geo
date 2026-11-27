@@ -5,6 +5,7 @@ import type {
   Point,
   PointKey,
   Points,
+  PhotoGeometryResults,
   ScaleSource,
   TabRecord,
 } from "../domain/types";
@@ -32,13 +33,13 @@ import {
   currentResults,
   tipResults,
   stackReachResults,
+  photoGeometryResults,
   crossCheckData,
   ghostData,
 } from "../domain/measurements";
 import { installBrowserHooks } from "./browser-hooks";
 export interface EditorState {
   points: Points;
-  activeStep: PointKey | null;
   selected: PointKey | null;
   wheelbaseMm: number;
   wheelbaseRaw: string;
@@ -56,6 +57,7 @@ export interface MeasurementCache {
   tip: ReturnType<typeof tipResults>;
   ht: ReturnType<typeof stackReachResults>;
   bar: ReturnType<typeof stackReachResults>;
+  frame: PhotoGeometryResults;
   cross: ReturnType<typeof crossCheckData>;
   ghost: ReturnType<typeof ghostData>;
 }
@@ -75,6 +77,7 @@ function measurements(editor: EditorState, theta: number): MeasurementCache {
     tip: tipResults(input),
     ht: stackReachResults(input, "headtube"),
     bar: stackReachResults(input, "bar"),
+    frame: photoGeometryResults(input),
     cross: crossCheckData(input),
     ghost: ghostData(input, theta),
   };
@@ -116,6 +119,7 @@ export interface AppSnapshot {
     x: number;
     y: number;
     tool: boolean;
+    point: Point | null;
     renameId: string | null;
     renameValue: string;
   };
@@ -143,7 +147,6 @@ export interface AppCommands {
   setCompareOpacity(value: number): void;
   setTheta(value: number): void;
   setProtractor(on: boolean): void;
-  setActiveStep(key: PointKey | null): void;
   selectPoint(key: PointKey | null): void;
   placePoint(key: PointKey, point: Point): void;
   movePoint(key: PointKey, point: Point): void;
@@ -167,7 +170,6 @@ export interface AppCommands {
   setRenameValue(value: string): void;
   commitRename(): void;
   cancelRename(): void;
-  toggleToolMenu(): void;
 }
 export interface AppStore {
   getSnapshot(): AppSnapshot;
@@ -202,6 +204,10 @@ export function emptyPoints(): Points {
     tip: null,
     headtube: null,
     bar: null,
+    headbottom: null,
+    seattop: null,
+    toprear: null,
+    topfront: null,
   };
 }
 export function calibrationInput(editor: EditorState) {
@@ -256,14 +262,13 @@ function clone(snapshot: AppSnapshot): AppSnapshot {
       values: { ...snapshot.chartForm.values },
     },
     chartDrafts: { ...snapshot.chartDrafts },
-    menu: { ...snapshot.menu },
+    menu: { ...snapshot.menu, point: snapshot.menu.point && { ...snapshot.menu.point } },
     notice: { ...snapshot.notice },
   };
 }
 export function createAppStore(): AppStore {
   const initialEditor: EditorState = {
     points: emptyPoints(),
-    activeStep: "rear",
     selected: null,
     wheelbaseMm: 1000,
     wheelbaseRaw: "1000",
@@ -295,6 +300,7 @@ export function createAppStore(): AppStore {
       x: 0,
       y: 0,
       tool: false,
+      point: null,
       renameId: null,
       renameValue: "",
     },

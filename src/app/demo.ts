@@ -111,14 +111,19 @@ export function runDemo(store: AppStore): void {
       tip: { x: 410, y: 60 },
       headtube: { x: 880, y: 160 },
       bar: { x: 970, y: 90 },
+      headbottom: null,
+      seattop: null,
+      toprear: null,
+      topfront: null,
     };
     draft.editor.wheelbaseMm = 1000;
     draft.editor.wheelbaseRaw = "1000";
     draft.editor.scaleSource = "wheelbase";
     draft.editor.diagonalMm = null;
     draft.editor.diagonalRaw = "";
-    draft.editor.activeStep = null;
     draft.editor.selected = null;
+    draft.menu.tool = false;
+    draft.menu.point = null;
     draft.protractor.on = true;
     draft.protractor.theta = 77.845;
   }, true);

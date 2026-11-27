@@ -4,14 +4,18 @@ export interface StoreProps {
   store: AppStore;
   snapshot: AppSnapshot;
 }
-export const steps: readonly { key: PointKey; id: string; label: string }[] = [
-  { key: "rear", id: "btnRear", label: "Rear axle" },
-  { key: "front", id: "btnFront", label: "Front axle" },
-  { key: "bb", id: "btnBB", label: "Crank spindle" },
-  { key: "saddle", id: "btnSaddle", label: "Saddle 80 mm point" },
-  { key: "tip", id: "btnTip", label: "Saddle tip" },
-  { key: "headtube", id: "btnHeadtube", label: "Head tube" },
-  { key: "bar", id: "btnBar", label: "Handlebar" },
+export const pointOptions: readonly { key: PointKey; label: string }[] = [
+  { key: "rear", label: "Rear axle" },
+  { key: "front", label: "Front axle" },
+  { key: "bb", label: "Crank spindle" },
+  { key: "saddle", label: "Saddle 80 mm point" },
+  { key: "tip", label: "Saddle tip" },
+  { key: "headtube", label: "Head tube top" },
+  { key: "bar", label: "Bar clamp centre" },
+  { key: "headbottom", label: "Head tube bottom" },
+  { key: "seattop", label: "Seat tube top" },
+  { key: "toprear", label: "Top tube rear" },
+  { key: "topfront", label: "Top tube front" },
 ];
 export function isChoosing({ store, snapshot }: StoreProps): boolean {
   const tab = snapshot.tabs.find((tab) => tab.id === snapshot.activeId);

@@ -69,20 +69,22 @@
   #ghostOut{white-space:pre-line;min-height:1.2em}
   #presets{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
   md-filter-chip{--md-filter-chip-selected-container-color:#dbe6ee;--md-filter-chip-selected-label-text-color:#10222e}
-  /* Keep the active marking step visually distinct. */
-  md-filter-chip.step.on{outline:2px solid #2f4858;outline-offset:1px}
   .val{font-weight:600}
   .warn{color:#b00;min-height:1.2em}
   .fail{color:#c62828}
   h3{margin:12px 0 4px}
-  /* ---- §13.3 right-click marking-tool menu (Material tokens) ---- */
+  /* Point placement and bike menus. */
   #toolMenu, #tabMenu{position:absolute;z-index:10;min-width:176px;padding:4px 0;border-radius:10px;
     background:var(--md-sys-color-surface-container);border:1px solid var(--md-sys-color-outline-variant);
     box-shadow:0 3px 10px rgba(0,0,0,.3);color:var(--md-sys-color-on-surface)}
+  #toolMenu{max-height:calc(100% - 8px);overflow-y:auto;box-sizing:border-box}
   #toolMenu .tmi, #tabMenu .tmi{padding:7px 14px;cursor:pointer;white-space:nowrap}
   #toolMenu .tmi:hover, #tabMenu .tmi:hover{background:var(--md-sys-color-secondary-container)}
-  #toolMenu .tmi.on{background:var(--md-sys-color-primary-container);
-    color:var(--md-sys-color-on-primary-container);font-weight:600}
+  #toolMenu button.tmi{display:flex;align-items:center;gap:8px;width:100%;border:0;
+    background:none;color:inherit;font:inherit;text-align:left}
+  #toolMenu .point-check{display:inline-block;width:1em}
+  #toolMenu .tmi:focus-visible{outline:2px solid var(--md-sys-color-primary);outline-offset:-2px;
+    background:var(--md-sys-color-secondary-container)}
   /* #tabMenu drops in the viewport: #tabStrip scrolls horizontally (its
      overflow would clip an absolutely-positioned child), and fixed children
      are not clipped by ancestor overflow. */

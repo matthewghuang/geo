@@ -25,8 +25,8 @@ export function attachSurface(
         ? "grabbing"
         : runtime.spaceDown
           ? "grab"
-          : snapshot.editor.activeStep &&
-              !snapshot.compare.active &&
+          : runtime.img &&
+              runtime.pointer.inside &&
               !snapshot.editor.chartScene
             ? "crosshair"
             : runtime.img || snapshot.compare.active

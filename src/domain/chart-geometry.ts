@@ -114,6 +114,10 @@ export function build(input: unknown): ChartSceneV7 {
           },
     tip: null,
     bar: g.barStackMm! == null ? null : { x: g.barReachMm!, y: -g.barStackMm! },
+    headbottom: null,
+    seattop: null,
+    toprear: null,
+    topfront: null,
   };
   const frame: ChartSceneV7["frame"] = {
     seatTop:

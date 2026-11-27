@@ -10,22 +10,26 @@ Everything runs **entirely in your browser**. There is no server, no upload, no 
 
 For an existing installation, keep the root `index.html` at its original location and build alongside it. It loads the same application bundle and retains the existing browser-storage URL. Moving `dist/` elsewhere or using another browser can use a different storage location; transfer measurements with JSON and the matching original photo rather than assuming storage follows the files.
 
-## The click flow (7 steps — the last three optional)
+## Placing measurement points
 
-1. Load a photo (file picker, or drag-and-drop onto the canvas).
-2. Click **1 · Rear axle** — then click the **center of the rear axle**.
-3. Click **2 · Front axle** — then click the **center of the front axle**.
-4. Click **3 · Crank spindle** — then click the **center of the crank spindle (bottom bracket)**.
-5. Click **4 · Saddle 80 mm point** — then click the point on the saddle where its local width is **80 mm** (the Ronan McLaughlin convention — the same reference point used for all your saddle numbers).
-6. *(Optional)* Click **5 · Saddle tip** — then click the tip (nose) of the saddle to get the standard nose setback and tip height. Everything else works without it; the tip readouts show **—** until it is placed.
-7. *(Optional)* Click **6 · Head tube** — then click the **top center of the head tube** (the frame's stack/reach reference point). The teal `HT` marker and the head-tube stack/reach line appear; without it those readouts show **—**.
-8. *(Optional)* Click **7 · Handlebar** — then click the **handlebar reference point** (bar top center at the stem, or the hoods — it is whatever point you want to measure). The magenta `HB` marker and the handlebar stack/reach line appear; without it those readouts show **—**.
+Load a photo (file picker or drag-and-drop). The crosshair and **4× magnifier** are available immediately on hover; no measurement mode is selected.
 
-The step buttons auto-advance as you go. Click any marker to select and drag it; **arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). **Escape** cancels the active step.
+**Left-click a location, then choose its point type from the popup menu.** Placement uses the original image location, not where you click the menu. All 11 point types are available in any order:
 
-**Hold Space to pan.** Press and hold **Space** and left-drag anywhere on the canvas to pan the photo (the cursor turns into a hand). While Space is held the left button **never places or moves a point** — even with a marking tool active — and the active tool/step chip stays exactly as it was, so marking resumes as soon as you release Space. If the window loses focus while Space is down, the pan mode is dropped automatically — it can never get stuck.
+- **Rear axle** and **Front axle** — axle centres.
+- **Crank spindle** — bottom bracket centre.
+- **Saddle 80 mm point** — where the saddle's local width is 80 mm, the reference for the main saddle measurements.
+- **Saddle tip** — the nose, for tip setback and height.
+- **Head tube top** and **Head tube bottom** — tube endpoint centres.
+- **Bar clamp centre** — handlebar centre inside the stem clamp.
+- **Seat tube top** — defines the effective seat-tube axis with the BB.
+- **Top tube rear** and **Top tube front** — tube endpoints.
 
-**Right-click marking-tool menu.** Right-clicking the canvas opens a small tool menu at the cursor listing all seven marking tools (Rear axle, Front axle, Crank spindle, Saddle 80 mm point, Saddle tip, Head tube, Handlebar), with the currently-active tool highlighted. Picking an item activates that tool exactly like clicking the toolbar chip; the toolbar chips keep working as-is. The menu closes on selection, on **Escape** (which closes *only* the menu — the active tool is left unchanged), or on clicking anywhere else. A right-click never places a marker and never pans the view.
+The first four points provide the main saddle measurements; the others are optional. A **checkmark** means a point is already placed; choosing it again immediately replaces it at the clicked location. The menu closes after placement, and the next click opens a fresh menu. There are no point-selection toolbar buttons or automatic next steps.
+
+Clicking an existing marker opens the same menu; **dragging** it moves it. **Arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). **Escape** or clicking outside dismisses the menu without placing anything. Menu entries also support arrow-key navigation and Enter/Space.
+
+**Hold Space and left-drag to pan** without placing or moving markers; releasing Space or losing window focus ends that override. Scroll the mouse wheel to zoom around the cursor. Right-click also opens the same placement menu.
 
 The two axle points define the horizontal datum, which auto-corrects camera roll: all angles are measured relative to the axle-to-axle line, not the image frame. The sidebar shows the live calibration (`px/mm` and camera roll) so you can sanity-check it.
 
@@ -46,6 +50,12 @@ The optional **head tube** (`HT`, teal) and **handlebar** (`HB`, magenta) marker
 - and, once **both** are placed, `Bar vs head tube: +90.0 reach / +70.0 stack` (signed deltas).
 
 **Definitions — the standard vertical/horizontal convention.** *Stack* = the **vertical distance above the BB** (the projection of BB→point onto the calibrated frame-vertical — the same up vector the drawn `BB vertical` line uses). *Reach* = the **horizontal distance forward of the BB vertical plane** (the same datum as every setback number; signed, negative = below / behind the plane). Both are measured against the calibrated up/forward vectors, so they are rotation- and roll-invariant and work for left- or right-facing photos. **These are NOT the round-5 diagonal convention** — the "Height" readouts for the saddle/tip use the straight-line BB tape distance, while stack/reach are always true vertical/horizontal. The demo fixture's head tube at image (880, 160) reads **stack 540.0 mm · reach 380.0 mm**; the handlebar at (970, 90) reads **stack 610.0 mm · reach 470.0 mm** (BB (500, 700), 1 px = 1 mm). Both markers are optional — everything else works without them and their readouts show **—** until placed; PNG exports add head-tube/handlebar stack+reach rows to the legend when they are placed.
+
+## Frame geometry points and measurements
+
+The optional **Head tube top**, **Head tube bottom**, **Seat tube top**, **Top tube rear**, and **Top tube front** markers add independent frame measurements. With valid calibration and required points, the panel and PNG report front-centre (straight BB-to-front-hub distance), head-tube length and angle, effective seat-tube angle, effective top-tube length and angle. The head angle is the steering-axis angle relative to the axle datum; tube lengths are straight endpoint distances. Effective top-tube length is horizontal distance from head-tube top to the intersection of the BB→seat-top axis at that height. Top-tube angle is signed, positive when rising rear-to-front. All measurements use the calibrated axle datum, including roll correction and either facing direction.
+
+Missing or coincident points, parallel-axis geometry where no unique top-tube intersection exists, and unavailable calibration produce an em dash rather than a guessed value. These optional points are not required for the initial photo workflow. The handlebar reference is specifically the centre of the bar inside the stem clamp.
 
 ## Calibration — scale from the wheelbase or the saddle diagonal
 
@@ -76,8 +86,8 @@ Toggle **Protractor** (needs both axles + BB placed). You get:
 
 ## Export / import
 
-- **PNG** — the photo with all overlays burned in (markers, protractor, BB vertical line, and the ghost saddle when the protractor is on), plus a legend (eSTA, diagonal, setback, height, tip setback/height when the tip is placed, head tube / handlebar stack+reach when those points are placed, wheelbase, px/mm, roll, photo name, date). After **Level image**, the leveled bitmap is baked in. Saved as `<photoName>-esta.png`.
-- **JSON** — the session (schema **version 6**): points (including the optional `tip`, `headtube` and `bar`), the `imageRotationDeg` rotation field, wheelbase, and the computed results (including `tipSetbackMm` / `tipHeightMm` and the v5 `headtubeStackMm` / `headtubeReachMm` / `barStackMm` / `barReachMm`, each `null` when its point is unplaced; `heightMm` / `tipHeightMm` follow the straight-line height convention, so `heightMm` equals `diagonalMm`). Saved as `<photoName>-esta.json`. Imports accept schema versions 1–6.
+- **PNG** — the photo with overlays and legend, including all available photo and frame measurements. The legend grows to fit its rows; frame-only exports do not require a saddle marker.
+- **JSON** — the session (schema **version 6**): optional `headbottom`, `seattop`, `toprear`, and `topfront` points and nullable `frontCentreMm`, `headTubeLengthMm`, `headTubeAngleDeg`, `effectiveSeatTubeAngleDeg`, `effectiveTopTubeMm`, and `topTubeAngleDeg` results are additive; older v6 files import with these points null and results recomputed. Imports accept schema versions 1–6.
 
 **The JSON contains no photo data** (that's why the files stay small). It stores only point coordinates and numbers — the coordinates are **image-relative** and the file carries `imageRotationDeg`, the bitmap's net rotation at export time. On import the points are mapped across the rotation difference between the file and the current display, so they land **on the same physical features** whether or not **Level image** was ever used (same orientation → an exact no-op). **Keep the photo next to its JSON** — to restore a session later, load the photo first, then click **Import** and pick the JSON. The readouts come back identical. The tool warns if the JSON's photo name doesn't match the loaded photo.
 
@@ -112,7 +122,7 @@ Click **Add chart bike** to populate the current tab. The tool draws a labelled,
 
 **Unsaved manual entry stays with its bike while you switch tabs.** Returning to that bike reopens its draft with the entered name, measurements and validation feedback intact, including when you visit Compare or create another bike. Drafts are kept separately for each bike in the current page session; they do not change saved geometry until **Save** succeeds. **Cancel** discards that bike's draft. Save your work before refreshing or closing the page.
 
-**A frame's seat-tube angle is not saddle eSTA.** Frame dimensions alone do not establish saddle or handlebar position. To compare those fit points, optionally enter both the actual BB→saddle 80 mm-point diagonal and saddle eSTA, and/or both handlebar stack and reach. Use the same handlebar reference point on the chart and photo bike. Without those inputs, the corresponding comparison cells stay **—**, not invented fit values. Frame stack/reach exclude the headset, spacers and stem.
+**A frame's seat-tube angle is not saddle eSTA.** Frame dimensions alone do not establish saddle or handlebar position. To compare those fit points, optionally enter both the actual BB→saddle 80 mm-point diagonal and saddle eSTA, and/or handlebar stack and reach measured at the bar centre inside the stem clamp. Without those inputs, the corresponding comparison cells stay **—**, not invented fit values. Frame stack/reach exclude the headset, spacers and stem.
 
 Open **`+ Compare`** to compare chart and photo bikes together. Both use the existing BB alignment, horizontal axle datum and common mm scale. Choose a reference bike for signed deltas; include/exclude bikes as usual. A photo comparison needs its optional **Head tube** marker for a frame stack/reach delta. Photo overlays apply only to bikes with actual photos.
 

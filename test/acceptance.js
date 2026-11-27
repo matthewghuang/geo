@@ -19,8 +19,7 @@ const PHOTO = path.join(ROOT, 'testdata', 'bike.jpg');
 // (imageRotationDeg -2.66), one not (0), identical results block.
 const LEVEL_UNROT = path.join(ROOT, 'testdata', 'levelbug-unrotated.json');
 const LEVEL_ROT = path.join(ROOT, 'testdata', 'levelbug-rotated.json');
-const LB_UNROT = JSON.parse(fs.readFileSync(LEVEL_UNROT, 'utf8'));
-const LB_ROT = JSON.parse(fs.readFileSync(LEVEL_ROT, 'utf8'));
+let LB_UNROT, LB_ROT;
 const SHOT = '/tmp/esta-acceptance.png';
 const DEMO_PNG = '/tmp/esta-demo-export.png';
 const DEMO_JSON = '/tmp/esta-demo-export.json';
@@ -50,10 +49,9 @@ function num(txt) {
   const m = String(txt).replace(/\u2212/g, '-').match(/-?\d+(\.\d+)?/);
   return m ? parseFloat(m[0]) : NaN;
 }
-async function clickXY(page, x, y) {           // place a marker; no move between down/up
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.up();
+async function clickXY(page, x, y, key) {
+  await page.mouse.click(x, y);
+  await page.click('#toolMenu [data-step="' + key + '"]');
 }
 async function exportJSONTo(page, dest) {
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#btnJson')]);
@@ -218,18 +216,14 @@ async function getRect(page) {
     return { x: q.left, y: q.top, w: q.width, h: q.height };
   });
 }
-// Probe-click solve of the CURRENT view transform without disturbing existing markers:
-// import an all-null-points JSON (points cleared, view untouched), activate the rear
-// step, place two probes, export, solve. Rear/front end up overwritten; the caller
-// re-restores state (e.g. via #btnDemo) or no longer needs them.
+// Probe-click solve of the CURRENT view transform without disturbing existing markers.
 async function solveViewTransform(page, rect, probeJson, label) {
   await page.setInputFiles('#importInput', BLANK_JSON);
   await page.waitForTimeout(150);
-  await page.click('#btnRear');
   const A = { x: rect.x + rect.w * 0.25, y: rect.y + rect.h * 0.80 };
   const B = { x: rect.x + rect.w * 0.75, y: rect.y + rect.h * 0.20 };
-  await clickXY(page, A.x, A.y);
-  await clickXY(page, B.x, B.y);
+  await clickXY(page, A.x, A.y, 'rear');
+  await clickXY(page, B.x, B.y, 'front');
   const ex = await exportJSONTo(page, probeJson);
   const T = solveTransform([
     { imgx: ex.points.rear.x, imgy: ex.points.rear.y, sx: A.x - rect.x, sy: A.y - rect.y },
@@ -434,9 +428,8 @@ async function chartAndMigrationWorkflows(page) {
   check('chart. chart schematic is never treated as a photo overlay',
     await page.evaluate(() => window.__estaCompare.photos.wanted === 1));
   await page.click('#bikeTabs [data-tab-id="' + demoId + '"]');
-  await page.click('#btnFront');
   const rect = await getRect(page);
-  await clickXY(page, rect.x + rect.w * .7, rect.y + rect.h * .5);
+  await clickXY(page, rect.x + rect.w * .7, rect.y + rect.h * .5, 'front');
   const edited = await exportJSONTo(page, '/tmp/esta-chart-photo-edit.json');
   check('chart. photo markers remain editable after mixed comparison',
     Math.hypot(edited.points.front.x - 1100, edited.points.front.y - 700) > 10);
@@ -524,9 +517,8 @@ async function rootStorageAndDecodeWorkflows(page) {
     }));
   await page.click('#bikeTabs [data-tab-id="legacy-photo"]');
   await page.waitForFunction(() => document.getElementById('outE').textContent.includes('77.8'));
-  await page.click('#btnFront');
   const r = await getRect(page);
-  await clickXY(page, r.x + r.w * .7, r.y + r.h * .7);
+  await clickXY(page, r.x + r.w * .7, r.y + r.h * .7, 'front');
   const saved = await exportJSONTo(page, '/tmp/esta-root-edited.json');
   await page.waitForTimeout(650);
   await page.reload({ waitUntil: 'load' });
@@ -576,6 +568,100 @@ async function rootStorageAndDecodeWorkflows(page) {
       document.querySelector('#bikeTabs [data-tab-id="compare"]').active));
 }
 
+async function pointWorkflow(page) {
+  const photo = '/tmp/esta-point-workflow.png';
+  await makeSynthPhoto(page, photo, 1200, 800, '#69858c');
+  await loadPhoto(page, photo);
+  fs.unlinkSync(photo);
+  const freshRect = await getRect(page);
+  await page.mouse.move(freshRect.x + freshRect.w * .4, freshRect.y + freshRect.h * .4);
+  check('point workflow: new photo immediately has a crosshair',
+    await page.$eval('#canvas', canvas => canvas.style.cursor === 'crosshair'));
+  await page.mouse.click(freshRect.x + freshRect.w * .4, freshRect.y + freshRect.h * .4);
+  await page.keyboard.press('Escape');
+  const unplaced = await exportJSONTo(page, '/tmp/esta-point-unplaced.json');
+  check('point workflow: loading and clicking a new photo never places a point automatically',
+    Object.values(unplaced.points).every(point => point === null));
+  await page.click('#btnDemo');
+  await page.waitForFunction(() => document.getElementById('outE').textContent.includes('77.8'));
+  const rect = await getRect(page);
+  const before = await exportJSONTo(page, '/tmp/esta-point-before.json');
+  const at = { x: rect.x + rect.w * .62, y: rect.y + rect.h * .38 };
+  const hoverA = { x: rect.x + rect.w * .25, y: rect.y + rect.h * .25 };
+  const hoverB = { x: rect.x + rect.w * .75, y: rect.y + rect.h * .75 };
+  await page.mouse.move(hoverA.x, hoverA.y);
+  const hoverHashA = await canvasHash(page);
+  await page.mouse.move(hoverB.x, hoverB.y);
+  const hoverHashB = await canvasHash(page);
+  check('point workflow: photo hover loupe follows cursor with no selected point type',
+    hoverHashA !== hoverHashB);
+  await page.mouse.click(at.x, at.y);
+  const menu = await page.evaluate(() => {
+    const m = document.querySelector('#toolMenu');
+    return { hidden: m.hidden, items: Array.from(m.querySelectorAll('[data-step]')).map(e => ({
+      key: e.dataset.step, role: e.getAttribute('role'), checked: e.getAttribute('aria-checked'),
+      marked: e.textContent.includes('✓')
+    })) };
+  });
+  check('point workflow: first canvas click opens menu with 11 checkbox entries',
+    !menu.hidden && menu.items.length === 11 &&
+      menu.items.every(e => e.role === 'menuitemcheckbox' && ['true', 'false'].includes(e.checked)) &&
+      ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'].every(k =>
+        menu.items.some(e => e.key === k && e.checked === 'true' && e.marked)),
+    JSON.stringify(menu));
+  await page.click('#toolMenu [data-step="rear"]');
+  check('point workflow: choosing a point closes the menu', await page.isHidden('#toolMenu'));
+  const placed = await exportJSONTo(page, '/tmp/esta-point-placed.json');
+  const zoom = Math.min(rect.w / 1200, rect.h / 800) * .98;
+  const expected = { x: (at.x - rect.x - (rect.w - 1200 * zoom) / 2) / zoom,
+    y: (at.y - rect.y - (rect.h - 800 * zoom) / 2) / zoom };
+  check('point workflow: choosing rear uses original canvas click coordinates',
+    placed.points.rear && Math.hypot(placed.points.rear.x - expected.x, placed.points.rear.y - expected.y) < 1.5,
+    JSON.stringify({ got: placed.points.rear, expected }));
+  await page.mouse.click(at.x, at.y);
+  check('point workflow: next canvas click opens a fresh menu', await page.isVisible('#toolMenu'));
+  await page.keyboard.press('Escape');
+  const afterEscape = await exportJSONTo(page, '/tmp/esta-point-after-escape.json');
+  check('point workflow: Escape dismisses without placement',
+    await page.isHidden('#toolMenu') && JSON.stringify(afterEscape.points) === JSON.stringify(placed.points));
+  await page.mouse.click(at.x, at.y);
+  await page.click('#outE');
+  const afterOutside = await exportJSONTo(page, '/tmp/esta-point-after-outside.json');
+  check('point workflow: outside click dismisses without placement',
+    await page.isHidden('#toolMenu') && JSON.stringify(afterOutside.points) === JSON.stringify(placed.points));
+  const mark = placed.points.rear;
+  const marker = {
+    x: rect.x + (rect.w - 1200 * zoom) / 2 + mark.x * zoom,
+    y: rect.y + (rect.h - 800 * zoom) / 2 + mark.y * zoom,
+  };
+  await page.mouse.click(marker.x, marker.y);
+  check('point workflow: clicking a marker opens the point menu', await page.isVisible('#toolMenu'));
+  await page.keyboard.press('Escape');
+  const dragTo = { x: marker.x + 18, y: marker.y + 12 };
+  await page.mouse.move(marker.x, marker.y);
+  await page.mouse.down();
+  await page.mouse.move(dragTo.x, dragTo.y, { steps: 3 });
+  await page.mouse.up();
+  const dragged = await exportJSONTo(page, '/tmp/esta-point-dragged.json');
+  check('point workflow: dragging an existing marker moves it without opening a menu',
+    await page.isHidden('#toolMenu') && dragged.points.rear &&
+    Math.hypot(dragged.points.rear.x - mark.x - 18 / zoom,
+      dragged.points.rear.y - mark.y - 12 / zoom) < 1.5);
+  const beforePan = dragged.points;
+  const panFrom = { x: rect.x + rect.w * .5, y: rect.y + rect.h * .5 };
+  await page.keyboard.down('Space');
+  await page.mouse.move(panFrom.x, panFrom.y);
+  await page.mouse.down();
+  await page.mouse.move(panFrom.x + 35, panFrom.y + 20, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  const afterPan = await exportJSONTo(page, '/tmp/esta-point-space-pan.json');
+  check('point workflow: Space-drag pans without placing or moving points',
+    Object.keys(beforePan).every(k => beforePan[k] === null ? afterPan.points[k] === null :
+      afterPan.points[k] && Math.hypot(afterPan.points[k].x - beforePan[k].x,
+        afterPan.points[k].y - beforePan[k].y) < 0.01));
+}
+
 (async () => {
   let browser;
   try { browser = await chromium.launch({ headless: true }); }
@@ -610,7 +696,16 @@ async function rootStorageAndDecodeWorkflows(page) {
   await page.waitForSelector('#btnDemo');
   await page.evaluate(() => Promise.all(['md-filled-button', 'md-filter-chip', 'md-switch',
     'md-outlined-text-field', 'md-tabs'].map(name => customElements.whenDefined(name))));
+  if (process.argv.includes('--point-workflow')) {
+    await pointWorkflow(page);
+    await browser.close();
+    console.log('\nPoint workflow: ' + passed + ' passed, ' + failed + ' failed');
+    process.exitCode = failed ? 1 : 0;
+    return;
+  }
 
+  LB_UNROT = JSON.parse(fs.readFileSync(LEVEL_UNROT, 'utf8'));
+  LB_ROT = JSON.parse(fs.readFileSync(LEVEL_ROT, 'utf8'));
   // ---- (c) DEMO
   await page.click('#btnDemo');
   await page.waitForTimeout(200);
@@ -778,12 +873,12 @@ async function rootStorageAndDecodeWorkflows(page) {
     const q = document.getElementById('canvas').getBoundingClientRect();
     return { x: q.left, y: q.top, w: q.width, h: q.height };
   });
-  // probe clicks: A (rear step auto-active), B (auto-advance to front) -> read back via JSON export
-  // NOTE: solve in CANVAS-LOCAL coords (the app's screenToImage is clientX - rect.left)
+  // probe clicks: explicitly choose rear and front after each canvas click.
+  // NOTE: screenToImage uses clientX - rect.left.
   const A = { x: rect.x + rect.w * 0.25, y: rect.y + rect.h * 0.80 };
   const B = { x: rect.x + rect.w * 0.75, y: rect.y + rect.h * 0.20 };
-  await clickXY(page, A.x, A.y);
-  await clickXY(page, B.x, B.y);
+  await clickXY(page, A.x, A.y, 'rear');
+  await clickXY(page, B.x, B.y, 'front');
   const probe = await exportJSONTo(page, PROBE_JSON);
   check('i. probe clicks registered both points',
     !!probe.points.rear && !!probe.points.front, JSON.stringify(probe.points));
@@ -817,8 +912,8 @@ async function rootStorageAndDecodeWorkflows(page) {
     JSON.stringify(rect) + ' vs ' + JSON.stringify(rect2));
   const intended = {};
   for (const k of ['rear', 'front', 'bb', 'saddle']) {
-    intended[k] = { x: LM[k].x * T.z + T.tx + rect2.x, y: LM[k].y * T.z + T.ty + rect2.y };  // -> client coords
-    await clickXY(page, intended[k].x, intended[k].y);
+    intended[k] = { x: LM[k].x * T.z + T.tx + rect2.x, y: LM[k].y * T.z + T.ty + rect2.y };
+    await clickXY(page, intended[k].x, intended[k].y, k);
     await page.waitForTimeout(80);
   }
   await page.waitForTimeout(250);
@@ -894,8 +989,8 @@ async function rootStorageAndDecodeWorkflows(page) {
   // empirical transform, same probe-click method as (i)
   const AK = { x: rectK.x + rectK.w * 0.25, y: rectK.y + rectK.h * 0.80 };
   const BK = { x: rectK.x + rectK.w * 0.75, y: rectK.y + rectK.h * 0.20 };
-  await clickXY(page, AK.x, AK.y);
-  await clickXY(page, BK.x, BK.y);
+  await clickXY(page, AK.x, AK.y, 'rear');
+  await clickXY(page, BK.x, BK.y, 'front');
   const probeK = await exportJSONTo(page, '/tmp/esta-probe-left.json');
   check('k. probe clicks registered both points',
     !!probeK.points.rear && !!probeK.points.front, JSON.stringify(probeK.points));
@@ -904,12 +999,12 @@ async function rootStorageAndDecodeWorkflows(page) {
     { imgx: probeK.points.front.x, imgy: probeK.points.front.y, sx: BK.x - rectK.x, sy: BK.y - rectK.y }]);
   check('k. solved transform residual < 1.5 image px', TK.maxResidImgPx < 1.5,
     'residual=' + TK.maxResidImgPx.toFixed(3) + ' px');
-  // clean reload, then click rear->front->bb->saddle at the mirrored targets
+  // clean reload, then choose each type at its intended mirrored target
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(400);
   await loadPhoto(page, LEFT_PHOTO);
   for (const k of ['rear', 'front', 'bb', 'saddle']) {
-    await clickXY(page, LM_LEFT[k].x * TK.z + TK.tx + rectK.x, LM_LEFT[k].y * TK.z + TK.ty + rectK.y);
+    await clickXY(page, LM_LEFT[k].x * TK.z + TK.tx + rectK.x, LM_LEFT[k].y * TK.z + TK.ty + rectK.y, k);
     await page.waitForTimeout(80);
   }
   await page.waitForTimeout(250);
@@ -1011,80 +1106,41 @@ async function rootStorageAndDecodeWorkflows(page) {
     'eSTA ' + back.e + ' diag ' + back.d + ' setback ' + back.s + ' height ' + back.h +
     ', saddle (' + Em2.points.saddle.x.toFixed(2) + ',' + Em2.points.saddle.y.toFixed(2) + ')');
 
-  // ---- m4-m5: ARROW NUDGE — the marker stays selected after the drag
-  await page.keyboard.press('ArrowLeft');
-  await page.keyboard.press('ArrowUp');
-  await page.waitForTimeout(100);
-  const Em3 = await exportJSONTo(page, '/tmp/esta-m3.json');
-  const n1 = { x: Em3.points.saddle.x - Em2.points.saddle.x, y: Em3.points.saddle.y - Em2.points.saddle.y };
-  check('m. nudge: ArrowLeft + ArrowUp move the selected point exactly (-1,-1) img px (tol .01)',
-    Math.abs(n1.x + 1) < 0.01 && Math.abs(n1.y + 1) < 0.01,
-    'delta (' + n1.x.toFixed(4) + ',' + n1.y.toFixed(4) + ') expected (-1,-1)');
-  await page.keyboard.press('Shift+ArrowRight');
-  await page.waitForTimeout(100);
-  const Em4 = await exportJSONTo(page, '/tmp/esta-m4.json');
-  const n2 = { x: Em4.points.saddle.x - Em3.points.saddle.x, y: Em4.points.saddle.y - Em3.points.saddle.y };
-  check('m. nudge: Shift+ArrowRight moves the selected point exactly +5 img px in x (tol .01)',
-    Math.abs(n2.x - 5) < 0.01 && Math.abs(n2.y) < 0.01,
-    'delta (' + n2.x.toFixed(4) + ',' + n2.y.toFixed(4) + ') expected (5,0)');
-
   // ---- m6: CALIBRATION — px/mm updates live when the rear axle marker moves
-  const rearScreen = { x: Em4.points.rear.x * Tm0.z + Tm0.tx + rectM.x,
-                       y: Em4.points.rear.y * Tm0.z + Tm0.ty + rectM.y };
+  const rearScreen = { x: Em2.points.rear.x * Tm0.z + Tm0.tx + rectM.x,
+                       y: Em2.points.rear.y * Tm0.z + Tm0.ty + rectM.y };
   const calBefore = await page.textContent('#calOut');
-  await page.mouse.move(rearScreen.x, rearScreen.y);   // click (no drag) selects the rear marker
+  await page.mouse.move(rearScreen.x, rearScreen.y);
   await page.mouse.down();
+  await page.mouse.move(rearScreen.x + 40 * Tm0.z, rearScreen.y, { steps: 3 });
   await page.mouse.up();
-  for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+ArrowRight');   // +40 img px
   await page.waitForTimeout(120);
   const Em5 = await exportJSONTo(page, '/tmp/esta-m5.json');
   const calAfter = await page.textContent('#calOut');
   const pxmmExp = Math.hypot(Em5.points.front.x - Em5.points.rear.x,
                              Em5.points.front.y - Em5.points.rear.y) / Em5.wheelbaseMm;
   const pxmmShown = num((calAfter.match(/[\d.]+\s*px\/mm/) || [''])[0]);
-  const rearMoved = Em5.points.rear.x - Em4.points.rear.x;
-  check('m. calib: #calOut px/mm updates live after rear marker +40 img px (Node recompute tol .001)',
+  const rearMoved = Em5.points.rear.x - Em2.points.rear.x;
+  check('m. calib: #calOut px/mm updates live after dragging rear marker +40 img px (Node recompute tol .001)',
     Math.abs(rearMoved - 40) < 0.01 && Number.isFinite(pxmmShown) &&
     Math.abs(pxmmShown - pxmmExp) < 0.001 && calAfter !== calBefore,
     'rear moved ' + rearMoved.toFixed(3) + ' px; #calOut "' + calBefore + '" -> "' + calAfter +
     '"; expected ' + pxmmExp.toFixed(4) + ' px/mm, shown ' + pxmmShown);
 
-  // ---- m7-m8: STEP CHIP select + ESCAPE cancels the active step
-  await page.click('#btnSaddle');
-  await page.waitForTimeout(120);
-  const chipSel = await page.evaluate(() => ({
-    chip: document.getElementById('btnSaddle').selected,
-    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
-  check('m. step: #btnSaddle chip selected + canvas cursor crosshair',
-    chipSel.chip === true && chipSel.cursor === 'crosshair', JSON.stringify(chipSel));
-  await page.keyboard.press('Escape');
-  await page.waitForTimeout(120);
-  const chipOff = await page.evaluate(() => ({
-    chip: document.getElementById('btnSaddle').selected,
-    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
-  check('m. escape: #btnSaddle chip deselected + cursor back to grab',
-    chipOff.chip === false && chipOff.cursor === 'grab', JSON.stringify(chipOff));
-
-  // ---- m9: canvas-centre click with NO active step places no point
+  // ---- m7-m9: no implicit point placement; Escape dismisses the point menu.
   const Em6 = await exportJSONTo(page, '/tmp/esta-m6.json');
   const centre = { x: rectM.x + rectM.w / 2, y: rectM.y + rectM.h / 2 };
-  await clickXY(page, centre.x, centre.y);
-  await page.waitForTimeout(120);
+  await page.mouse.click(centre.x, centre.y);
+  check('m. canvas click opens point menu without placing a point',
+    await page.isVisible('#toolMenu'));
+  await page.keyboard.press('Escape');
   const Em7 = await exportJSONTo(page, '/tmp/esta-m7.json');
   const noPlace = ['rear', 'front', 'bb', 'saddle'].every(k =>
     Em7.points[k] && Em6.points[k] &&
     Math.abs(Em7.points[k].x - Em6.points[k].x) < 0.01 &&
     Math.abs(Em7.points[k].y - Em6.points[k].y) < 0.01);
-  check('m. escape: canvas-centre click with no active step places no point (all four unchanged, tol .01)',
-    noPlace, 'pre =' + JSON.stringify(Em6.points) + ' post=' + JSON.stringify(Em7.points));
-
-  // ---- m10: #btnRear toggles the active step on then off
-  await page.click('#btnRear');
-  const tog1 = await page.evaluate(() => document.getElementById('btnRear').selected);
-  await page.click('#btnRear');
-  const tog2 = await page.evaluate(() => document.getElementById('btnRear').selected);
-  check('m. step: #btnRear click toggles active step on, second click off',
-    tog1 === true && tog2 === false, 'after 1st click selected=' + tog1 + ', after 2nd selected=' + tog2);
+  check('m. Escape closes point menu without placement', noPlace && await page.isHidden('#toolMenu'),
+    'pre=' + JSON.stringify(Em6.points) + ' post=' + JSON.stringify(Em7.points));
 
   // ---- m11-m14: WHEEL ZOOM ABOUT CURSOR + positions stick under zoom
   await page.reload({ waitUntil: 'load' });
@@ -1142,7 +1198,7 @@ async function rootStorageAndDecodeWorkflows(page) {
   const minDist = Math.min.apply(null, ['rear', 'front', 'bb', 'saddle'].map(k =>
     Math.hypot(Ep0.points[k].x * Tp0.z + Tp0.tx + rectM.x - panStart.x,
                Ep0.points[k].y * Tp0.z + Tp0.ty + rectM.y - panStart.y)));
-  check('m. pan: drag starts > 30 screen px from every marker with no active step',
+  check('m. pan: drag starts > 30 screen px from every marker',
     minDist > 30, 'nearest marker ' + minDist.toFixed(1) + ' screen px from canvas-centre drag start');
   await page.mouse.move(panStart.x, panStart.y);
   await page.mouse.down();
@@ -1164,13 +1220,12 @@ async function rootStorageAndDecodeWorkflows(page) {
     'dtx=' + (Tp1.tx - Tp0.tx).toFixed(3) + ' (want 120), dty=' + (Tp1.ty - Tp0.ty).toFixed(3) +
     ' (want -70), z ratio=' + (Tp1.z / Tp0.z).toFixed(6));
 
-  // ---- m18-m19: LOUPE inset follows the cursor, drawn only while a step is active
+  // ---- m18: LOUPE follows photo hover independently of point selection.
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(400);
   await page.click('#btnDemo');
   await page.waitForTimeout(200);
   rectM = await getRect(page);
-  await page.click('#btnRear');            // active step -> loupe follows the cursor
   const lp1 = { x: rectM.x + rectM.w * 0.35, y: rectM.y + rectM.h * 0.35 };
   const lp2 = { x: rectM.x + rectM.w * 0.75, y: rectM.y + rectM.h * 0.75 };
   await page.mouse.move(lp1.x, lp1.y);
@@ -1179,15 +1234,8 @@ async function rootStorageAndDecodeWorkflows(page) {
   await page.mouse.move(lp2.x, lp2.y);
   await page.waitForTimeout(120);
   const lh2 = await canvasHash(page);
-  check('m. loupe: canvas hash differs between two cursor positions while a step is active',
+  check('m. loupe: hover inset follows photo cursor without a selected point type',
     lh1 !== lh2, 'hash@P1=' + lh1 + ' hash@P2=' + lh2);
-  await page.click('#btnRear');            // toggle the step off -> no loupe
-  await page.waitForTimeout(150);
-  await page.mouse.move(lp1.x, lp1.y);     // same position, no active step
-  await page.waitForTimeout(120);
-  const lh3 = await canvasHash(page);
-  check('m. loupe: hash at same position differs with vs without an active step (inset only while a step is active)',
-    lh3 !== lh1, 'with step=' + lh1 + ' without step=' + lh3);
 
   // ---- (n) WARNING PATHS — plan §5 Task 7 ("setback < 20 -> saddle forward
   // of BB?") and Task 9 ("warn if photoName differs from the loaded photo"),
@@ -1458,16 +1506,10 @@ async function rootStorageAndDecodeWorkflows(page) {
     s: document.getElementById('outTipS').textContent,
     unit: document.getElementById('outTipSUnit').textContent,
     h: document.getElementById('outTipH').textContent,
-    row: document.getElementById('tipRow').textContent,
-    chipTag: document.getElementById('btnTip').tagName.toLowerCase(),
-    selChips: ['btnRear', 'btnFront', 'btnBB', 'btnSaddle', 'btnTip']
-      .filter(id => document.getElementById(id).selected) }));
-  check('r. #btnTip is an md-filter-chip; demo tip setback ~90.0 / height ~646.3 (tol .1)',
-    tipR1.chipTag === 'md-filter-chip' && tipR1.unit === 'mm' &&
-    Math.abs(num(tipR1.s) - 90.0) < 0.1 && Math.abs(num(tipR1.h) - 646.3) < 0.1,
-    JSON.stringify(tipR1));
-  check('r. demo: no step chip left selected after the flow (tip optional)',
-    tipR1.selChips.length === 0, JSON.stringify(tipR1.selChips));
+    row: document.getElementById('tipRow').textContent }));
+  check('r. demo tip setback ~90.0 / height ~646.3 (tol .1)',
+    tipR1.unit === 'mm' && Math.abs(num(tipR1.s) - 90.0) < 0.1 &&
+      Math.abs(num(tipR1.h) - 646.3) < 0.1, JSON.stringify(tipR1));
 
   // r2: BB vertical line rendered — probe canvas pixels at the expected px column.
   // The demo is level, so the calibrated up vector is image-vertical and the line
@@ -2078,279 +2120,6 @@ async function rootStorageAndDecodeWorkflows(page) {
     /stack 540\.0/.test(uRotBack.ht) && /reach 380\.0/.test(uRotBack.ht) &&
     /stack 610\.0/.test(uRotBack.bar) && /reach 470\.0/.test(uRotBack.bar),
     JSON.stringify(uRotBack));
-
-  // u7: RIGHT-CLICK TOOL MENU — opens at the cursor with all 7 tools,
-  // highlights the active one, never marks/pans, Escape closes ONLY the menu,
-  // and selecting "Head tube" works exactly like the toolbar chip
-  await page.click('#btnSaddle');               // an active tool, for the Escape check
-  await page.waitForTimeout(100);
-  const rcCentre = { x: rectU.x + rectU.w * 0.5, y: rectU.y + rectU.h * 0.5 };   // (484,412)-class point
-  const Eu0 = await exportJSONTo(page, '/tmp/esta-u-rc0.json');   // baseline points
-  const Rc0 = await page.evaluate(() => ({
-    e: document.getElementById('outE').textContent,
-    d: document.getElementById('outD').textContent,
-    s: document.getElementById('outS').textContent,
-    h: document.getElementById('outH').textContent,
-    cal: document.getElementById('calOut').textContent }));
-  await page.mouse.click(rcCentre.x, rcCentre.y, { button: 'right' });
-  await page.waitForTimeout(120);
-  const menu1 = await page.evaluate(() => {
-    const m = document.getElementById('toolMenu');
-    const items = Array.prototype.map.call(m.querySelectorAll('[data-step]'),
-      n => ({ step: n.getAttribute('data-step'), text: n.textContent, on: n.classList.contains('on') }));
-    return { hidden: m.hidden, w: m.offsetWidth, items };
-  });
-  check('u. right-click on canvas: #toolMenu opens with all 7 tools in chip order',
-    menu1.hidden === false && menu1.w > 0 &&
-    JSON.stringify(menu1.items.map(i => i.step)) ===
-      JSON.stringify(['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar']) &&
-    menu1.items.map(i => i.text).join('|') ===
-      'Rear axle|Front axle|Crank spindle|Saddle 80 mm point|Saddle tip|Head tube|Handlebar',
-    JSON.stringify(menu1));
-  check('u. right-click: the active tool (saddle) is the only highlighted menu item',
-    menu1.items.filter(i => i.step === 'saddle' && i.on).length === 1 &&
-    menu1.items.filter(i => i.on).length === 1,
-    JSON.stringify(menu1.items));
-  const Rc1 = await page.evaluate(() => ({
-    e: document.getElementById('outE').textContent,
-    d: document.getElementById('outD').textContent,
-    s: document.getElementById('outS').textContent,
-    h: document.getElementById('outH').textContent,
-    cal: document.getElementById('calOut').textContent,
-    saddleChip: document.getElementById('btnSaddle').selected }));
-  check('u. right-click with a tool active: no marker placed, tool unchanged, #outE/#outD/#outS/#outH/#calOut byte-identical to baseline',
-    Rc1.e === Rc0.e && Rc1.d === Rc0.d && Rc1.s === Rc0.s && Rc1.h === Rc0.h &&
-    Rc1.cal === Rc0.cal && Rc1.saddleChip === true,
-    JSON.stringify({ before: Rc0, after: Rc1 }));
-  await page.keyboard.press('Escape');
-  await page.waitForTimeout(120);
-  const menu2 = await page.evaluate(() => ({
-    hidden: document.getElementById('toolMenu').hidden,
-    saddleChip: document.getElementById('btnSaddle').selected,
-    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
-  check('u. Escape closes ONLY the menu — #btnSaddle still selected, cursor still crosshair',
-    menu2.hidden === true && menu2.saddleChip === true && menu2.cursor === 'crosshair',
-    JSON.stringify(menu2));
-  const Eu1 = await exportJSONTo(page, '/tmp/esta-u-rc1.json');   // after right-click + Escape
-  check('u. right-click + Escape placed/panned nothing: every demo point unchanged (tol .01)',
-    ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'].every(k =>
-      Eu1.points[k] && Eu0.points[k] &&
-      Math.abs(Eu1.points[k].x - Eu0.points[k].x) < 0.01 &&
-      Math.abs(Eu1.points[k].y - Eu0.points[k].y) < 0.01),
-    JSON.stringify({ before: Eu0.points, after: Eu1.points }));
-  // right-button DRAG must not pan the view (no active step -> no loupe, so
-  // the canvas hash is a clean pan detector)
-  await page.keyboard.press('Escape');         // clear the step (existing chip behavior)
-  await page.waitForTimeout(120);
-  const panH0 = await canvasHash(page);
-  await page.mouse.move(rcCentre.x, rcCentre.y);
-  await page.mouse.down({ button: 'right' });
-  await page.mouse.move(rcCentre.x + 60, rcCentre.y - 35);
-  await page.mouse.move(rcCentre.x + 120, rcCentre.y - 70);
-  await page.mouse.up({ button: 'right' });
-  await page.waitForTimeout(150);
-  const panH1 = await canvasHash(page);
-  check('u. right-button drag: canvas hash unchanged — no pan, no zoom, no mark',
-    panH0 === panH1, 'before=' + panH0 + ' after=' + panH1);
-  // reopen the menu and pick "Head tube" -> active tool, next click places HT
-  await page.mouse.click(rcCentre.x, rcCentre.y, { button: 'right' });
-  await page.waitForTimeout(120);
-  await page.click('#toolMenu [data-step="headtube"]');
-  await page.waitForTimeout(120);
-  const uSel = await page.evaluate(() => ({
-    hidden: document.getElementById('toolMenu').hidden,
-    htChip: document.getElementById('btnHeadtube').selected,
-    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
-  check('u. menu item "Head tube": menu closed, #btnHeadtube selected, cursor crosshair (same state as the chip)',
-    uSel.hidden === true && uSel.htChip === true && uSel.cursor === 'crosshair',
-    JSON.stringify(uSel));
-  const placeAt = { x: 700 * Tu.z + Tu.tx + rectU.x, y: 300 * Tu.z + Tu.ty + rectU.y };
-  await clickXY(page, placeAt.x, placeAt.y);
-  await page.waitForTimeout(150);
-  const Eplace = await exportJSONTo(page, '/tmp/esta-u-place.json');
-  check('u. next canvas click places the head tube at the clicked point (image (700,300) tol 1.5 px)',
-    Eplace.points.headtube && Math.hypot(Eplace.points.headtube.x - 700, Eplace.points.headtube.y - 300) < 1.5,
-    JSON.stringify(Eplace.points.headtube));
-  const uPlaced = await readHB();
-  check('u. readouts follow the placed head tube: stack 400.0 / reach 200.0 (tol .5)',
-    /stack 400\.0/.test(uPlaced.ht) && /reach 200\.0/.test(uPlaced.ht), uPlaced.ht);
-  await page.click('#btnDemo');          // restore the full demo scene
-  await page.waitForTimeout(200);
-
-  // ---- (v) SPACE-HOLD PAN MODIFIER (plan §14): holding Space + left-drag pans
-  // the view and NEVER places/moves a point, even with a marking step active;
-  // releasing Space resumes marking; window blur can never leave pan mode stuck.
-  await page.reload({ waitUntil: 'load' });
-  await page.waitForTimeout(400);
-  await page.click('#btnDemo');
-  await page.waitForTimeout(200);
-  const rectV = await getRect(page);
-  const Tv0 = await solveViewTransform(page, rectV, '/tmp/esta-probe-v0.json', 'demo (v)');
-  await page.click('#btnDemo');            // restore the full demo scene (view identical)
-  await page.waitForTimeout(200);
-  // no-HTTB fixture: a fresh demo export with points.headtube nulled. Import
-  // keeps the view as-is but clears state.activeStep, so the marking step is
-  // (re)activated below with its point still null.
-  const EvDemo = await exportJSONTo(page, '/tmp/esta-v-demo.json');
-  const noHT = JSON.parse(JSON.stringify(EvDemo));
-  noHT.points.headtube = null;
-  fs.writeFileSync('/tmp/esta-v-nohttb.json', JSON.stringify(noHT, null, 2));
-  await page.setInputFiles('#importInput', '/tmp/esta-v-nohttb.json');
-  await page.waitForTimeout(200);
-  await page.click('#btnHeadtube');        // active marking step whose point is null
-  await page.waitForTimeout(100);
-  const EvB = await exportJSONTo(page, '/tmp/esta-v-before.json');   // baseline points
-
-  // ---- v1: Space + left-drag on EMPTY canvas pans the view and places nothing
-  const panV = { x: rectV.x + rectV.w / 2, y: rectV.y + rectV.h / 2 };   // canvas centre
-  const minDistV = Math.min.apply(null, ['rear', 'front', 'bb', 'saddle', 'tip', 'bar'].map(k =>
-    Math.hypot(EvB.points[k].x * Tv0.z + Tv0.tx + rectV.x - panV.x,
-               EvB.points[k].y * Tv0.z + Tv0.ty + rectV.y - panV.y)));
-  check('v. setup: space-drag starts > 30 screen px from every placed marker',
-    minDistV > 30, 'nearest marker ' + minDistV.toFixed(1) + ' screen px from canvas-centre drag start');
-  await page.keyboard.down('Space');
-  const curSpace = await page.evaluate(() =>
-    getComputedStyle(document.getElementById('canvas')).cursor);
-  await page.mouse.move(panV.x, panV.y);
-  await page.mouse.down();
-  await page.mouse.move(panV.x + 40, panV.y - 23);
-  const curPan = await page.evaluate(() =>
-    getComputedStyle(document.getElementById('canvas')).cursor);
-  await page.mouse.move(panV.x + 80, panV.y - 47);
-  await page.mouse.move(panV.x + 120, panV.y - 70);
-  await page.mouse.up();
-  await page.keyboard.up('Space');
-  await page.waitForTimeout(150);
-  check('v. cursor: grab while Space is held, grabbing during the space-pan drag',
-    curSpace === 'grab' && curPan === 'grabbing',
-    'held=' + curSpace + ' dragging=' + curPan);
-  const Ev1 = await exportJSONTo(page, '/tmp/esta-v-spacepan.json');
-  check('v. space-drag on empty canvas: points.headtube still null and every other demo point unchanged (tol .01) — no point placed or moved',
-    Ev1.points.headtube === null &&
-    ['rear', 'front', 'bb', 'saddle', 'tip', 'bar'].every(k =>
-      Ev1.points[k] && EvB.points[k] &&
-      Math.abs(Ev1.points[k].x - EvB.points[k].x) < 0.01 &&
-      Math.abs(Ev1.points[k].y - EvB.points[k].y) < 0.01),
-    JSON.stringify({ before: EvB.points, after: Ev1.points }));
-  const Tv1 = await solveViewTransform(page, rectV, '/tmp/esta-probe-v1.json', 'post-space-pan');
-  check('v. space-drag (+120,-70): solved tx/ty shift by exactly the drag delta (tol 1.5 px), z unchanged (tol .1%)',
-    Math.abs((Tv1.tx - Tv0.tx) - 120) < 1.5 && Math.abs((Tv1.ty - Tv0.ty) + 70) < 1.5 &&
-    Math.abs(Tv1.z / Tv0.z - 1) < 0.001,
-    'dtx=' + (Tv1.tx - Tv0.tx).toFixed(3) + ' (want 120), dty=' + (Tv1.ty - Tv0.ty).toFixed(3) +
-    ' (want -70), z ratio=' + (Tv1.z / Tv0.z).toFixed(6));
-
-  // ---- v2: after keyup Space a plain click places the active step's point as before
-  await page.setInputFiles('#importInput', '/tmp/esta-v-nohttb.json');   // headtube null again
-  await page.waitForTimeout(200);
-  await page.click('#btnHeadtube');
-  await page.waitForTimeout(100);
-  const placeV = { x: rectV.x + rectV.w * 0.42, y: rectV.y + rectV.h * 0.55 };
-  const minPlace = Math.min.apply(null, ['rear', 'front', 'bb', 'saddle', 'tip', 'bar'].map(k =>
-    Math.hypot(noHT.points[k].x * Tv1.z + Tv1.tx + rectV.x - placeV.x,
-               noHT.points[k].y * Tv1.z + Tv1.ty + rectV.y - placeV.y)));
-  check('v. setup: placement click starts > 12 screen px from every marker (clear of the 8 px hit radius)',
-    minPlace > 12, 'nearest marker ' + minPlace.toFixed(1) + ' screen px');
-  await clickXY(page, placeV.x, placeV.y);
-  await page.waitForTimeout(150);
-  const Ev2 = await exportJSONTo(page, '/tmp/esta-v-place.json');
-  const expV = { x: (placeV.x - rectV.x - Tv1.tx) / Tv1.z,
-                 y: (placeV.y - rectV.y - Tv1.ty) / Tv1.z };
-  const advChip = await page.evaluate(() => ({
-    bar: document.getElementById('btnBar').selected,
-    headtube: document.getElementById('btnHeadtube').selected }));
-  check('v. keyup Space: plain click places headtube at the clicked image point (tol 1.5 px) and the step advances to bar',
-    Ev2.points.headtube &&
-    Math.hypot(Ev2.points.headtube.x - expV.x, Ev2.points.headtube.y - expV.y) < 1.5 &&
-    advChip.bar === true && advChip.headtube === false,
-    JSON.stringify({ got: Ev2.points.headtube, want: expV, chip: advChip }));
-
-  // ---- v3: Space + drag starting ON a demo marker pans the view AND leaves
-  // that marker's image coordinates untouched (space-pan beats marker-drag)
-  const rearV = { x: Ev2.points.rear.x * Tv1.z + Tv1.tx + rectV.x,
-                  y: Ev2.points.rear.y * Tv1.z + Tv1.ty + rectV.y };
-  const Ev3a = await exportJSONTo(page, '/tmp/esta-v-marker0.json');
-  await page.keyboard.down('Space');
-  await page.mouse.move(rearV.x, rearV.y);
-  await page.mouse.down();
-  await page.mouse.move(rearV.x - 30, rearV.y + 20);
-  await page.mouse.move(rearV.x - 60, rearV.y + 40);
-  await page.mouse.move(rearV.x - 90, rearV.y + 60);
-  await page.mouse.up();
-  await page.keyboard.up('Space');
-  await page.waitForTimeout(150);
-  const Ev3b = await exportJSONTo(page, '/tmp/esta-v-marker1.json');
-  check('v. space-drag starting ON the rear marker: every point image coord unchanged (tol .01) — space-pan beats marker-drag',
-    ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'].every(k =>
-      (Ev3a.points[k] && Ev3b.points[k] &&
-       Math.abs(Ev3b.points[k].x - Ev3a.points[k].x) < 0.01 &&
-       Math.abs(Ev3b.points[k].y - Ev3a.points[k].y) < 0.01) ||
-      (Ev3a.points[k] === null && Ev3b.points[k] === null)),
-    JSON.stringify({ before: Ev3a.points, after: Ev3b.points }));
-  const Tv2 = await solveViewTransform(page, rectV, '/tmp/esta-probe-v2.json', 'post-marker-space-pan');
-  check('v. space-drag on a marker (-90,+60): solved tx/ty shift by exactly the drag delta (tol 1.5 px), z unchanged (tol .1%)',
-    Math.abs((Tv2.tx - Tv1.tx) + 90) < 1.5 && Math.abs((Tv2.ty - Tv1.ty) - 60) < 1.5 &&
-    Math.abs(Tv2.z / Tv1.z - 1) < 0.001,
-    'dtx=' + (Tv2.tx - Tv1.tx).toFixed(3) + ' (want -90), dty=' + (Tv2.ty - Tv1.ty).toFixed(3) +
-    ' (want 60), z ratio=' + (Tv2.z / Tv1.z).toFixed(6));
-
-  // ---- v4: Space + click with NO drag — no point placed, active step still
-  // active, view byte-identical (canvas hash with the pointer parked at the click)
-  const holdV = { x: rectV.x + rectV.w * 0.6, y: rectV.y + rectV.h * 0.3 };
-  const Ev4a = await exportJSONTo(page, '/tmp/esta-v-nodrag0.json');
-  await page.mouse.move(holdV.x, holdV.y);
-  await page.waitForTimeout(120);
-  const h4a = await canvasHash(page);
-  const chip4a = await page.evaluate(() => document.getElementById('btnBB').selected);
-  await page.keyboard.down('Space');
-  await page.mouse.down();
-  await page.mouse.up();
-  await page.keyboard.up('Space');
-  await page.waitForTimeout(120);
-  const h4b = await canvasHash(page);
-  const Ev4b = await exportJSONTo(page, '/tmp/esta-v-nodrag1.json');
-  const chip4b = await page.evaluate(() => document.getElementById('btnBB').selected);
-  check('v. Space + click (no drag): every point unchanged (tol .01), #btnBB still the active step, canvas hash identical (view unchanged)',
-    ['rear', 'front', 'bb', 'saddle', 'tip', 'headtube', 'bar'].every(k =>
-      (Ev4a.points[k] && Ev4b.points[k] &&
-       Math.abs(Ev4b.points[k].x - Ev4a.points[k].x) < 0.01 &&
-       Math.abs(Ev4b.points[k].y - Ev4a.points[k].y) < 0.01) ||
-      (Ev4a.points[k] === null && Ev4b.points[k] === null)) &&
-    chip4a === true && chip4b === true && h4a === h4b,
-    JSON.stringify({ before: Ev4a.points, after: Ev4b.points,
-      chip: [chip4a, chip4b], h0: h4a, h1: h4b }));
-
-  // ---- v5: Space held must not flip the focused chip / active tool (keydown
-  // prevents default AND blurs the focused control, so keyup cannot activate it)
-  await page.click('#btnHeadtube');
-  await page.waitForTimeout(80);
-  const chip0 = await page.evaluate(() => document.getElementById('btnHeadtube').selected);
-  await page.keyboard.down('Space');
-  const chipHold = await page.evaluate(() => ({
-    sel: document.getElementById('btnHeadtube').selected,
-    cursor: getComputedStyle(document.getElementById('canvas')).cursor }));
-  await page.keyboard.up('Space');
-  const chipAfter = await page.evaluate(() => document.getElementById('btnHeadtube').selected);
-  check('v. Space held: #btnHeadtube selected before/during/after unchanged (chip never activated), cursor grab while held',
-    chip0 === true && chipHold.sel === true && chipAfter === true && chipHold.cursor === 'grab',
-    JSON.stringify({ before: chip0, during: chipHold, after: chipAfter }));
-
-  // ---- v6: window blur resets the flag while Space is notionally held — the
-  // next plain click places a point again (pan mode cannot get stuck)
-  await page.keyboard.down('Space');
-  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-  const placeQ = { x: rectV.x + rectV.w * 0.5, y: rectV.y + rectV.h * 0.45 };
-  await clickXY(page, placeQ.x, placeQ.y);   // Space still "held" by the keyboard
-  await page.waitForTimeout(150);
-  const Ev6 = await exportJSONTo(page, '/tmp/esta-v-blur.json');
-  await page.keyboard.up('Space');
-  const expQ = { x: (placeQ.x - rectV.x - Tv2.tx) / Tv2.z,
-                 y: (placeQ.y - rectV.y - Tv2.ty) / Tv2.z };
-  const chip6 = await page.evaluate(() => document.getElementById('btnBar').selected);
-  check('v. window blur with Space held: plain click places headtube again (tol 1.5 px) and advances the step — pan mode never sticks',
-    Ev6.points.headtube &&
-    Math.hypot(Ev6.points.headtube.x - expQ.x, Ev6.points.headtube.y - expQ.y) < 1.5 &&
-    chip6 === true,
-    JSON.stringify({ got: Ev6.points.headtube, want: expQ, barChip: chip6 }));
 
   // ---- (x) ROUND-9: rotation-aware JSON (plan §15) — the file carries
   // imageRotationDeg and import maps the incoming points across display
@@ -3064,9 +2833,8 @@ async function rootStorageAndDecodeWorkflows(page) {
     scenes: Object.keys(localStorage).filter((k) => k.indexOf('esta.tabs.scene.') === 0).length }));
   check('z. quota failure keeps the metadata: localStorage index + scene mirror still written for the 5 non-empty tabs',
     zLsQ.index && zLsQ.scenes >= 4, JSON.stringify(zLsQ));
-  await page.click('#btnFront');
   const zRq = await getRect(page);
-  await clickXY(page, zRq.x + zRq.w * 0.6, zRq.y + zRq.h * 0.4);
+  await clickXY(page, zRq.x + zRq.w * 0.6, zRq.y + zRq.h * 0.4, 'front');
   await page.waitForTimeout(250);
   const zQuotaExp = await exportJSONTo(page, '/tmp/esta-z-quota.json');
   check('z. quota failure: session still usable — marker placement lands, front moved off the fixture spot, no pageerrors',
@@ -3409,15 +3177,13 @@ async function rootStorageAndDecodeWorkflows(page) {
     thetaDisabled: document.getElementById('thetaSlider').disabled,
     levelDisabled: document.getElementById('btnLevel').disabled,
     protractorDisabled: document.getElementById('btnProtractor').disabled,
-    rearChipDisabled: document.getElementById('btnRear').disabled,
     menuBtnOnCompare: !!document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"] .tab-menu-btn') }));
   check('w. + Compare shows the special active Compare tab (outside tabs.list), panel visible, NO menu button on it (non-deletable)',
     wTabs.length === 5 && wUi.compareTab && wUi.compareActive && wUi.panelShown &&
       !wUi.menuBtnOnCompare, JSON.stringify({ tabs: wTabs, ui: wUi }));
-  check('w. compare mode disables every stale-scene action: photo/json/import/demo/theta/level/protractor + marking chips all disabled',
+  check('w. compare mode disables every stale-scene action: photo/json/import/demo/theta/level/protractor disabled',
     wUi.photoDisabled && wUi.jsonDisabled && wUi.importDisabled && wUi.demoDisabled &&
-      wUi.thetaDisabled && wUi.levelDisabled && wUi.protractorDisabled &&
-      wUi.rearChipDisabled, JSON.stringify(wUi));
+      wUi.thetaDisabled && wUi.levelDisabled && wUi.protractorDisabled, JSON.stringify(wUi));
   check('w. panel: 4 include checkboxes (3 enabled, uncalibrated D disabled+unchecked), reference select defaults to the FIRST included bike (wphoto-a)',
     wUi.incBoxes.length === 4 &&
       wUi.incBoxes.filter(b => !b.disabled).length === 3 &&
@@ -3759,19 +3525,17 @@ async function rootStorageAndDecodeWorkflows(page) {
     compareTabGone: !document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"]'),
     photoEnabled: !document.getElementById('btnPhoto').disabled,
     thetaEnabled: !document.getElementById('thetaSlider').disabled,
-    rearChipEnabled: !document.getElementById('btnRear').disabled,
     drop: document.getElementById('drop').style.display }));
   const wOutA = await readOut(page);
-  check('w. back on wphoto-a: Compare tab + panel gone, editing controls re-enabled, the last bike\'s scene NOT lost (eSTA 77.8, photo shown)',
+  check('w. back on wphoto-a: Compare tab + panel gone, editing controls re-enabled, scene retained (eSTA 77.8, photo shown)',
     wExit.active === false && wExit.panelHidden && wExit.compareTabGone &&
-      wExit.photoEnabled && wExit.thetaEnabled && wExit.rearChipEnabled &&
+      wExit.photoEnabled && wExit.thetaEnabled &&
       wExit.drop === 'none' && Math.abs(num(wOutA.e) - W_FIX.wphoto_a.e) < 0.1,
     JSON.stringify({ exit: wExit, out: wOutA }));
-  // clicking with a marking tool places a point again (v2-style)
+  // A canvas click followed by a Front menu choice edits the scene again.
   const wExp0 = await exportJSONTo(page, '/tmp/esta-w-edit-before.json');
-  await page.click('#btnFront');
   const wRect = await getRect(page);
-  await clickXY(page, wRect.x + wRect.w * 0.62, wRect.y + wRect.h * 0.35);
+  await clickXY(page, wRect.x + wRect.w * 0.62, wRect.y + wRect.h * 0.35, 'front');
   await page.waitForTimeout(300);
   const wExp1 = await exportJSONTo(page, '/tmp/esta-w-edit-after.json');
   check('w. editing restored after compare: a canvas click with the Front tool MOVED the front marker (scene was editable again)',

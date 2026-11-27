@@ -1,8 +1,8 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { MdFilledButton } from "@material/web/button/filled-button.js";
 import type { StoreProps } from "./shared";
-import { isChoosing, steps } from "./shared";
-import { Chip, Switch } from "./material";
+import { isChoosing } from "./shared";
+import { Switch } from "./material";
 
 export function Toolbar(
   props: StoreProps & { photoInput: RefObject<HTMLInputElement | null> },
@@ -11,8 +11,6 @@ export function Toolbar(
   const commands = store.commands;
   const importInput = useRef<HTMLInputElement>(null);
   const chart = !!snapshot.editor.chartScene && !snapshot.compare.active;
-  const choosing = isChoosing(props);
-  const locked = chart || snapshot.compare.active;
   const cal = snapshot.measurements.cal;
   return (
     <div id="toolbar">
@@ -44,25 +42,6 @@ export function Toolbar(
           event.currentTarget.value = "";
         }}
       />
-      {steps.map((step, i) => (
-        <Chip
-          key={step.key}
-          id={step.id}
-          className={
-            "step" + (snapshot.editor.activeStep === step.key ? " on" : "")
-          }
-          selected={!locked && snapshot.editor.activeStep === step.key}
-          hidden={chart || choosing}
-          disabled={locked}
-          onClick={() =>
-            commands.setActiveStep(
-              snapshot.editor.activeStep === step.key ? null : step.key,
-            )
-          }
-        >
-          {i + 1} · {step.label}
-        </Chip>
-      ))}
       <Switch
         id="btnProtractor"
         aria-label="Protractor"

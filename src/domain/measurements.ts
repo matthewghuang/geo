@@ -4,7 +4,9 @@ import type {
   SceneCalibrationInput,
   Projection,
   Point,
+  PhotoGeometryResults,
 } from "./types";
+const DEG = 180 / Math.PI;
 export interface CrossCheck {
   label: "wheelbase" | "diagonal";
   reads: number;
@@ -137,6 +139,62 @@ export function stackReachResults(
   var q = Geom.project(p[key], p.bb, cal);
   return { stack: q.height, reach: -q.setback };
 }
+export function photoGeometryResults(
+  scene: SceneCalibrationInput,
+): PhotoGeometryResults {
+  const empty: PhotoGeometryResults = {
+    frontCentreMm: null,
+    headTubeLengthMm: null,
+    headTubeAngleDeg: null,
+    effectiveSeatTubeAngleDeg: null,
+    effectiveTopTubeMm: null,
+    topTubeAngleDeg: null,
+  };
+  const p = scene.points;
+  const cal = getCal(scene);
+  if (!cal || !p.bb) return empty;
+  const finite = (n: number): number | null => Number.isFinite(n) ? n : null;
+  const angle = (dy: number, dx: number): number | null =>
+    finite(Math.atan2(dy, dx) * DEG);
+  const distance = (a: Point | null, b: Point | null): number | null => {
+    if (!a || !b) return null;
+    return finite(Geom.distanceMm(a, b, cal));
+  };
+
+  const result: PhotoGeometryResults = { ...empty };
+  result.frontCentreMm = distance(p.front, p.bb);
+  result.headTubeLengthMm = distance(p.headtube, p.headbottom);
+  if (p.headtube && p.headbottom) {
+    const top = Geom.project(p.headtube, p.bb, cal);
+    const bottom = Geom.project(p.headbottom, p.bb, cal);
+    const dx = bottom.h - top.h;
+    const dy = top.height - bottom.height;
+    if (Math.hypot(dx, dy) > 0)
+      result.headTubeAngleDeg = angle(dy, dx);
+  }
+  if (p.seattop) {
+    const seat = Geom.project(p.seattop, p.bb, cal);
+    if (Math.hypot(seat.setback, seat.height) > 0)
+      result.effectiveSeatTubeAngleDeg = angle(seat.height, seat.setback);
+    if (p.headtube && seat.height !== 0) {
+      const head = Geom.project(p.headtube, p.bb, cal);
+      const intersectionH = seat.h * head.height / seat.height;
+      const dx = head.h - intersectionH;
+      if (Number.isFinite(intersectionH) && Number.isFinite(dx))
+        result.effectiveTopTubeMm = finite(Math.abs(dx));
+    }
+  }
+  if (p.toprear && p.topfront) {
+    const rear = Geom.project(p.toprear, p.bb, cal);
+    const front = Geom.project(p.topfront, p.bb, cal);
+    const dx = front.h - rear.h;
+    const dy = front.height - rear.height;
+    if (Math.hypot(dx, dy) > 0)
+      result.topTubeAngleDeg = angle(dy, dx);
+  }
+  return result;
+}
+
 export function ghostData(
   scene: SceneCalibrationInput,
   theta: number,

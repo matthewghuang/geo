@@ -6,7 +6,12 @@ import type {
   SceneCalibrationInput,
 } from "./types";
 import { POINT_KEYS } from "./types";
-import { currentResults, tipResults, stackReachResults } from "./measurements";
+import {
+  currentResults,
+  tipResults,
+  stackReachResults,
+  photoGeometryResults,
+} from "./measurements";
 import { build } from "./chart-geometry";
 export interface PhotoSceneInput extends SceneCalibrationInput {
   photoName: string;
@@ -61,7 +66,8 @@ export function buildScene(
   var res = currentResults(input);
   var tq = tipResults(input);
   var ht = stackReachResults(input, "headtube"),
-    hb = stackReachResults(input, "bar");
+    hb = stackReachResults(input, "bar"),
+    geometry = photoGeometryResults(input);
   var p = input.points;
   var pt = function (q: Point | null) {
     return q ? { x: q.x, y: q.y } : null;
@@ -95,6 +101,10 @@ export function buildScene(
       tip: pt(p.tip),
       headtube: pt(p.headtube),
       bar: pt(p.bar),
+      headbottom: pt(p.headbottom),
+      seattop: pt(p.seattop),
+      toprear: pt(p.toprear),
+      topfront: pt(p.topfront),
     },
     results: {
       eSTA: res ? r1(res.e) : null,
@@ -107,6 +117,12 @@ export function buildScene(
       headtubeStackMm: ht ? r1(ht.stack) : null, // §13.4 (v5)
       headtubeReachMm: ht ? r1(ht.reach) : null,
       barStackMm: hb ? r1(hb.stack) : null,
+      frontCentreMm: r1(geometry.frontCentreMm),
+      headTubeLengthMm: r1(geometry.headTubeLengthMm),
+      headTubeAngleDeg: r1(geometry.headTubeAngleDeg),
+      effectiveSeatTubeAngleDeg: r1(geometry.effectiveSeatTubeAngleDeg),
+      effectiveTopTubeMm: r1(geometry.effectiveTopTubeMm),
+      topTubeAngleDeg: r1(geometry.topTubeAngleDeg),
       barReachMm: hb ? r1(hb.reach) : null,
     },
   };
