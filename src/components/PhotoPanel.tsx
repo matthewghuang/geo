@@ -199,10 +199,16 @@ export function PhotoPanel(props: StoreProps) {
       </div>
       <h3>Frame geometry</h3>
       <div id="outFrontCentre">Front centre: <span className="val">{fmt(frame.frontCentreMm)}</span> mm (BB to front hub)</div>
-      <div id="outHeadTubeLength">Head tube length: <span className="val">{fmt(frame.headTubeLengthMm)}</span> mm · angle <span className="val">{fmt(frame.headTubeAngleDeg)}</span>°</div>
+      <div id="outChainstay">Chainstay length: <span className="val">{fmt(frame.chainstayMm)}</span> mm</div>
+      <div id="outBbDrop">BB drop: <span className="val">{fmt(frame.bbDropMm)}</span> mm (positive below axle line)</div>
+      <div id="outSeatTubeLength">Seat tube length: <span className="val">{fmt(frame.seatTubeLengthMm)}</span> mm (BB→seat-tube top)</div>
+      <div id="outHeadTubeLength">Head tube length: <span className="val">{fmt(frame.headTubeLengthMm)}</span> mm</div>
+      <div id="outHeadAngle">Head angle: <span className="val">{fmt(frame.headTubeAngleDeg)}</span>°</div>
+      <div id="outForkRake">Fork rake: <span className="val">{fmt(frame.forkRakeMm)}</span> mm (perpendicular to steering axis)</div>
+      <div id="outForkLength">Fork length: <span className="val">{fmt(frame.forkLengthMm)}</span> mm (head-tube bottom→front axle)</div>
       <div id="outEffectiveSeatTubeAngle">Effective seat-tube angle: <span className="val">{fmt(frame.effectiveSeatTubeAngleDeg)}</span>° (BB→seat-tube top axis)</div>
       <div id="outEffectiveTopTube">Effective top tube: <span className="val">{fmt(frame.effectiveTopTubeMm)}</span> mm · actual top-tube angle <span className="val">{fmt(frame.topTubeAngleDeg)}</span>°</div>
-      <div className="caption">Optional markers: head tube top/bottom, seat tube top, and top tube rear/front. Bar reference: centre inside stem clamp. Unavailable or degenerate geometry is shown as —.</div>
+      <div className="caption">Optional markers: head tube top/bottom, seat tube top, and top tube rear/front. Fork length uses head tube bottom as a crown proxy, without a lower-headset correction. Fork rake is positive ahead of the steering axis. Bar reference: centre inside stem clamp. Unavailable or degenerate geometry is shown as —.</div>
       <h3>Protractor</h3>
       <Slider
         id="thetaSlider"

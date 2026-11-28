@@ -31,6 +31,75 @@ const photoScene = (points = photoPoints(), source: 'wheelbase' | 'diagonal' = '
   calibration: { source, diagonalMm: source === 'diagonal' ? 1000 : null },
 });
 
+ok('derived photo dimensions use the axle datum and tube endpoints', () => {
+  const points = photoPoints();
+  points.bb = { x: 500, y: 770 };
+  const expected = {
+    chainstayMm: Math.hypot(400, 70),
+    bbDropMm: 70,
+    seatTubeLengthMm: Math.hypot(150, 670),
+    headTubeAngleDeg: Math.atan2(200, 50) * 180 / Math.PI,
+    forkRakeMm: (250 * 200 - 400 * 50) / Math.hypot(50, 200),
+    forkLengthMm: Math.hypot(250, 400),
+  };
+  for (const facing of [1, -1]) {
+    const transformed = Object.fromEntries(Object.entries(points).map(([key, p]) =>
+      [key, p && rotate({ x: facing * p.x, y: p.y }, 7)])) as Points;
+    for (const source of ['wheelbase', 'diagonal'] as const) {
+      const scene = photoScene(transformed, source);
+      const scale = source === 'diagonal'
+        ? 1000 / Math.hypot(140, 720) : 1;
+      const result = M.photoGeometryResults(scene);
+      const exported = buildScene({ ...scene, photoName: 'bike.jpg', rotationDeg: 0 });
+      assert.ok(exported.version === 6);
+      for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
+        const value = expected[key] * (key === 'headTubeAngleDeg' ? 1 : scale);
+        approx(result[key]!, value, 1e-8);
+        assert.equal(exported.results[key], Math.round(value * 10) / 10);
+      }
+    }
+  }
+});
+ok('BB rise and rearward fork rake remain signed', () => {
+  const points = photoPoints();
+  points.bb = { x: 500, y: 630 };
+  points.headtube = { x: 950, y: 100 };
+  points.headbottom = { x: 1000, y: 300 };
+  const result = M.photoGeometryResults(photoScene(points));
+  approx(result.bbDropMm!, -70);
+  approx(result.forkRakeMm!, 0);
+  points.headbottom.x = 1020;
+  assert.ok(M.photoGeometryResults(photoScene(points)).forkRakeMm! < 0);
+});
+ok('fork and head measurements do not require BB or saddle markers', () => {
+  const points = photoPoints();
+  points.bb = points.saddle = null;
+  const result = M.photoGeometryResults(photoScene(points));
+  approx(result.forkLengthMm!, Math.hypot(250, 400));
+  approx(result.forkRakeMm!, 30000 / Math.hypot(50, 200));
+  approx(result.headTubeAngleDeg!, Math.atan2(200, 50) * 180 / Math.PI);
+  assert.equal(result.chainstayMm, null);
+  assert.equal(result.bbDropMm, null);
+  assert.equal(result.seatTubeLengthMm, null);
+});
+ok('missing calibration and degenerate tube endpoints do not invent dimensions', () => {
+  const points = photoPoints();
+  points.seattop = points.bb;
+  points.headtube = points.headbottom;
+  const result = M.photoGeometryResults(photoScene(points));
+  assert.equal(result.seatTubeLengthMm, null);
+  assert.equal(result.headTubeAngleDeg, null);
+  assert.equal(result.forkRakeMm, null);
+  points.headbottom = points.front;
+  assert.equal(M.photoGeometryResults(photoScene(points)).forkLengthMm, null);
+  points.headbottom = null;
+  const missing = M.photoGeometryResults(photoScene(points));
+  assert.equal(missing.forkLengthMm, null);
+  assert.equal(missing.forkRakeMm, null);
+  points.front = null;
+  assert.ok(Object.values(M.photoGeometryResults(photoScene(points))).every(v => v === null));
+});
+
 ok('photo geometry is invariant under rotated left-facing calibration', () => {
   const base = M.photoGeometryResults(photoScene());
   const transform = (p: Point | null): Point | null => p && rotate({ x: -p.x, y: p.y }, 3);

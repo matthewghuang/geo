@@ -668,8 +668,16 @@ function drawLegend(
     n == null ? "\u2014" : fmt1(n) + unit;
   if (frame.frontCentreMm != null)
     lines.splice(li++, 0, "front centre " + f(frame.frontCentreMm, " mm"));
+  if (frame.chainstayMm != null || frame.bbDropMm != null)
+    lines.splice(li++, 0, "chainstay " + f(frame.chainstayMm, " mm") + "    BB drop " + f(frame.bbDropMm, " mm"));
+  if (frame.seatTubeLengthMm != null)
+    lines.splice(li++, 0, "seat tube length " + f(frame.seatTubeLengthMm, " mm"));
+  if (frame.forkRakeMm != null)
+    lines.splice(li++, 0, "fork rake " + f(frame.forkRakeMm, " mm") + " (perpendicular offset)");
+  if (frame.forkLengthMm != null)
+    lines.splice(li++, 0, "fork length " + f(frame.forkLengthMm, " mm") + " (head-tube bottom to axle; crown proxy)");
   if (frame.headTubeLengthMm != null || frame.headTubeAngleDeg != null)
-    lines.splice(li++, 0, "head tube " + f(frame.headTubeLengthMm, " mm") + "    angle " + f(frame.headTubeAngleDeg, "\u00b0"));
+    lines.splice(li++, 0, "head tube " + f(frame.headTubeLengthMm, " mm") + "    head angle " + f(frame.headTubeAngleDeg, "\u00b0"));
   if (frame.effectiveSeatTubeAngleDeg != null)
     lines.splice(li++, 0, "effective seat angle " + f(frame.effectiveSeatTubeAngleDeg, "\u00b0"));
   if (frame.effectiveTopTubeMm != null || frame.topTubeAngleDeg != null)

@@ -56,6 +56,11 @@ export interface SceneResults {
 }
 export interface PhotoGeometryResults {
   frontCentreMm: number | null;
+  chainstayMm: number | null;
+  bbDropMm: number | null;
+  seatTubeLengthMm: number | null;
+  forkRakeMm: number | null;
+  forkLengthMm: number | null;
   headTubeLengthMm: number | null;
   headTubeAngleDeg: number | null;
   effectiveSeatTubeAngleDeg: number | null;
