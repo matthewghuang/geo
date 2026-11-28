@@ -1,5 +1,8 @@
 import * as esbuild from "esbuild";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import postcss from "postcss";
+import tailwindcss from "@tailwindcss/postcss";
 
 const development = process.argv.includes("--serve");
 const assets = async () => {
@@ -11,6 +14,7 @@ const assets = async () => {
     ]);
   }
   await cp("vendor/fonts", "dist/vendor/fonts", { recursive: true });
+  await cp("src/components/ui/LICENSE", "dist/shadcn-ui-LICENSE.txt");
   const shell = await readFile("index.html", "utf8");
   await writeFile("dist/index.html", shell.replaceAll("./dist/", "./"));
 };
@@ -31,6 +35,25 @@ const options = {
   minify: !development,
   sourcemap: development,
   plugins: [
+    {
+      name: "tailwind",
+      setup(build) {
+        build.onLoad({ filter: /styles\.css$/ }, async (args) => {
+          const source = await readFile(args.path, "utf8");
+          const result = await postcss([tailwindcss()]).process(source, {
+            from: args.path,
+            map: false,
+          });
+          return {
+            contents: result.css,
+            loader: "css",
+            resolveDir: dirname(args.path),
+            watchFiles: [args.path],
+            watchDirs: [resolve("src")],
+          };
+        });
+      },
+    },
     {
       name: "offline-assets",
       setup(build) {

@@ -1,0 +1,119 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require('playwright');
+
+const entry = path.resolve(__dirname, '../dist/index.html');
+if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build before UI smoke.');
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ acceptDownloads: true, offline: true });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await page.goto(pathToFileURL(entry).href, { waitUntil: 'load' });
+    await page.getByRole('button', { name: 'Demo' }).click();
+    await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
+    await page.getByRole('button', { name: '+ New bike' }).click();
+    await page.getByRole('button', { name: 'Enter measurements' }).click();
+    await page.getByLabel('Bike name / frame size').fill('Smoke frame');
+    await page.locator('[name="stackMm"]').fill('560');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await page.getByRole('button', { name: 'Enter measurements' }).isVisible(), true);
+
+    await page.getByRole('button', { name: 'Enter measurements' }).click();
+    await page.getByRole('button', { name: 'Add chart bike' }).click();
+    assert.notEqual((await page.getByRole('alert').innerText()).trim(), '');
+    await page.getByLabel('Bike name / frame size').fill('Smoke frame');
+    for (const [name, value] of Object.entries({
+      stackMm: '560', reachMm: '385', wheelbaseMm: '1000',
+      chainstayMm: '410', bbDropMm: '70',
+    })) await page.locator(`[name="${name}"]`).fill(value);
+    await page.locator('[name="bbDropMm"]').press('Enter');
+    await page.getByRole('button', { name: 'Add chart bike' }).waitFor({ state: 'hidden' });
+    await page.getByRole('tab').first().click();
+
+    const exportPoints = async () => {
+      const [download] = await Promise.all([
+        page.waitForEvent('download'), page.getByRole('button', { name: 'JSON' }).click(),
+      ]);
+      return JSON.parse(fs.readFileSync(await download.path(), 'utf8')).points;
+    };
+    const pointsBefore = await exportPoints();
+    await page.getByRole('button', { name: '76°' }).click();
+    const angle = page.getByRole('slider', { name: 'Protractor angle' });
+    await angle.focus();
+    const initialAngle = Number(await angle.getAttribute('aria-valuenow'));
+    await angle.press('ArrowRight');
+    assert.equal(Number(await angle.getAttribute('aria-valuenow')), initialAngle + 0.5);
+    assert.deepEqual(await exportPoints(), pointsBefore, 'slider ArrowRight must not nudge canvas points');
+    const angleTrack = await page.locator('#thetaSlider').boundingBox();
+    await page.mouse.click(angleTrack.x + angleTrack.width * 2 / 3, angleTrack.y + angleTrack.height / 2);
+    assert.deepEqual(await exportPoints(), pointsBefore, 'slider pointer input must not nudge canvas points');
+    await page.getByRole('button', { name: '80°' }).click();
+    assert.equal(await page.getByRole('button', { name: '80°' }).getAttribute('aria-pressed'), 'true');
+    assert.equal(Number(await angle.getAttribute('aria-valuenow')), 80);
+    const protractor = page.getByRole('switch', { name: 'Protractor' });
+    await protractor.focus();
+    await page.keyboard.press('Space');
+    assert.equal(await protractor.getAttribute('aria-checked'), 'false', 'Space toggles switch off');
+    assert.equal(await protractor.evaluate(node => node === document.activeElement), true, 'Space keeps keyboard focus on switch');
+    await page.keyboard.press('Space');
+    assert.equal(await protractor.getAttribute('aria-checked'), 'true', 'Space toggles switch on');
+    await page.getByRole('spinbutton', { name: 'wheelbase (mm)', exact: true }).fill('950');
+    assert.match(await page.locator('#calOut').innerText(), /^950 mm/);
+    await page.getByRole('button', { name: '+ New bike' }).click();
+
+    await page.getByRole('button', { name: '+ Compare' }).click();
+    assert.equal(await page.locator('#btnProtractor').isDisabled(), true);
+    assert.equal(await page.locator('#thetaSlider').getAttribute('aria-disabled'), 'true');
+    assert.equal(await page.locator('#btnTabMenu').count(), 0);
+    assert.equal(await page.getByRole('checkbox').last().isDisabled(), true);
+    const reference = page.locator('#cmpRef');
+    await reference.selectOption({ label: 'Smoke frame' });
+    assert.equal(await reference.locator('option:checked').innerText(), 'Smoke frame');
+    const overlay = page.getByRole('switch', { name: 'Photo overlay' });
+    await overlay.click();
+    assert.equal(await overlay.getAttribute('aria-checked'), 'true');
+    const opacity = page.getByRole('slider', { name: 'Overlay opacity' });
+    await opacity.focus();
+    const initialOpacity = Number(await opacity.getAttribute('aria-valuenow'));
+    await opacity.press('ArrowLeft');
+    assert.ok(Math.abs(Number(await opacity.getAttribute('aria-valuenow')) - (initialOpacity - 0.05)) < 1e-9);
+    const include = page.getByRole('checkbox').first();
+    const includedId = await include.getAttribute('data-tab-id');
+    await include.click();
+    assert.equal(await include.getAttribute('aria-checked'), 'false');
+    assert.equal(await page.locator(`#cmpLegend tr[data-tab-id="${includedId}"]`).count(), 0);
+    await include.click();
+    assert.equal(await page.locator(`#cmpLegend tr[data-tab-id="${includedId}"]`).count(), 1);
+
+    const tabs = page.getByRole('tab');
+    await tabs.first().focus();
+    await page.keyboard.press('ArrowRight');
+    await page.getByRole('tab', { name: /Smoke frame/, selected: true }).waitFor({ timeout: 2000 });
+    await tabs.nth(1).click();
+    await page.getByRole('button', { name: 'Edit geometry' }).click();
+    await page.getByLabel('Bike name / frame size').fill('Updated smoke frame');
+    await page.getByRole('button', { name: 'Save geometry' }).click();
+    assert.match(await page.getByRole('tab', { selected: true }).innerText(), /Updated smoke frame/);
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), page.getByRole('button', { name: 'PNG' }).click(),
+    ]);
+    assert.match(download.suggestedFilename(), /\.png$/i);
+    assert.deepEqual(errors, [], 'browser must have no page or console errors');
+    console.log('UI smoke passed: offline forms, controls, comparison, tabs and export.');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

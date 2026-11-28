@@ -36,14 +36,14 @@ export function attachInteractions(
     };
   }
 
-  function typingInField(): boolean {
-    let element: Element | null = document.activeElement;
-    while (element?.shadowRoot?.activeElement)
-      element = element.shadowRoot.activeElement;
+  function usingControl(): boolean {
+    const element = document.activeElement;
     return (
       element instanceof HTMLElement &&
       (element.isContentEditable ||
-        /^(INPUT|TEXTAREA|SELECT|MD-.*TEXT-FIELD)$/.test(element.tagName))
+        element.closest(
+          "input, textarea, select, button, [role=button], [role=slider], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=checkbox], [role=switch]",
+        ) !== null)
     );
   }
 
@@ -192,8 +192,9 @@ export function attachInteractions(
   });
 
   listen(window, "keydown", (event) => {
+    if (event.defaultPrevented) return;
     if (event.code === "Space" || event.key === " ") {
-      if (typingInField()) return;
+      if (usingControl()) return;
       event.preventDefault();
       runtime.spaceDown = true;
       if (document.activeElement instanceof HTMLElement)
@@ -216,7 +217,7 @@ export function attachInteractions(
     }
     const snapshot = store.getSnapshot();
     if (
-      typingInField() ||
+      usingControl() ||
       snapshot.compare.active ||
       snapshot.editor.chartScene ||
       !snapshot.editor.selected ||

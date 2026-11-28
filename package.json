@@ -10,6 +10,7 @@
     "build": "npm run typecheck && node scripts/build.mjs",
     "dev": "node scripts/build.mjs --serve",
     "test": "tsx test/geometry.test.ts && tsx test/chart-geometry.test.ts",
+    "test:ui": "node test/ui.test.js",
     "test:acceptance": "tsx test/acceptance.js",
     "test:large": "tsx test/large-photo.test.js"
   },
@@ -17,17 +18,24 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "@material/web": "^2.5.0",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
     "playwright": "^1.64.1",
+    "postcss": "^8.5.34",
+    "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   },
   "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.83.0",
+    "radix-ui": "^1.8.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.7.1"
   }
 }

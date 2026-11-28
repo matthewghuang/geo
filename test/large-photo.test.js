@@ -191,8 +191,7 @@ async function heapMB(page, cdp) {
     mark('big-load');
     await page.goto(PAGE_URL, { waitUntil: 'load' });
     await page.waitForSelector('#btnDemo');
-    await page.evaluate(() => Promise.all(['md-filled-button', 'md-filter-chip', 'md-switch',
-      'md-outlined-text-field'].map(name => customElements.whenDefined(name))));
+    await page.getByRole('button', { name: 'Demo' }).waitFor();
     await loadPhoto(page, BIG, 60000);
     done('big-load');
     await sampleHeap('after 42 MP load');

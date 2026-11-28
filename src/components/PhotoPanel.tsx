@@ -1,7 +1,11 @@
 import { fmt, isChoosing, signed, type StoreProps } from "./shared";
 import { crossCheckWarning } from "../domain/measurements";
 import { arcComponents, len, sub } from "../domain/geometry";
-import { Chip, Slider, TextField } from "./material";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Label } from "./ui/label";
+import { Slider } from "./ui/slider";
+import { Toggle } from "./ui/toggle";
 
 export function PhotoPanel(props: StoreProps) {
   const { store, snapshot } = props;
@@ -68,50 +72,59 @@ export function PhotoPanel(props: StoreProps) {
       <h3>Calibration</h3>
       <div id="scaleFrom">
         <span className="lbl">Scale from</span>
-        <Chip
+        <Toggle
           id="btnScaleWheelbase"
-          selected={editor.scaleSource !== "diagonal"}
+          pressed={editor.scaleSource !== "diagonal"}
           disabled={compare.active || !!editor.chartScene}
-          onClick={() => commands.setScaleSource("wheelbase")}
+          onPressedChange={(pressed) => {
+            if (pressed) commands.setScaleSource("wheelbase");
+          }}
         >
           Wheelbase
-        </Chip>
-        <Chip
+        </Toggle>
+        <Toggle
           id="btnScaleDiagonal"
-          selected={editor.scaleSource === "diagonal"}
+          pressed={editor.scaleSource === "diagonal"}
           disabled={compare.active || !!editor.chartScene}
-          onClick={() => commands.setScaleSource("diagonal")}
+          onPressedChange={(pressed) => {
+            if (pressed) commands.setScaleSource("diagonal");
+          }}
         >
           Saddle diagonal (BB→80 mm point)
-        </Chip>
+        </Toggle>
       </div>
       <div id="calFields">
-        <TextField
-          id="wheelbaseInput"
-          type="number"
-          label="wheelbase (mm)"
-          value={editor.wheelbaseRaw}
-          min="100"
-          step="1"
-          disabled={compare.active || !!editor.chartScene}
-          onValue={commands.setWheelbase}
-        />
-        <TextField
-          id="diagonalInput"
-          type="number"
-          label="saddle diagonal (mm)"
-          placeholder="e.g. 650"
-          min="1"
-          step="0.1"
-          value={editor.diagonalRaw}
-          disabled={compare.active || !!editor.chartScene}
-          onValue={commands.setDiagonal}
-        />
+        <div>
+          <Label htmlFor="wheelbaseInput">wheelbase (mm)</Label>
+          <Input
+            id="wheelbaseInput"
+            type="number"
+            value={editor.wheelbaseRaw}
+            min="100"
+            step="1"
+            disabled={compare.active || !!editor.chartScene}
+            onChange={(event) => commands.setWheelbase(event.currentTarget.value)}
+          />
+        </div>
+        <div>
+          <Label htmlFor="diagonalInput">saddle diagonal (mm)</Label>
+          <Input
+            id="diagonalInput"
+            type="number"
+            placeholder="e.g. 650"
+            min="1"
+            step="0.1"
+            value={editor.diagonalRaw}
+            disabled={compare.active || !!editor.chartScene}
+            onChange={(event) => commands.setDiagonal(event.currentTarget.value)}
+          />
+        </div>
       </div>
       <div id="calOut">{calText}</div>
       <div id="levelRow">
-        <md-text-button
+        <Button
           id="btnLevel"
+          variant="ghost"
           disabled={
             compare.active ||
             !!editor.chartScene ||
@@ -120,16 +133,17 @@ export function PhotoPanel(props: StoreProps) {
           onClick={commands.levelScene}
         >
           Level image
-        </md-text-button>
-        <md-text-button
+        </Button>
+        <Button
           id="btnResetRot"
+          variant="ghost"
           disabled={
             compare.active || !!editor.chartScene || !store.runtime.levelSnap
           }
           onClick={commands.resetRotation}
         >
           Reset rotation
-        </md-text-button>
+        </Button>
       </div>
       <div id="crossCheck" className={crossCheckWarning(cross) ? "amber" : ""}>
         {crossText}
@@ -215,21 +229,24 @@ export function PhotoPanel(props: StoreProps) {
         min={60}
         max={90}
         step={0.5}
-        value={protractor.theta}
+        value={[protractor.theta]}
         disabled={compare.active}
-        onValue={commands.setTheta}
+        aria-label="Protractor angle"
+        onValueChange={(value) => commands.setTheta(value[0])}
       />
       <div id="presets">
         {[74, 76, 78, 80, 82].map((value) => (
-          <Chip
+          <Toggle
             key={value}
             data-theta={value}
-            selected={Math.abs(protractor.theta - value) < 0.251}
+            pressed={Math.abs(protractor.theta - value) < 0.251}
             disabled={compare.active}
-            onClick={() => commands.setTheta(value)}
+            onPressedChange={(pressed) => {
+              if (pressed) commands.setTheta(value);
+            }}
           >
             {value}°
-          </Chip>
+          </Toggle>
         ))}
       </div>
       <div id="arcOut">

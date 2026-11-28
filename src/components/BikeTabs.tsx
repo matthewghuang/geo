@@ -7,7 +7,9 @@ import {
   type RefObject,
 } from "react";
 import { blurFocus, fmt, pointOptions, type StoreProps } from "./shared";
-import { Tabs } from "./material";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 
 export function BikeTabs({ store, snapshot }: StoreProps) {
   const { tabs, activeId, compare, menu } = snapshot;
@@ -23,34 +25,29 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
   };
   useEffect(() => cancelPress, []);
   const live = snapshot.measurements.result;
-  const activeIndex = compare.active
-    ? tabs.length
-    : Math.max(
-        0,
-        tabs.findIndex((tab) => tab.id === activeId),
-      );
   return (
     <div id="tabStrip">
       <Tabs
         id="bikeTabs"
-        activeTabIndex={activeIndex}
-        onActive={(index) => {
+        value={compare.active ? "compare" : (activeId ?? tabs[0]?.id ?? "")}
+        onValueChange={(id) => {
           if (fired.current) return;
-          const tab = tabs[index];
-          blurFocus();
-          if (tab) store.commands.switchTab(tab.id);
-          else if (compare.active && index === tabs.length)
-            store.commands.enterCompare();
+          if (id === "compare") store.commands.enterCompare();
+          else store.commands.switchTab(id);
         }}
       >
+        <TabsList aria-label="Bikes">
         {tabs.map((tab) => {
           const chart = tab.scene?.version === 7;
           const e = tab.id === activeId ? live?.e : tab.scene?.results.eSTA;
           return (
-            <md-primary-tab
+            <TabsTrigger
               key={tab.id}
               data-tab-id={tab.id}
-              active={!compare.active && tab.id === activeId}
+              value={tab.id}
+              onMouseDown={(event) => {
+                if (fired.current) event.preventDefault();
+              }}
               onClick={(event) => {
                 if (fired.current) {
                   fired.current = false;
@@ -58,8 +55,6 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
                   event.stopPropagation();
                   return;
                 }
-                blurFocus();
-                store.commands.switchTab(tab.id);
               }}
               onContextMenu={(event) => {
                 event.preventDefault();
@@ -103,63 +98,49 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
                 {chart ? " · chart" : ""}
                 {e == null || !Number.isFinite(e) ? "" : " - " + fmt(e) + "°"}
               </span>
-              {!compare.active && tab.id === activeId && (
-                <span
-                  id="btnTabMenu"
-                  className="tab-menu-btn"
-                  role="button"
-                  tabIndex={0}
-                  aria-label="Bike tab menu"
-                  onPointerDownCapture={(event) => event.stopPropagation()}
-                  onClickCapture={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    blurFocus();
-                    if (menu.tabId === tab.id) store.commands.closeMenus();
-                    else {
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      store.commands.showTabMenu(
-                        tab.id,
-                        rect.right - 176,
-                        rect.bottom + 2,
-                      );
-                    }
-                  }}
-                  onKeyDownCapture={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      store.commands.showTabMenu(
-                        tab.id,
-                        rect.right - 176,
-                        rect.bottom + 2,
-                      );
-                    }
-                  }}
-                >
-                  ⋮
-                </span>
-              )}
-            </md-primary-tab>
+            </TabsTrigger>
           );
         })}
         {compare.active && (
-          <md-primary-tab
+          <TabsTrigger
             data-tab-id="compare"
-            active
-            onClick={() => store.commands.enterCompare()}
+            value="compare"
           >
             <span className="tab-lbl">Compare</span>
-          </md-primary-tab>
+          </TabsTrigger>
         )}
+        </TabsList>
       </Tabs>
-      <md-outlined-button id="btnNewBike" onClick={store.commands.onNewBike}>
+      {!compare.active && activeId !== null && (
+        <Button
+          id="btnTabMenu"
+          variant="ghost"
+          size="icon"
+          aria-label="Bike tab menu"
+          aria-haspopup="menu"
+          aria-expanded={menu.tabId === activeId}
+          onClick={(event) => {
+            blurFocus();
+            if (menu.tabId === activeId) store.commands.closeMenus();
+            else {
+              const rect = event.currentTarget.getBoundingClientRect();
+              store.commands.showTabMenu(
+                activeId,
+                rect.right - 176,
+                rect.bottom + 2,
+              );
+            }
+          }}
+        >
+          ⋮
+        </Button>
+      )}
+      <Button variant="outline" id="btnNewBike" onClick={store.commands.onNewBike}>
         + New bike
-      </md-outlined-button>
-      <md-outlined-button id="btnCompare" onClick={store.commands.enterCompare}>
+      </Button>
+      <Button variant="outline" id="btnCompare" onClick={store.commands.enterCompare}>
         + Compare
-      </md-outlined-button>
+      </Button>
       <span id="tabNotice" hidden={!snapshot.notice.message}>
         {snapshot.notice.message}
       </span>
@@ -276,10 +257,11 @@ export function TabMenu({ store, snapshot }: StoreProps) {
     else if (key === "export-png") store.commands.exportPNG(id);
   };
   return (
-    <div id="tabMenu" ref={ref} hidden={!open} style={position}>
-      <input
+    <div id="tabMenu" role="menu" aria-label="Bike actions" ref={ref} hidden={!open} style={position}>
+      <Input
         type="text"
         id="tabRenameInput"
+        aria-label="Bike name"
         ref={input}
         hidden={!menu.renameId}
         value={menu.renameValue}
@@ -302,7 +284,8 @@ export function TabMenu({ store, snapshot }: StoreProps) {
         }}
       />
       {actions.map((action) => (
-        <div
+        <Button
+          variant="ghost"
           key={action.key}
           className={
             "tmi" +
@@ -312,17 +295,11 @@ export function TabMenu({ store, snapshot }: StoreProps) {
           }
           data-act={action.key}
           role="menuitem"
-          tabIndex={0}
+          aria-disabled={action.key === "delete" && snapshot.tabs.length <= 1}
           onClick={() => act(action.key)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              act(action.key);
-            }
-          }}
         >
           {action.label}
-        </div>
+        </Button>
       ))}
     </div>
   );
@@ -360,8 +337,8 @@ export function ToolMenu({ store, snapshot }: StoreProps) {
       {pointOptions.map((point) => {
         const placed = !!snapshot.editor.points[point.key];
         return (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
             key={point.key}
             className="tmi"
             data-step={point.key}
@@ -374,7 +351,7 @@ export function ToolMenu({ store, snapshot }: StoreProps) {
           >
             <span className="point-check" aria-hidden="true">{placed ? "✓" : ""}</span>
             {point.label}
-          </button>
+          </Button>
         );
       })}
     </div>

@@ -2,7 +2,7 @@
 
 Measure a bike's **effective seat tube angle (eSTA)** from a single lateral (side-on) photo. Load a photo, click four points — rear axle, front axle, crank spindle (BB), and the saddle's 80 mm point — and the tool reports eSTA plus the full saddle bookkeeping: **BB→saddle diagonal, setback, and height**, all in millimetres. **Height = the straight-line BB→point tape distance — the same number as the diagonal; the vertical component is internal** (it still drives eSTA and every drawn arc/line, it is simply never shown as a "height" readout). An optional fifth click on the **saddle tip (nose)** adds the standard **nose setback** and **tip height** (likewise the straight-line BB→tip distance), measured against the **BB vertical plane** — the same datum every setback number uses, drawn on the photo as a dashed steel-blue line. Two more optional clicks — the **head tube top** and a **handlebar** reference point — add frame **stack** and **reach** relative to the BB (plus a bar-vs-head-tube delta), the numbers framebuilders and fit tools quote. A built-in protractor overlay shows what *other* eSTA values would look like, including a pure-rotation preview (the saddle sliding along a constant-radius arc around the BB) and a schematic **ghost saddle** at the target angle, with the **altered setback** numbers for the move.
 
-Everything runs **entirely in your browser**. There is no server, no upload, no network call. The photo is read locally (`FileReader`) and **never leaves your machine**. The UI font (Roboto, weights 400/500, latin subset) is vendored locally under `vendor/fonts/` (Apache-2.0, see `vendor/fonts/ATTRIBUTION.md`) so Material components render consistently — still fully offline, no CDN.
+Everything runs **entirely in your browser**. There is no server, no upload, no network call. The photo is read locally (`FileReader`) and **never leaves your machine**. The UI font (Roboto, weights 400/500, latin subset) is vendored locally under `vendor/fonts/` (Apache-2.0, see `vendor/fonts/ATTRIBUTION.md`). The shadcn/ui controls and their styles are bundled locally — fully offline, no CDN.
 
 ## How to open
 
@@ -172,12 +172,14 @@ Modern browsers automatically apply the EXIF rotation tag when displaying a phot
 
 The application uses **React 19 and strict TypeScript**. React owns the controls, forms, tabs, menus and readouts; a small external store owns active editing and persistence. The imperative canvas engine is shared by live display and PNG export. Pure domain modules under `src/domain/` own geometry, scene normalization and comparison math.
 
+Controls use local **shadcn/ui** source under `src/components/ui/`, with Radix primitives and Tailwind CSS v4. `components.json` configures the shadcn CLI. Theme variables live in `src/styles.css`; the esbuild pipeline compiles Tailwind during builds and development.
+
 ```sh
 npm ci
 npm run build                    # strict typecheck, then production bundle
 ```
 
-The build writes a local classic-script IIFE (`dist/app.js`), `dist/app.css`, `dist/index.html`, and `dist/vendor/fonts/`, including font attribution. React and all Material registrations are bundled together; there are no runtime module fetches, CDN dependencies or generated chunks. The generated `dist/` is gitignored; test photos are not included.
+The build writes a local classic-script IIFE (`dist/app.js`), `dist/app.css`, `dist/index.html`, and `dist/vendor/fonts/`, including font attribution. React, Radix primitives and shadcn/ui controls are bundled together; there are no runtime module fetches, CDN dependencies or generated chunks. The generated `dist/` is gitignored; test photos are not included.
 
 ```sh
 npm run dev                      # StrictMode development app at http://127.0.0.1:5173
@@ -194,13 +196,14 @@ The migration preserves photo JSON v1–v6 imports/v6 exports, chart v7 JSON, ex
 npx playwright install chromium  # once, if Chromium is not already cached
 npm run build
 npm test
+npm run test:ui                   # focused offline shadcn/ui interaction smoke test
 npm run test:acceptance
 npm run test:large
 node test/loupe.test.js           # focused magnifier point/replacement/zoom check
 ```
 
 - **Numerical tests** — TypeScript tests run through `tsx`, covering photo projection/rotation and chart reconstruction, tube endpoints, derived reach, signed BB drop, explicit saddle/bar positions, JSON roundtrip and invalid inputs.
-- **Browser acceptance** — opens production `dist/index.html` from `file://` in an offline Chromium context. Exercises real Material interactions, photo placement/drag/nudge, Space-pan and cursor-anchored zoom, left-facing geometry, calibration, protractor/ghost pixel checks, PNG/JSON downloads, legacy rotation fixtures, tabs/rename/duplicate/delete, local-save and storage-failure recovery. Also covers same-tab chooser/manual cancellation, invalid and valid chart submissions by button and Enter, chart JSON/reload/derived-reach editing, chart PNG pixels, mixed photo/chart comparison, inclusion/reference/overlay controls, original root-URL storage continuity, and delayed-decode ownership. Independent comparison geometry, rendered-pixel alignment and three-photo overlay heap checks remain in the harness. Runtime HTTP(S)/WebSocket attempts and console/page errors fail the run.
+- **Browser acceptance** — opens production `dist/index.html` from `file://` in an offline Chromium context. Exercises shadcn/ui controls through native inputs and accessible roles, photo placement/drag/nudge, Space-pan and cursor-anchored zoom, left-facing geometry, calibration, protractor/ghost pixel checks, PNG/JSON downloads, legacy rotation fixtures, tabs/rename/duplicate/delete, local-save and storage-failure recovery. Also covers same-tab chooser/manual cancellation, invalid and valid chart submissions by button and Enter, chart JSON/reload/derived-reach editing, chart PNG pixels, mixed photo/chart comparison, inclusion/reference/overlay controls, original root-URL storage continuity, and delayed-decode ownership. Independent comparison geometry, rendered-pixel alignment and three-photo overlay heap checks remain in the harness. Runtime HTTP(S)/WebSocket attempts and console/page errors fail the run.
 - **Large-photo robustness** — requires `ffmpeg` and `ffprobe`; generates fixtures under gitignored `testdata/` if needed. Loads and measures an approximately 42MP original, exercises the 30MP PNG export cap (output must be between 20MP and 31MP), verifies JSON roundtrip, and recovers from an 8×8 image through Demo. Runs offline with runtime-network and console/page-error checks.
 
 The `testdata/` directory (the acceptance photos `bike.jpg` / `bike_left.jpg` + `ATTRIBUTION.md`, plus the round-10 level-import fixtures `levelbug-unrotated.json` / `levelbug-rotated.json` — both required: the harness fails outright without them) is **gitignored** — it is test input only, not part of the shipped app. Recreate the two photos from a fresh clone (the Commons original faces left; `bike.jpg` is its mirror so the harness covers both orientations):

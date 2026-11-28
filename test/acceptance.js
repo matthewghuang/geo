@@ -58,12 +58,11 @@ async function exportJSONTo(page, dest) {
   await dl.saveAs(dest);
   return JSON.parse(fs.readFileSync(dest, 'utf8'));
 }
-async function setSlider(page, v) {            // programmatic set + input event (app listens on host)
-  await page.evaluate((val) => {
-    const s = document.getElementById('thetaSlider');
-    s.value = String(val);
-    s.dispatchEvent(new Event('input', { bubbles: true }));
-  }, v);
+async function setSlider(page, v) {
+  const slider = page.getByRole('slider', { name: 'Protractor angle' });
+  await slider.focus();
+  await slider.press('Home');
+  for (let i = 0; i < (v - 60) * 2; i++) await slider.press('ArrowRight');
 }
 async function canvasHash(page) {              // sampled djb2 of live canvas pixels
   return page.evaluate(() => {
@@ -93,14 +92,14 @@ async function loadPhoto(page, file) {
 // ---- §17.5 z-section helpers (round 11: multi-bike tabs + local persistence)
 async function readTabStrip(page) {
   await page.waitForFunction(() => {
-    const tabs = Array.from(document.querySelectorAll('#bikeTabs md-primary-tab'));
-    return tabs.length > 0 && tabs.filter(tab => tab.active).length === 1;
+    const tabs = Array.from(document.querySelectorAll('#bikeTabs [role="tab"]'));
+    return tabs.length > 0 && tabs.filter(tab => tab.getAttribute('data-state') === 'active').length === 1;
   });
   return page.evaluate(() =>
-    Array.from(document.querySelectorAll('#bikeTabs md-primary-tab')).map((t) => ({
+    Array.from(document.querySelectorAll('#bikeTabs [role="tab"]')).map((t) => ({
       id: t.getAttribute('data-tab-id'),
-      label: (t.querySelector('.tab-lbl') || {}).textContent || '',
-      active: !!t.active })));
+      label: t.textContent.trim(),
+      active: t.getAttribute('data-state') === 'active' })));
 }
 const zIdOf = (list, name) => ((list.find((t) => t.label.split(' - ')[0] === name) || {}).id) || null;
 async function readOut(page) {
@@ -346,7 +345,7 @@ async function chartAndMigrationWorkflows(page) {
   await page.click('#btnSaveChart');
   await page.waitForSelector('#chartSummary:not([hidden])');
   let chart = await exportJSONTo(page, '/tmp/esta-chart-frame.json');
-  check('chart. Material submit populates same bike with frame dimensions and absent fit',
+  check('chart. manual form submit populates the same bike with frame dimensions and no fit points',
     (await readTabStrip(page)).find(t => t.active).id === chartId &&
     (await readTabStrip(page)).length === emptyTabs.length &&
     chart.results.headtubeStackMm === 560 && chart.results.headtubeReachMm === 385 &&
@@ -435,7 +434,7 @@ async function chartAndMigrationWorkflows(page) {
     Math.hypot(edited.points.front.x - 1100, edited.points.front.y - 700) > 10);
   const count = (await readTabStrip(page)).length;
   await page.setInputFiles('#importInput', '/tmp/esta-chart-fit.json');
-  await page.waitForFunction(n => document.querySelectorAll('#bikeTabs md-primary-tab').length === n + 1, count);
+  await page.waitForFunction(n => document.querySelectorAll('#bikeTabs [role="tab"]').length === n + 1, count);
   const importedId = (await readTabStrip(page)).find(t => t.active).id;
   await page.waitForTimeout(600);
   await page.reload({ waitUntil: 'load' });
@@ -565,7 +564,7 @@ async function rootStorageAndDecodeWorkflows(page) {
   await page.waitForTimeout(800);
   check('lifecycle. outgoing photo restore cannot install after entering Compare',
     await page.evaluate(() => window.__estaCompare.active &&
-      document.querySelector('#bikeTabs [data-tab-id="compare"]').active));
+      document.querySelector('#bikeTabs [role="tab"][data-tab-id="compare"]')?.getAttribute('data-state') === 'active'));
 }
 
 async function pointWorkflow(page) {
@@ -694,8 +693,7 @@ async function pointWorkflow(page) {
 
   await page.goto(PAGE_URL, { waitUntil: 'load' });
   await page.waitForSelector('#btnDemo');
-  await page.evaluate(() => Promise.all(['md-filled-button', 'md-filter-chip', 'md-switch',
-    'md-outlined-text-field', 'md-tabs'].map(name => customElements.whenDefined(name))));
+  await page.getByRole('button', { name: 'Demo' }).waitFor();
   if (process.argv.includes('--point-workflow')) {
     await pointWorkflow(page);
     await browser.close();
@@ -729,60 +727,39 @@ async function pointWorkflow(page) {
   const arcBefore = await page.textContent('#arcOut');
   await setSlider(page, 70);
   await page.waitForTimeout(120);
-  let arcAfter = await page.textContent('#arcOut');
-  let sliderOk = arcAfter !== arcBefore && /70/.test(arcAfter);
-  if (!sliderOk) {   // fallback: focus + arrow key (real input path)
-    try {
-      await page.focus('#thetaSlider');
-      await page.keyboard.press('ArrowLeft');
-      await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(120);
-      arcAfter = await page.textContent('#arcOut');
-      sliderOk = arcAfter !== arcBefore;
-      console.log('NOTE programmatic slider set did not take; used focus+Arrow fallback. arcOut=' + arcAfter);
-    } catch (e2) { console.log('NOTE slider fallback failed: ' + e2.message); }
-  }
+  const arcAfter = await page.textContent('#arcOut');
   check('d. slider 70 changes #arcOut', arcAfter !== arcBefore, 'before="' + arcBefore + '" after="' + arcAfter + '"');
   check('d. #arcOut contains 70', /70/.test(arcAfter), arcAfter);
   check('d. #arcOut at 70°: height 664.9 (constant BB radius, diagonal convention)',
     /height 664\.9/.test(arcAfter), arcAfter);
-  await page.click('#presets md-filter-chip[data-theta="80"]');
+  await page.getByRole('button', { name: '80°' }).click();
   await page.waitForTimeout(120);
   const pre = await page.evaluate(() => ({
-    slider: String(document.getElementById('thetaSlider').value),
-    sel: document.querySelector('#presets md-filter-chip[data-theta="80"]').selected }));
-  check('d. preset 80 -> slider 80 + chip selected',
-    parseFloat(pre.slider) === 80 && pre.sel === true, JSON.stringify(pre));
+    slider: document.querySelector('#thetaSlider [role="slider"]').getAttribute('aria-valuenow'),
+    sel: document.querySelector('#presets [aria-pressed="true"]')?.getAttribute('data-theta') }));
+  check('d. preset 80 -> slider 80 + toggle pressed',
+    parseFloat(pre.slider) === 80 && pre.sel === '80', JSON.stringify(pre));
   const arc80 = await page.textContent('#arcOut');
   check('d. #arcOut at 80° (non-current angle): height 664.9 + height Δ 0.0',
     /height 664\.9/.test(arc80) && /\/ 0\.0 mm$/.test(arc80), arc80);
   const h1 = await canvasHash(page);
-  await page.click('#btnProtractor');          // demo left it ON -> click turns OFF
+  await page.click('#btnProtractor');
   await page.waitForTimeout(150);
   const h2 = await canvasHash(page);
-  const swOff = await page.evaluate(() => document.getElementById('btnProtractor').selected);
+  const swOff = await page.getByRole('switch', { name: /protractor/i }).getAttribute('aria-checked');
   check('d. switch click toggles overlay (canvas pixels change)', h1 !== h2, h1 + ' vs ' + h2);
-  check('d. switch.selected now false', swOff === false, 'selected=' + swOff);
-  await page.click('#btnProtractor');          // back ON
+  check('d. switch now unchecked', swOff === 'false', 'checked=' + swOff);
+  await page.click('#btnProtractor');
   await page.waitForTimeout(150);
-
   // ---- (e) WHEELBASE scaling
-  await page.evaluate(() => {
-    const f = document.getElementById('wheelbaseInput');
-    f.value = '950';
-    f.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await page.fill('#wheelbaseInput', '950');
   await page.waitForTimeout(120);
   const d9 = num(await page.textContent('#outD')), s9 = num(await page.textContent('#outS')), h9 = num(await page.textContent('#outH'));
   check('e. diagonal scales x0.95 (tol .2mm)', Math.abs(d9 - 664.9060083951716 * 0.95) < 0.2, 'got ' + d9 + ' want ~631.66');
   check('e. setback scales x0.95 (tol .2mm)', Math.abs(s9 - 140 * 0.95) < 0.2, 'got ' + s9 + ' want ~133.0');
   check('e. height scales x0.95 (tol .2mm)', Math.abs(h9 - 664.9060083951716 * 0.95) < 0.2, 'got ' + h9 + ' want ~631.7');
   check('e. #calOut contains 950', /950/.test(await page.textContent('#calOut')), await page.textContent('#calOut'));
-  await page.evaluate(() => {
-    const f = document.getElementById('wheelbaseInput');
-    f.value = '1000';
-    f.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await page.fill('#wheelbaseInput', '1000');
   await page.waitForTimeout(120);
   const dBack = num(await page.textContent('#outD'));
   check('e. wheelbase restored to 1000 (#outD ~664.9)', Math.abs(dBack - 664.9) < 0.1, 'got ' + dBack);
@@ -1334,11 +1311,7 @@ async function pointWorkflow(page) {
   // Deterministic demo scene: 1000 px axle line = 1000 mm; saddle diagonal
   // |S-BB| = 664.906 px. Diagonal mode with 664.9 mm entered => pxPerMm ~1.000.
   async function setNumberField(page, id, val) {
-    await page.evaluate(([fid, v]) => {
-      const f = document.getElementById(fid);
-      f.value = v;
-      f.dispatchEvent(new Event('input', { bubbles: true }));
-    }, [id, val]);
+    await page.fill('#' + id, String(val));
     await page.waitForTimeout(120);
   }
   await page.reload({ waitUntil: 'load' });
@@ -1350,15 +1323,13 @@ async function pointWorkflow(page) {
   const layoutP = await page.evaluate(() => ({
     inSidebar: document.getElementById('sidebar').contains(document.getElementById('wheelbaseInput')),
     inToolbar: document.getElementById('toolbar').contains(document.getElementById('wheelbaseInput')),
-    wbTag: document.getElementById('wheelbaseInput').tagName.toLowerCase(),
     wbType: document.getElementById('wheelbaseInput').type,
     diagPlaceholder: document.getElementById('diagonalInput').placeholder,
-    wbChip: document.getElementById('btnScaleWheelbase').selected,
-    diagChip: document.getElementById('btnScaleDiagonal').selected }));
-  check('p. #wheelbaseInput lives in the sidebar Calibration panel (md-outlined-text-field, number)',
-    layoutP.inSidebar && !layoutP.inToolbar && layoutP.wbTag === 'md-outlined-text-field' &&
-    layoutP.wbType === 'number', JSON.stringify(layoutP));
-  check('p. scale chips present, Wheelbase selected by default, diagonal placeholder set',
+    wbChip: document.getElementById('btnScaleWheelbase').getAttribute('aria-pressed') === 'true',
+    diagChip: document.getElementById('btnScaleDiagonal').getAttribute('aria-pressed') === 'true' }));
+  check('p. #wheelbaseInput lives in the sidebar Calibration panel and is a number input',
+    layoutP.inSidebar && !layoutP.inToolbar && layoutP.wbType === 'number', JSON.stringify(layoutP));
+  check('p. scale toggles present, Wheelbase pressed by default, diagonal placeholder set',
     layoutP.wbChip === true && layoutP.diagChip === false && layoutP.diagPlaceholder === 'e.g. 650',
     JSON.stringify(layoutP));
 
@@ -1381,8 +1352,8 @@ async function pointWorkflow(page) {
     cc: document.getElementById('crossCheck').textContent,
     ccAmber: document.getElementById('crossCheck').classList.contains('amber'),
     warn: document.getElementById('warn').textContent,
-    diagChip: document.getElementById('btnScaleDiagonal').selected,
-    wbChip: document.getElementById('btnScaleWheelbase').selected }));
+    diagChip: document.getElementById('btnScaleDiagonal').getAttribute('aria-pressed') === 'true',
+    wbChip: document.getElementById('btnScaleWheelbase').getAttribute('aria-pressed') === 'true' }));
   check('p. diagonal mode: chips swapped (diagonal selected)',
     diagLive.diagChip === true && diagLive.wbChip === false, JSON.stringify(diagLive));
   const pxmmP = num((diagLive.cal.match(/[\d.]+(?=\s*px\/mm)/) || [''])[0]);
@@ -1451,7 +1422,7 @@ async function pointWorkflow(page) {
     s: document.getElementById('outS').textContent,
     h: document.getElementById('outH').textContent,
     warn: document.getElementById('warn').textContent,
-    wbChip: document.getElementById('btnScaleWheelbase').selected,
+    wbChip: document.getElementById('btnScaleWheelbase').getAttribute('aria-pressed') === 'true',
     diagVal: document.getElementById('diagonalInput').value }));
   check('p. v1 import (no calibration block): readouts restored (height recomputed 664.9), Wheelbase mode, diagonal input cleared',
     Math.abs(num(v1Imp.e) - 77.8) < 0.05 && Math.abs(num(v1Imp.d) - 664.9) < 0.05 &&
@@ -1463,7 +1434,7 @@ async function pointWorkflow(page) {
   await page.setInputFiles('#importInput', '/tmp/esta-diag-export.json');
   await page.waitForTimeout(250);
   const v2Imp = await page.evaluate(() => ({
-    diagChip: document.getElementById('btnScaleDiagonal').selected,
+    diagChip: document.getElementById('btnScaleDiagonal').getAttribute('aria-pressed') === 'true',
     diagVal: document.getElementById('diagonalInput').value,
     d: document.getElementById('outD').textContent,
     warn: document.getElementById('warn').textContent }));
@@ -1474,24 +1445,9 @@ async function pointWorkflow(page) {
   // ---- (q) ROUND-2: vendored Roboto fonts (§8.2)
   const fontQ = await page.evaluate(async () => {
     if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) { /* ignore */ } }
-    const host = document.getElementById('btnPng');
-    const mdFF = host ? getComputedStyle(host).fontFamily : '';
-    const shadowInput = document.querySelector('#wheelbaseInput') &&
-      document.querySelector('#wheelbaseInput').shadowRoot &&
-      document.querySelector('#wheelbaseInput').shadowRoot.querySelector('input');
-    const shadowFF = shadowInput ? getComputedStyle(shadowInput).fontFamily : null;
-    return {
-      robotoLoaded: document.fonts ? document.fonts.check('16px Roboto') : null,
-      mdFF, shadowFF,
-      bodyFF: getComputedStyle(document.body).fontFamily };
+    return document.fonts ? document.fonts.check('16px Roboto') : null;
   });
-  check('q. document.fonts.check(\'16px Roboto\') is true', fontQ.robotoLoaded === true,
-    JSON.stringify(fontQ));
-  check('q. rendered md-* computed font-family starts with Roboto',
-    /^["\']?Roboto["\']?,/.test(fontQ.mdFF), 'md-* font-family="' + fontQ.mdFF + '"');
-  check('q. md-outlined-text-field shadow input also Roboto',
-    !!fontQ.shadowFF && /^["\']?Roboto["\']?,/.test(fontQ.shadowFF),
-    'shadow input font-family="' + fontQ.shadowFF + '"');
+  check('q. document.fonts.check(\'16px Roboto\') is true', fontQ === true, String(fontQ));
 
   // ---- (r) ROUND-3: saddle tip marker + BB vertical plane (§9)
   // Deterministic demo scene: BB (500,700), 1 px = 1 mm; tip fixture (410,60)
@@ -1670,7 +1626,7 @@ async function pointWorkflow(page) {
       tip: t ? [parseFloat(t[1]), parseFloat(t[2]), parseFloat(t[3])] : null,
       s80: s ? [parseFloat(s[1]), parseFloat(s[2]), parseFloat(s[3])] : null,
       hook: window.__estaGhost || null,
-      protractorOn: document.getElementById('btnProtractor').selected };
+      protractorOn: document.getElementById('btnProtractor').getAttribute('aria-checked') === 'true' };
   });
   const near = (a, b, tol) => Number.isFinite(a) && Math.abs(a - b) < tol;
   // counts violet pixels (ghost fill/border/dots/labels, §10.3) in an image-px
@@ -1837,10 +1793,9 @@ async function pointWorkflow(page) {
   // t0: demo roll is 0 -> Level image disabled; no snapshot -> Reset disabled
   const lvl0 = await page.evaluate(() => ({
     level: document.getElementById('btnLevel').disabled,
-    reset: document.getElementById('btnResetRot').disabled,
-    tag: document.getElementById('btnLevel').tagName.toLowerCase() }));
-  check('t. demo (roll 0, no snapshot): #btnLevel + #btnResetRot disabled (md-text-button)',
-    lvl0.level === true && lvl0.reset === true && lvl0.tag === 'md-text-button', JSON.stringify(lvl0));
+    reset: document.getElementById('btnResetRot').disabled }));
+  check('t. demo (roll 0, no snapshot): Level and Reset are disabled',
+    lvl0.level === true && lvl0.reset === true, JSON.stringify(lvl0));
 
   // t1: the test hook rotates bitmap + points about the image center
   await page.evaluate(() => window.rotateScene(3));
@@ -2588,7 +2543,7 @@ async function pointWorkflow(page) {
       /zphoto-c/.test(zLs.index), JSON.stringify(zLs));
 
   // ---- z3: switching tabs shows the right scene + exact numbers, round trip --
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
   await page.waitForTimeout(700);
   const zOutA1 = await readOut(page);
   const zExpA = await exportJSONTo(page, '/tmp/esta-z-a-live.json');
@@ -2597,7 +2552,7 @@ async function pointWorkflow(page) {
       Math.abs(num(zOutA1.s) - Z_A.s) < 0.1 &&
       zPtDev(zExpA.points, Z_PTS_A, ['rear', 'front', 'bb', 'saddle']) < 0.5,
     JSON.stringify({ out: zOutA1, dev: zPtDev(zExpA.points, Z_PTS_A, ['rear', 'front', 'bb', 'saddle']) }));
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-b') + '"]');
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'zphoto-b') + '"]');
   await page.waitForTimeout(700);
   const zOutB1 = await readOut(page);
   const zExpB = await exportJSONTo(page, '/tmp/esta-z-b-live.json');
@@ -2607,7 +2562,7 @@ async function pointWorkflow(page) {
       Math.abs(num(zOutB1.tipH) - Z_B.tipH) < 0.1 &&
       zPtDev(zExpB.points, Z_PTS_B, ['rear', 'front', 'bb', 'saddle', 'tip']) < 0.5,
     JSON.stringify({ out: zOutB1 }));
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
   await page.waitForTimeout(700);
   const zOutA2 = await readOut(page);
   check('z. switch A -> B -> A: A\'s readout STRINGS byte-identical to the first visit (no drift)',
@@ -2615,7 +2570,7 @@ async function pointWorkflow(page) {
     JSON.stringify({ first: [zOutA1.e, zOutA1.d, zOutA1.s], again: [zOutA2.e, zOutA2.d, zOutA2.s] }));
 
   // ---- z4: page.reload() -> tabs/names/scenes/readouts/active all survive ---
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-b') + '"]');
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'zphoto-b') + '"]');
   await page.waitForTimeout(700);
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(1200);   // hydrate + active photo decode
@@ -2726,26 +2681,19 @@ async function pointWorkflow(page) {
       (await readOut(page)).drop === 'none',
     JSON.stringify(zTabs));
 
-  // ---- z8: the strip must not steal canvas input ----------------------------
+  // ---- z8: Radix tabs handle keyboard navigation without canvas pan ----------
   const zActBefore = (zTabs.find((t) => t.active) || {}).id;
-  await page.evaluate(() => {
-    const a = document.querySelector('#bikeTabs md-primary-tab[active]');
-    if (a) a.focus();
-  });
-  const zFocus = await page.evaluate(() => document.activeElement &&
-    document.activeElement.tagName);
-  await page.keyboard.down('Space');
-  const zCur = await page.evaluate(() => getComputedStyle(document.getElementById('canvas')).cursor);
-  const zActSpace = await page.evaluate(() => {
-    const a = document.querySelector('#bikeTabs md-primary-tab[active]');
-    return a && a.getAttribute('data-tab-id');
-  });
-  await page.keyboard.up('Space');
+  const activeTab = page.locator('#bikeTabs [role="tab"][data-state="active"]');
+  await activeTab.focus();
+  await page.keyboard.press('ArrowRight');
   await page.waitForTimeout(150);
-  const zFocusAfter = await page.evaluate(() => document.activeElement === document.body);
-  check('z. Space with a focused md-primary-tab: tab NOT activated, canvas enters pan mode (grab cursor), focused control blurred (arrows keep nudging)',
-    zFocus === 'MD-PRIMARY-TAB' && zActSpace === zActBefore && zCur === 'grab' && zFocusAfter,
-    JSON.stringify({ focus: zFocus, active: [zActBefore, zActSpace], cursor: zCur, bodyFocused: zFocusAfter }));
+  const zActAfter = await page.locator('#bikeTabs [role="tab"][data-state="active"]').getAttribute('data-tab-id');
+  await page.keyboard.press('Space');
+  const zFocusedId = await page.evaluate(() => document.activeElement?.getAttribute('data-tab-id'));
+  check('z. tab ArrowRight activates the next tab and Space keeps tab focus',
+    zActAfter !== zActBefore && zFocusedId === zActAfter,
+    JSON.stringify({ before: zActBefore, after: zActAfter, focused: zFocusedId }));
+  await page.locator('#bikeTabs [role="tab"][data-tab-id="' + zActBefore + '"]').click();
 
   // ---- z9: degradation A — indexedDB.open() fails; localStorage rescues ------
   await page.addInitScript(() => {
@@ -2799,7 +2747,7 @@ async function pointWorkflow(page) {
   check('z. IDB failure: photo-less restore shows #drop with the re-load invitation',
     zSt.drop !== 'none' && /load it again/.test(zSt.notice),
     JSON.stringify({ drop: zSt.drop, notice: zSt.notice }));
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'zphoto-a') + '"]');
   await page.waitForTimeout(500);
   zSt = await readOut(page);
   check('z. IDB failure: switching to zphoto-a restores ITS numbers without a photo (71.6/474.3/150.0) + notice names the tab to re-load',
@@ -2861,7 +2809,7 @@ async function pointWorkflow(page) {
   const zBeforeDel = await exportJSONTo(page, '/tmp/esta-z-del-before.json');
   const zOutBeforeDel = await readOut(page);
   const zActiveId = (zTabs.find((t) => t.active) || {}).id;
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'zphoto-c') + '"]', { button: 'right' });
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'zphoto-c') + '"]', { button: 'right' });
   await page.waitForTimeout(150);
   await page.click('#tabMenu [data-act="delete"]');
   await page.waitForTimeout(300);
@@ -2877,7 +2825,7 @@ async function pointWorkflow(page) {
     JSON.stringify({ tabs: zTabs, dev: zPtDev(zAfterDel.points, zBeforeDel.points,
       ['rear', 'front', 'bb', 'saddle']) }));
   // (b) deleting the ACTIVE tab selects the PREVIOUS neighbour
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'Endurance') + '"]');
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'Endurance') + '"]');
   await page.waitForTimeout(700);
   const zOutEnd = await readOut(page);
   check('z. setup: Endurance tab active with its numbers (66.8)',
@@ -2893,7 +2841,7 @@ async function pointWorkflow(page) {
       Math.abs(num(zOut.e) - Z_A.e) < 0.05 && Math.abs(num(zOut.d) - Z_A.d) < 0.1,
     JSON.stringify({ tabs: zTabs, out: zOut }));
   // (c) deleting the FIRST active tab falls forward to the NEXT one
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(zTabs, 'Bike 1') + '"]');
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'Bike 1') + '"]');
   await page.waitForTimeout(400);
   await page.click('#btnTabMenu');
   await page.waitForTimeout(120);
@@ -3096,7 +3044,7 @@ async function pointWorkflow(page) {
   // delete the leftover empty "Bike 1" so the compare palette indexes are
   // deterministic: [wphoto-a, PXL…, wphoto-c, wphoto-d] -> ['#ffd43b', …]
   let wTabs = await readTabStrip(page);
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + zIdOf(wTabs, 'Bike 1') + '"]',
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(wTabs, 'Bike 1') + '"]',
     { button: 'right' });
   await page.waitForTimeout(150);
   await page.click('#tabMenu [data-act="delete"]');
@@ -3145,7 +3093,7 @@ async function pointWorkflow(page) {
     JSON.stringify(wTabs));
   for (const [nm, id, fx] of [['a', idA, W_FIX.wphoto_a], ['b', idB, W_FIX.wphoto_b],
                               ['c', idC, W_FIX.wphoto_c]]) {
-    await page.click('#bikeTabs md-primary-tab[data-tab-id="' + id + '"]');
+    await page.click('#bikeTabs [role="tab"][data-tab-id="' + id + '"]');
     // wait for THIS tab's eSTA to appear — the 12.5 MP photo restore is async
     await page.waitForFunction((t) =>
       document.getElementById('outE').textContent === t,
@@ -3163,22 +3111,22 @@ async function pointWorkflow(page) {
   await page.waitForTimeout(400);
   wTabs = await readTabStrip(page);
   const wUi = await page.evaluate(() => ({
-    compareTab: !!document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"]'),
-    compareActive: !!(document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"]') || {}).active,
+    compareTab: !!document.querySelector('#bikeTabs [role="tab"][data-tab-id="compare"]'),
+    compareActive: document.querySelector('#bikeTabs [role="tab"][data-tab-id="compare"]')?.getAttribute('data-state') === 'active',
     panelShown: !document.getElementById('comparePanel').hidden,
-    incBoxes: Array.from(document.querySelectorAll('#cmpBikes input[type=checkbox]')).map(cb => ({
-      id: cb.getAttribute('data-tab-id'), checked: cb.checked, disabled: cb.disabled })),
+    incBoxes: Array.from(document.querySelectorAll('#cmpBikes [role="checkbox"]')).map(cb => ({
+      id: cb.getAttribute('data-tab-id'), checked: cb.getAttribute('aria-checked') === 'true', disabled: cb.disabled })),
     refOptions: Array.from(document.getElementById('cmpRef').options).map(o => o.textContent),
     refValue: document.getElementById('cmpRef').value,
     photoDisabled: document.getElementById('btnPhoto').disabled,
     jsonDisabled: document.getElementById('btnJson').disabled,
     importDisabled: document.getElementById('btnImport').disabled,
     demoDisabled: document.getElementById('btnDemo').disabled,
-    thetaDisabled: document.getElementById('thetaSlider').disabled,
+    thetaDisabled: document.getElementById('thetaSlider').getAttribute('aria-disabled') === 'true',
     levelDisabled: document.getElementById('btnLevel').disabled,
     protractorDisabled: document.getElementById('btnProtractor').disabled,
-    menuBtnOnCompare: !!document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"] .tab-menu-btn') }));
-  check('w. + Compare shows the special active Compare tab (outside tabs.list), panel visible, NO menu button on it (non-deletable)',
+    menuBtnOnCompare: !!document.getElementById('btnTabMenu') }));
+  check('w. Compare tab is active, the panel is visible, and no tab menu action is attached to it',
     wTabs.length === 5 && wUi.compareTab && wUi.compareActive && wUi.panelShown &&
       !wUi.menuBtnOnCompare, JSON.stringify({ tabs: wTabs, ui: wUi }));
   check('w. compare mode disables every stale-scene action: photo/json/import/demo/theta/level/protractor disabled',
@@ -3466,11 +3414,8 @@ async function pointWorkflow(page) {
   // fixture state for the reload: B excluded, reference = C, overlay ON, opacity 0.3
   await page.click('#cmp-inc-' + idB);
   await page.selectOption('#cmpRef', idC);
-  await page.evaluate(() => {
-    const s = document.getElementById('cmpOpacity');
-    s.value = '0.3';
-    s.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await page.getByRole('slider', { name: 'Overlay opacity' }).press('Home');
+  for (let i = 0; i < 6; i++) await page.getByRole('slider', { name: 'Overlay opacity' }).press('ArrowRight');
   await page.waitForTimeout(300);
   const wLSConfigured = await page.evaluate(() => localStorage.getItem('esta.tabs.compare.v1'));
   check('w. settings written immediately to the round-11 LS key esta.tabs.compare.v1 (included excludes B, reference = C, opacity 0.3)',
@@ -3494,10 +3439,10 @@ async function pointWorkflow(page) {
   const wHook7 = await page.evaluate(() => window.__estaCompare);
   const wUi7 = await page.evaluate(() => ({
     ref: document.getElementById('cmpRef').value,
-    inc: Array.from(document.querySelectorAll('#cmpBikes input[type=checkbox]'))
-      .map(cb => [cb.getAttribute('data-tab-id'), cb.checked]),
-    overlay: document.getElementById('cmpOverlay').selected,
-    opacity: document.getElementById('cmpOpacity').value,
+    inc: Array.from(document.querySelectorAll('#cmpBikes [role="checkbox"]'))
+      .map(cb => [cb.getAttribute('data-tab-id'), cb.getAttribute('aria-checked') === 'true']),
+    overlay: document.getElementById('cmpOverlay').getAttribute('aria-checked') === 'true',
+    opacity: document.querySelector('#cmpOpacity [role="slider"]').getAttribute('aria-valuenow'),
     colors: window.__estaCompare.bikes.map(b => [b.id, b.color]) }));
   check('w. after reload + reopen: reference = C, B still unchecked, overlay ON, opacity 0.3 restored (tol 1e-6)',
     wHook7.refId === idC && wHook7.overlay === true &&
@@ -3514,7 +3459,7 @@ async function pointWorkflow(page) {
     JSON.stringify({ now: wUi7.colors, before: wColors0 }));
 
   // ---- w8: switching back restores single-bike editing exactly ------------
-  await page.click('#bikeTabs md-primary-tab[data-tab-id="' + idA + '"]');
+  await page.click('#bikeTabs [role="tab"][data-tab-id="' + idA + '"]');
   await page.waitForFunction((t) =>
     document.getElementById('outE').textContent === t,
     W_FIX.wphoto_a.e.toFixed(1) + '\u00b0', { timeout: 15000 });
@@ -3522,9 +3467,9 @@ async function pointWorkflow(page) {
   const wExit = await page.evaluate(() => ({
     active: window.__estaCompare.active,
     panelHidden: document.getElementById('comparePanel').hidden,
-    compareTabGone: !document.querySelector('#bikeTabs md-primary-tab[data-tab-id="compare"]'),
+    compareTabGone: !document.querySelector('#bikeTabs [role="tab"][data-tab-id="compare"]'),
     photoEnabled: !document.getElementById('btnPhoto').disabled,
-    thetaEnabled: !document.getElementById('thetaSlider').disabled,
+    thetaEnabled: document.getElementById('thetaSlider').getAttribute('aria-disabled') !== 'true',
     drop: document.getElementById('drop').style.display }));
   const wOutA = await readOut(page);
   check('w. back on wphoto-a: Compare tab + panel gone, editing controls re-enabled, scene retained (eSTA 77.8, photo shown)',

@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { GeometryField } from "../domain/types";
 import { build, fields } from "../domain/chart-geometry";
 import { ChartDiagram } from "./ChartDiagram";
-import { Chip } from "./material";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { Label } from "./ui/label";
+import { Textarea } from "./ui/textarea";
+import { Toggle } from "./ui/toggle";
 import { fmt, type StoreProps } from "./shared";
 
 type Field = {
@@ -227,12 +231,12 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
               <p>Click a dimension to edit it. Distances in mm, angles in degrees.</p>
             </div>
             <div className="chart-modes" role="group" aria-label="Diagram dimensions">
-              <Chip selected={mode === "frame"} onClick={() => setMode("frame")}>
+              <Toggle pressed={mode === "frame"} onPressedChange={(pressed) => setMode(pressed ? "frame" : "fit")}>
                 Frame geometry
-              </Chip>
-              <Chip selected={mode === "fit"} onClick={() => setMode("fit")}>
+              </Toggle>
+              <Toggle pressed={mode === "fit"} onPressedChange={(pressed) => setMode(pressed ? "fit" : "frame")}>
                 Bike fit
-              </Chip>
+              </Toggle>
             </div>
           </header>
           <ChartDiagram
@@ -286,9 +290,9 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
         }}
       >
         <div className="chart-fields">
-          <label>
-            Bike name / frame size
-            <input
+          <div>
+            <Label htmlFor="chartName">Bike name / frame size</Label>
+            <Input
               id="chartName"
               name="name"
               type="text"
@@ -300,7 +304,7 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
                 store.commands.setChartName(event.currentTarget.value)
               }
             />
-          </label>
+          </div>
           <details>
             <summary>Dev: import geometry JSON</summary>
             <p id="geometryJSONHelp">
@@ -309,9 +313,10 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
               Load it into this form, review the measurements, then save.
               Loading replaces all measurement fields, including blanks.
             </p>
-            <label>
-              Geometry JSON
-              <textarea
+            <div>
+              <Label htmlFor="geometryJSON">Geometry JSON</Label>
+              <Textarea
+                id="geometryJSON"
                 name="geometryJSON"
                 rows={10}
                 spellCheck={false}
@@ -319,13 +324,10 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
                 value={geometryJSON}
                 onChange={(event) => setGeometryJSON(event.currentTarget.value)}
               />
-            </label>
-            <md-outlined-button
-              type="button"
-              onClick={() => store.commands.loadChartJSON(geometryJSON)}
-            >
+            </div>
+            <Button variant="outline" type="button" onClick={() => store.commands.loadChartJSON(geometryJSON)}>
               Load JSON into form
-            </md-outlined-button>
+            </Button>
           </details>
           {groups.map((group) => (
             <fieldset key={group.title}>
@@ -337,9 +339,9 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
                     key={field.key}
                     className={activeField === field.key ? "chart-field is-active" : "chart-field"}
                   >
-                    <label>
-                      {field.label}
-                      <input
+                    <div>
+                      <Label htmlFor={`chart-${field.key}`}>{field.label}</Label>
+                      <Input
                         id={`chart-${field.key}`}
                         name={field.key}
                         type="number"
@@ -362,7 +364,7 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
                           )
                         }
                       />
-                    </label>
+                    </div>
                     {field.after && <small>{field.after}</small>}
                   </div>
                 ))}
@@ -381,16 +383,17 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
             {chartForm.error}
           </p>
           <div className="chart-actions">
-            <md-filled-button id="btnSaveChart" type="submit">
+            <Button id="btnSaveChart" type="submit">
               {chart ? "Save geometry" : "Add chart bike"}
-            </md-filled-button>
-            <md-outlined-button
+            </Button>
+            <Button
               id="btnCancelChart"
+              variant="outline"
               type="button"
               onClick={store.commands.closeChartForm}
             >
               Cancel
-            </md-outlined-button>
+            </Button>
           </div>
         </div>
       </form>

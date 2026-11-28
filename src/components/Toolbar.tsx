@@ -1,8 +1,8 @@
 import { useEffect, useRef, type RefObject } from "react";
-import type { MdFilledButton } from "@material/web/button/filled-button.js";
 import type { StoreProps } from "./shared";
 import { isChoosing } from "./shared";
-import { Switch } from "./material";
+import { Button } from "./ui/button";
+import { Switch } from "./ui/switch";
 
 export function Toolbar(
   props: StoreProps & { photoInput: RefObject<HTMLInputElement | null> },
@@ -15,21 +15,21 @@ export function Toolbar(
   return (
     <div id="toolbar">
       <span id="brand">eSTA</span>
-      <md-filled-button
+      <Button
         id="btnPhoto"
         hidden={chart}
         disabled={snapshot.compare.active}
         onClick={() => photoInput.current?.click()}
       >
         Load photo
-      </md-filled-button>
-      <md-outlined-button
+      </Button>
+      <Button variant="outline"
         id="btnEditChart"
         hidden={!chart || snapshot.chartForm.open}
         onClick={() => commands.openChartForm(true)}
       >
         Edit geometry
-      </md-outlined-button>
+      </Button>
       <input
         type="file"
         id="fileInput"
@@ -45,34 +45,34 @@ export function Toolbar(
       <Switch
         id="btnProtractor"
         aria-label="Protractor"
-        selected={snapshot.protractor.on}
+        checked={snapshot.protractor.on}
         disabled={
           snapshot.compare.active || !(cal && snapshot.editor.points.bb)
         }
-        onSelected={commands.setProtractor}
+        onCheckedChange={commands.setProtractor}
       />
       <span className="lbl">Protractor</span>
-      <md-text-button
+      <Button variant="ghost"
         id="btnDemo"
         hidden={chart}
         disabled={snapshot.compare.active}
         onClick={commands.runDemo}
       >
         Demo
-      </md-text-button>
-      <md-filled-button id="btnPng" onClick={() => commands.exportPNG()}>
+      </Button>
+      <Button id="btnPng" onClick={() => commands.exportPNG()}>
         PNG
-      </md-filled-button>
-      <md-outlined-button id="btnJson" disabled={snapshot.compare.active} onClick={() => commands.exportJSON()}>
+      </Button>
+      <Button variant="outline" id="btnJson" disabled={snapshot.compare.active} onClick={() => commands.exportJSON()}>
         JSON
-      </md-outlined-button>
-      <md-outlined-button
+      </Button>
+      <Button variant="outline"
         id="btnImport"
         disabled={snapshot.compare.active}
         onClick={() => importInput.current?.click()}
       >
         Import
-      </md-outlined-button>
+      </Button>
       <input
         type="file"
         id="importInput"
@@ -92,7 +92,7 @@ export function Toolbar(
 export function BikeSourceChooser(
   props: StoreProps & { photoInput: RefObject<HTMLInputElement | null> },
 ) {
-  const choose = useRef<MdFilledButton>(null);
+  const choose = useRef<HTMLButtonElement>(null);
   const choosing = isChoosing(props);
   useEffect(() => {
     if (choosing) choose.current?.focus();
@@ -116,13 +116,13 @@ export function BikeSourceChooser(
               Load a side-on photo, calibrate its scale and mark the bike's
               measurement points.
             </p>
-            <md-filled-button
+            <Button
               id="btnChoosePhoto"
               ref={choose}
               onClick={() => props.photoInput.current?.click()}
             >
               Choose photo
-            </md-filled-button>
+            </Button>
           </section>
           <section aria-labelledby="manualSourceHeading">
             <h3 id="manualSourceHeading">Enter geometry manually</h3>
@@ -130,12 +130,13 @@ export function BikeSourceChooser(
               Copy stack, reach and other dimensions from a manufacturer's
               geometry chart.
             </p>
-            <md-outlined-button
+            <Button
+              variant="outline"
               id="btnChooseManual"
               onClick={() => props.store.commands.openChartForm(false)}
             >
               Enter measurements
-            </md-outlined-button>
+            </Button>
           </section>
         </div>
       </div>

@@ -2,7 +2,11 @@ import { useMemo } from "react";
 import { cmpCalibrated, compareModel } from "../domain/comparison";
 import type { CompareValues } from "../domain/types";
 import { fmt, signed, type StoreProps } from "./shared";
-import { Slider, Switch } from "./material";
+import { Checkbox } from "./ui/checkbox";
+import { Label } from "./ui/label";
+import { NativeSelect, NativeSelectOption } from "./ui/native-select";
+import { Slider } from "./ui/slider";
+import { Switch } from "./ui/switch";
 const metrics: readonly (keyof CompareValues)[] = [
   "eSTA",
   "diagonalMm",
@@ -51,32 +55,28 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
             calibrated &&
             (compare.included === null || compare.included.includes(tab.id));
           return (
-            <label className="cmp-inc" key={tab.id}>
-              <input
+            <div className="cmp-inc" key={tab.id}>
+              <Checkbox
                 id={"cmp-inc-" + tab.id}
-                type="checkbox"
                 data-tab-id={tab.id}
                 disabled={!calibrated}
                 checked={!!included}
-                onChange={(event) =>
-                  commands.setCompareIncluded(
-                    tab.id,
-                    event.currentTarget.checked,
-                  )
+                onCheckedChange={(checked) =>
+                  commands.setCompareIncluded(tab.id, checked === true)
                 }
               />
-              <span>
+              <Label htmlFor={"cmp-inc-" + tab.id}>
                 {tab.name}
                 {tab.scene?.version === 7 ? " · chart" : ""}
                 {calibrated ? "" : " · not calibrated"}
-              </span>
-            </label>
+              </Label>
+            </div>
           );
         })}
       </div>
       <div id="cmpRefRow">
-        <span className="lbl">Reference</span>
-        <select
+        <Label className="lbl" htmlFor="cmpRef">Reference</Label>
+        <NativeSelect
           id="cmpRef"
           value={model.refId ?? ""}
           onChange={(event) =>
@@ -84,18 +84,18 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
           }
         >
           {model.drawn.map((bike) => (
-            <option value={bike.id} key={bike.id}>
+            <NativeSelectOption value={bike.id} key={bike.id}>
               {bike.name}
-            </option>
+            </NativeSelectOption>
           ))}
-        </select>
+        </NativeSelect>
       </div>
       <div id="cmpOverlayRow">
         <Switch
           id="cmpOverlay"
           aria-label="Photo overlay"
-          selected={compare.overlay}
-          onSelected={commands.setCompareOverlay}
+          checked={compare.overlay}
+          onCheckedChange={commands.setCompareOverlay}
         />
         <span className="lbl">Photo overlay</span>
         <span className="lbl">opacity</span>
@@ -104,9 +104,9 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
           min={0}
           max={1}
           step={0.05}
-          value={compare.opacity}
+          value={[compare.opacity]}
           aria-label="Overlay opacity"
-          onValue={commands.setCompareOpacity}
+          onValueChange={(value) => commands.setCompareOpacity(value[0])}
         />
       </div>
       <div id="cmpAlign">BB-aligned · axle horizontal · shared mm scale</div>
