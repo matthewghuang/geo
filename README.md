@@ -12,7 +12,7 @@ For an existing installation, keep the root `index.html` at its original locatio
 
 ## Placing measurement points
 
-Load a photo (file picker or drag-and-drop). The crosshair and **4× magnifier** are available immediately on hover; no measurement mode is selected.
+Load a photo (file picker or drag-and-drop). The crosshair and **4× magnifier** are available immediately on hover; no measurement mode is selected. Existing points near the cursor appear in the magnifier with their marker colors and selection ring, so you can see their current positions before replacing them.
 
 **Left-click a location, then choose its point type from the popup menu.** Placement uses the original image location, not where you click the menu. All 11 point types are available in any order:
 
@@ -190,6 +190,7 @@ npm run build
 npm test
 npm run test:acceptance
 npm run test:large
+node test/loupe.test.js           # focused magnifier point/replacement/zoom check
 ```
 
 - **Numerical tests** — TypeScript tests run through `tsx`, covering photo projection/rotation and chart reconstruction, tube endpoints, derived reach, signed BB drop, explicit saddle/bar positions, JSON roundtrip and invalid inputs.

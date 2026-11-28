@@ -481,11 +481,12 @@ function drawFrameGuides(
 function drawMarkers(
   ctx: CanvasRenderingContext2D,
   o: DrawOptions,
-  labels: Label[],
+  labels: Label[] | null,
   render: RenderContext,
+  zoom = o.zoom,
 ) {
   var L = o.L,
-    z = o.zoom;
+    z = zoom;
   for (var i = 0; i < KEYS.length; i++) {
     var k = KEYS[i],
       p = render.snapshot.editor.points[k];
@@ -514,7 +515,7 @@ function drawMarkers(
     ctx.arc(p.x, p.y, (2.5 * L) / z, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    labels.push({ x: p.x, y: p.y, text: LBL2[k], color: col, dx: 9, dy: -8 });
+    labels?.push({ x: p.x, y: p.y, text: LBL2[k], color: col, dx: 9, dy: -8 });
   }
 }
 
@@ -578,6 +579,7 @@ function drawLoupe(
   ctx.scale(lz, lz);
   ctx.translate(-imgPt.x, -imgPt.y);
   ctx.drawImage(render.runtime.img, 0, 0);
+  drawMarkers(ctx, o, null, render, lz);
   ctx.restore();
   ctx.save();
   var ca = 8 * L;
