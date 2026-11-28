@@ -155,6 +155,7 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
   const form = useRef<HTMLFormElement>(null);
   const [mode, setMode] = useState<"frame" | "fit">("frame");
   const [activeField, setActiveField] = useState<GeometryField | null>(null);
+  const [geometryJSON, setGeometryJSON] = useState("");
   const preview = useMemo(() => {
     if (!chartForm.open) return { scene: null, error: "" };
     try {
@@ -185,6 +186,7 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
   useEffect(() => {
     setActiveField(null);
     setMode("frame");
+    setGeometryJSON("");
   }, [chartForm.editId]);
   const g = chart?.geometry;
   const summary =
@@ -299,6 +301,32 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
               }
             />
           </label>
+          <details>
+            <summary>Dev: import geometry JSON</summary>
+            <p id="geometryJSONHelp">
+              Paste the screenshot extraction response or a geometry object.
+              Lengths use mm; angles use degrees. Metadata is ignored.
+              Load it into this form, review the measurements, then save.
+              Loading replaces all measurement fields, including blanks.
+            </p>
+            <label>
+              Geometry JSON
+              <textarea
+                name="geometryJSON"
+                rows={10}
+                spellCheck={false}
+                aria-describedby="geometryJSONHelp"
+                value={geometryJSON}
+                onChange={(event) => setGeometryJSON(event.currentTarget.value)}
+              />
+            </label>
+            <md-outlined-button
+              type="button"
+              onClick={() => store.commands.loadChartJSON(geometryJSON)}
+            >
+              Load JSON into form
+            </md-outlined-button>
+          </details>
           {groups.map((group) => (
             <fieldset key={group.title}>
               <legend>{group.title}</legend>

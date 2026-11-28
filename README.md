@@ -10,6 +10,12 @@ Everything runs **entirely in your browser**. There is no server, no upload, no 
 
 For an existing installation, keep the root `index.html` at its original location and build alongside it. It loads the same application bundle and retains the existing browser-storage URL. Moving `dist/` elsewhere or using another browser can use a different storage location; transfer measurements with JSON and the matching original photo rather than assuming storage follows the files.
 
+### Dev: paste extracted geometry JSON
+
+Choose **Enter measurements** on an empty bike tab. Open **Dev: import geometry JSON** and paste either a screenshot extraction response containing `geometry` or the geometry object itself. Click **Load JSON into form**, review or edit the measurements and bike name / frame size, then click **Add chart bike**. The same control is available under **Edit geometry**.
+
+Lengths use millimetres; angles use degrees. Only geometry fields are loaded; `frameSize`, `evidence`, and `warnings` metadata are ignored. Missing or null fields become blank. Loading replaces the draft measurements, but does not save the bike until you submit the manual form. Invalid JSON or invalid geometry leaves the draft unchanged and shows an error. Parsing stays in the browser; this feature makes no model or network call.
+
 ## Placing measurement points
 
 Load a photo (file picker or drag-and-drop). The crosshair and **4× magnifier** are available immediately on hover; no measurement mode is selected. Existing points near the cursor appear in the magnifier with their marker colors and selection ring, so you can see their current positions before replacing them.

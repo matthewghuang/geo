@@ -138,6 +138,7 @@ export interface AppCommands {
   closeChartForm(): void;
   setChartField(key: string, value: string): void;
   setChartName(name: string): void;
+  loadChartJSON(raw: string): void;
   saveChartForm(): void;
   enterCompare(): void;
   leaveCompare(): void;

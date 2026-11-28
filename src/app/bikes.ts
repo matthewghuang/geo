@@ -16,6 +16,7 @@ export function createBikeCommands(
   | "closeChartForm"
   | "setChartField"
   | "setChartName"
+  | "loadChartJSON"
   | "saveChartForm"
   | "showTabMenu"
   | "closeMenus"
@@ -182,6 +183,31 @@ export function createBikeCommands(
       store.update((d) => {
         d.chartForm.name = name;
       });
+    },
+    loadChartJSON(raw: string) {
+      const s = store.getSnapshot();
+      if (!s.chartForm.open || !s.chartForm.editId) return;
+      try {
+        const data: unknown = JSON.parse(raw);
+        if (!data || typeof data !== "object" || Array.isArray(data))
+          throw new Error("Enter a geometry JSON object.");
+        const source = "geometry" in data ? data.geometry : data;
+        const scene = build(source);
+        store.update((d) => {
+          d.chartForm.values = Object.fromEntries(
+            fields.map((key) => [
+              key,
+              scene.geometry[key] == null ? "" : String(scene.geometry[key]),
+            ]),
+          );
+          d.chartForm.error = "";
+        });
+      } catch (error) {
+        store.update((d) => {
+          d.chartForm.error =
+            error instanceof Error ? error.message : String(error);
+        });
+      }
     },
     saveChartForm() {
       const s = store.getSnapshot();

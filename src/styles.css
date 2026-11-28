@@ -148,9 +148,10 @@
   #chartForm legend{font-weight:500;color:#2f4858;padding:0 8px 0 0}
   .chart-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
   #chartForm label{display:flex;flex-direction:column;gap:5px;margin:8px 0;color:#40484d;font-size:12px}
-  #chartForm input{box-sizing:border-box;width:100%;min-width:0;padding:9px;border:1px solid #97a2a9;
+  #chartForm input,#chartForm textarea{box-sizing:border-box;width:100%;min-width:0;padding:9px;border:1px solid #97a2a9;
     border-radius:5px;font:inherit;font-size:14px;background:#fff;color:#1a1f22}
-  #chartForm input:focus{outline:2px solid #2f4858;outline-offset:1px}
+  #chartForm textarea{resize:vertical;font-family:monospace}
+  #chartForm input:focus,#chartForm textarea:focus{outline:2px solid #2f4858;outline-offset:1px}
   #chartForm .is-active label{color:var(--md-sys-color-primary);font-weight:500}
   #chartForm small{display:block;color:#5a646b;font-size:11px}
   #chartForm details{margin-top:10px}
