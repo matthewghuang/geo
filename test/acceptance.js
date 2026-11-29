@@ -352,11 +352,11 @@ async function chartAndMigrationWorkflows(page) {
     chart.results.eSTA === null && chart.points.saddle === null && chart.points.bar === null);
   await page.click('#btnCompare');
   await page.waitForFunction(() => window.__estaCompare.active);
-  check('chart. frame-only comparison displays dashes for absent saddle and bar fit',
+  check('chart. frame-only comparison reports absent saddle and bar fit as not measured',
     await page.evaluate(id => {
-      const row = document.querySelector('#cmpLegend tr[data-tab-id="' + id + '"]');
+      const row = document.querySelector('#cmpCards article[data-tab-id="' + id + '"]');
       return ['eSTA', 'diagonalMm', 'barStackMm', 'barReachMm'].every(key =>
-        row.querySelector('[data-metric="' + key + '"]').textContent.trim() === '—');
+        row.querySelector('[data-metric="' + key + '"]').textContent.trim() === 'Not measured');
     }, chartId));
   await page.click('#bikeTabs [data-tab-id="' + chartId + '"]');
   await page.click('#btnEditChart');
@@ -3224,7 +3224,7 @@ async function pointWorkflow(page) {
   });
   const wLegend = await page.evaluate(() => {
     const rows = {};
-    document.querySelectorAll('#cmpLegend tr[data-tab-id]').forEach(tr => {
+    document.querySelectorAll('#cmpCards article[data-tab-id]').forEach(tr => {
       const id = tr.getAttribute('data-tab-id');
       const cells = {}, deltas = {};
       tr.querySelectorAll('[data-metric]').forEach(td => {
@@ -3293,9 +3293,9 @@ async function pointWorkflow(page) {
     Math.abs(wBS - (W_FIX.wphoto_b.s - W_FIX.wphoto_a.s)) < 0.1 &&
       Math.abs(wTS - (W_FIX.wphoto_b.ts - W_FIX.wphoto_a.ts)) < 0.1,
     JSON.stringify({ setbackDelta: wBS, tipSetbackDelta: wTS }));
-  check('w. reference row carries no delta (all —) + legend names/colors match the tabs/hook',
+  check('w. reference card carries no delta + comparison names/colors match the tabs/hook',
     idA in wLegend &&
-      Object.keys(wMetricKey).every(m => wLegend[idA].deltas[m] === '—') &&
+      Object.keys(wMetricKey).every(m => wLegend[idA].deltas[m] === undefined) &&
       wLegend[idA].color === wHook.bikes.find(b => b.id === idA).color &&
       wLegend[idC].name === 'wphoto-c',
     JSON.stringify({ a: wLegend[idA], cColor: wLegend[idC] && wLegend[idC].color }));
@@ -3307,9 +3307,9 @@ async function pointWorkflow(page) {
     !!wDEx && wDEx.reason === 'not calibrated' && wD.included === false &&
       wD.pts === null && wD.values === null && wD.rayEnd === null &&
       wD.pxPerMm === null, JSON.stringify({ excluded: wDEx, bike: wD }));
-  check('w. legend flags it: row "excluded — not calibrated" with its data-tab-id + data-color',
+  check('w. comparison flags an uncalibrated bike with its data-tab-id + data-color',
     !!wLegend[idD] && wLegend[idD].excluded &&
-      /excluded \u2014 not calibrated/.test(wLegend[idD].text) &&
+      /Excluded \u2014 not calibrated/.test(wLegend[idD].text) &&
       !!wLegend[idD].color, JSON.stringify(wLegend[idD]));
   const wDCount = await colorCount(page, wHex(wD.color), wTol);
   check('w. PROBE: the uncalibrated tab\'s colour has ZERO pixels on the canvas (never drawn)',
@@ -3338,7 +3338,7 @@ async function pointWorkflow(page) {
   async function wLegend2(p) {
     return p.evaluate(() => {
       const rows = {};
-      document.querySelectorAll('#cmpLegend tr[data-tab-id]').forEach(tr => {
+      document.querySelectorAll('#cmpCards article[data-tab-id]').forEach(tr => {
         rows[tr.getAttribute('data-tab-id')] = true; });
       return rows;
     });

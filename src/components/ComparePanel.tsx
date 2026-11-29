@@ -7,28 +7,52 @@ import { Label } from "./ui/label";
 import { NativeSelect, NativeSelectOption } from "./ui/native-select";
 import { Slider } from "./ui/slider";
 import { Switch } from "./ui/switch";
-const metrics: readonly (keyof CompareValues)[] = [
-  "eSTA",
-  "diagonalMm",
-  "setbackMm",
-  "tipSetbackMm",
-  "tipHeightMm",
-  "headtubeStackMm",
-  "headtubeReachMm",
-  "barStackMm",
-  "barReachMm",
+type Metric = {
+  key: keyof CompareValues;
+  label: string;
+  increase: string;
+  decrease: string;
+  summary?: boolean;
+};
+
+const groups: readonly { name: string; metrics: readonly Metric[] }[] = [
+  {
+    name: "Saddle",
+    metrics: [
+      { key: "diagonalMm", label: "BB → saddle distance", increase: "longer", decrease: "shorter", summary: true },
+      { key: "setbackMm", label: "Saddle setback", increase: "farther back", decrease: "farther forward", summary: true },
+      { key: "eSTA", label: "Effective seat-tube angle", increase: "steeper", decrease: "slacker" },
+      { key: "tipSetbackMm", label: "Saddle-tip setback", increase: "farther back", decrease: "farther forward" },
+      { key: "tipHeightMm", label: "BB → saddle-tip distance", increase: "longer", decrease: "shorter" },
+    ],
+  },
+  {
+    name: "Frame",
+    metrics: [
+      { key: "headtubeStackMm", label: "Frame stack", increase: "higher", decrease: "lower", summary: true },
+      { key: "headtubeReachMm", label: "Frame reach", increase: "longer", decrease: "shorter", summary: true },
+    ],
+  },
+  {
+    name: "Handlebar",
+    metrics: [
+      { key: "barStackMm", label: "Handlebar stack", increase: "higher", decrease: "lower", summary: true },
+      { key: "barReachMm", label: "Handlebar reach", increase: "farther forward", decrease: "closer", summary: true },
+    ],
+  },
 ];
-const headings = [
-  "eSTA",
-  "diag",
-  "setback",
-  "tip s",
-  "tip h",
-  "HT stk",
-  "HT rch",
-  "bar stk",
-  "bar rch",
-];
+
+function unit(metric: Metric): string {
+  return metric.key === "eSTA" ? "°" : " mm";
+}
+
+function difference(metric: Metric, value: number | null | undefined, reference: number | null | undefined): string {
+  if (value == null) return "Not measured";
+  if (reference == null) return "Not measured on reference";
+  const delta = Math.round((value - reference) * 10) / 10;
+  if (delta === 0) return "Same as reference";
+  return `${fmt(Math.abs(delta))}${unit(metric)} ${delta > 0 ? metric.increase : metric.decrease}`;
+}
 
 export function ComparePanel({ store, snapshot }: StoreProps) {
   const { compare, tabs } = snapshot;
@@ -114,73 +138,92 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
         />
       </div>
       <div id="cmpAlign">BB-aligned · axle horizontal · shared mm scale</div>
-      <div id="cmpLegendWrap">
-        <table id="cmpLegend">
-          <thead>
-            <tr>
-              <th aria-label="Color" />
-              <th className="cmp-name">bike</th>
-              {headings.map((heading) => (
-                <th key={heading}>{heading}</th>
-              ))}
-              <th>Δ vs ref</th>
-            </tr>
-          </thead>
-          <tbody>
-            {model.bikes.map((bike) =>
-              bike.included ? (
-                <tr key={bike.id} data-tab-id={bike.id} data-color={bike.color}>
-                  <td>
-                    <span className="cmp-sw" style={{ backgroundColor: bike.color }} aria-hidden="true" />
-                  </td>
-                  <td className="cmp-name">{bike.name}</td>
-                  {metrics.map((metric) => (
-                    <td key={metric} data-metric={metric}>
-                      {fmt(bike.values?.[metric])}
-                      {metric === "eSTA" && bike.values?.[metric] != null
-                        ? "°"
-                        : ""}
-                    </td>
-                  ))}
-                  <td className="cmp-delta">
-                    {metrics.map((metric) => {
-                      const value = bike.values?.[metric],
-                        refValue = ref?.values?.[metric];
-                      return (
-                        <span key={metric} data-delta-metric={metric}>
-                          {bike.id !== ref?.id &&
-                          value != null &&
-                          refValue != null
-                            ? signed(value - refValue) +
-                              (metric === "eSTA" ? "°" : "")
-                            : "—"}
-                        </span>
-                      );
-                    })}
-                  </td>
-                </tr>
-              ) : model.excluded.some(
-                  (item) =>
-                    item.id === bike.id && item.reason === "not calibrated",
-                ) ? (
-                <tr
-                  className="cmp-excluded"
-                  key={bike.id}
-                  data-tab-id={bike.id}
-                  data-color={bike.color}
-                >
-                  <td>
-                    <span className="cmp-sw" style={{ backgroundColor: bike.color }} aria-hidden="true" />
-                  </td>
-                  <td className="cmp-name">{bike.name}</td>
-                  <td colSpan={metrics.length + 1}>
-                    excluded — not calibrated
-                  </td>
-                </tr>
-              ) : null,
-            )}
-          </tbody>
-        </table>
+      {model.drawn.length < 2 && (
+        <p className="cmp-note">Select at least two calibrated bikes to compare differences.</p>
+      )}
+      <div id="cmpCards">
+        {model.bikes.map((bike) => {
+          const excluded = model.excluded.some(
+            (item) => item.id === bike.id && item.reason === "not calibrated",
+          );
+          if (!bike.included && !excluded) return null;
+          const isReference = bike.id === ref?.id;
+          return (
+            <article
+              className={`cmp-card${excluded ? " cmp-excluded" : ""}`}
+              key={bike.id}
+              data-tab-id={bike.id}
+              data-color={bike.color}
+              aria-labelledby={`cmp-bike-${bike.id}`}
+            >
+              <header className="cmp-card-header">
+                <span className="cmp-sw" style={{ backgroundColor: bike.color }} aria-hidden="true" />
+                <h4 className="cmp-name" id={`cmp-bike-${bike.id}`}>{bike.name}</h4>
+                {isReference && <span className="cmp-badge">Reference</span>}
+              </header>
+              {excluded ? (
+                <p className="cmp-note">Excluded — not calibrated</p>
+              ) : (
+                <>
+                  {!isReference && (
+                    <>
+                      <p className="cmp-note">Compared with {ref?.name}</p>
+                      <dl className="cmp-summary">
+                        {groups.map((group) => (
+                          <div key={group.name}>
+                            <dt>{group.name}</dt>
+                            <dd>
+                              {group.metrics.filter((metric) => metric.summary).map((metric) => (
+                                <p key={metric.key}>
+                                  <span>{metric.label}: </span>
+                                  <strong>{difference(metric, bike.values?.[metric.key], ref?.values?.[metric.key])}</strong>
+                                </p>
+                              ))}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </>
+                  )}
+                  <details className="cmp-details">
+                    <summary>All measurements</summary>
+                    {!isReference && <p className="cmp-note">Value · difference vs {ref?.name}</p>}
+                    {groups.map((group) => (
+                      <section key={group.name} aria-label={`${group.name} measurements`}>
+                        <h5>{group.name}</h5>
+                        <dl>
+                          {group.metrics.map((metric) => {
+                            const value = bike.values?.[metric.key];
+                            const refValue = ref?.values?.[metric.key];
+                            return (
+                              <div className="cmp-measurement" key={metric.key}>
+                                <dt>{metric.label}</dt>
+                                <dd>
+                                  <span data-metric={metric.key}>
+                                    {value == null ? "Not measured" : fmt(value) + unit(metric)}
+                                  </span>
+                                  {!isReference && (
+                                    <span className="cmp-delta" data-delta-metric={metric.key}>
+                                      {value == null
+                                        ? "Not measured"
+                                        : refValue == null
+                                          ? "Not measured on reference"
+                                          : signed(Math.round((value - refValue) * 10) / 10) + unit(metric)}
+                                    </span>
+                                  )}
+                                </dd>
+                              </div>
+                            );
+                          })}
+                        </dl>
+                      </section>
+                    ))}
+                  </details>
+                </>
+              )}
+            </article>
+          );
+        })}
       </div>
     </div>
   );

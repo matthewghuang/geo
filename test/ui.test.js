@@ -129,7 +129,7 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     assert.equal(await page.getByRole('checkbox').last().isDisabled(), true);
     for (const name of [/demo/, /Smoke frame/]) {
       const bikeId = await page.getByRole('checkbox', { name }).getAttribute('data-tab-id');
-      const row = page.locator(`#cmpLegend tr[data-tab-id="${bikeId}"]`);
+      const row = page.locator(`#cmpCards article[data-tab-id="${bikeId}"]`);
       const color = await row.getAttribute('data-color');
       const rgb = `rgb(${[1, 3, 5].map(start => parseInt(color.slice(start, start + 2), 16)).join(', ')})`;
       for (const swatch of [
@@ -138,7 +138,7 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
       ]) {
         const bounds = await swatch.boundingBox();
         assert.ok(bounds && bounds.width >= 12 && bounds.height >= 12,
-          'each bike has a visible color square beside its name in the list and table');
+          'each bike has a visible color square beside its name in the list and card');
         assert.equal(await swatch.evaluate(node => getComputedStyle(node).backgroundColor), rgb,
           'each color square matches its bike color');
       }
@@ -158,11 +158,11 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     const includedId = await include.getAttribute('data-tab-id');
     await include.click();
     assert.equal(await include.getAttribute('aria-checked'), 'false');
-    assert.equal(await page.locator(`#cmpLegend tr[data-tab-id="${includedId}"]`).count(), 0);
+    assert.equal(await page.locator(`#cmpCards article[data-tab-id="${includedId}"]`).count(), 0);
     assert.equal(await page.locator(`label[for="cmp-inc-${includedId}"] .cmp-sw`).isVisible(), true,
       'the color key stays visible when its bike is excluded');
     await include.click();
-    assert.equal(await page.locator(`#cmpLegend tr[data-tab-id="${includedId}"]`).count(), 1);
+    assert.equal(await page.locator(`#cmpCards article[data-tab-id="${includedId}"]`).count(), 1);
 
     const tabs = page.getByRole('tab');
     await tabs.first().focus();

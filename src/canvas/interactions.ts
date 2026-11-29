@@ -42,7 +42,7 @@ export function attachInteractions(
       element instanceof HTMLElement &&
       (element.isContentEditable ||
         element.closest(
-          "input, textarea, select, button, [role=button], [role=slider], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=checkbox], [role=switch]",
+          "input, textarea, select, button, summary, [role=button], [role=slider], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=checkbox], [role=switch]",
         ) !== null)
     );
   }

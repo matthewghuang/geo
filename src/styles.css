@@ -157,15 +157,33 @@
   #cmpRefRow .lbl,#cmpOverlayRow .lbl{color:#40484d}
   #cmpRef{max-width:170px}
   #cmpAlign{color:#5a646b;font-size:12px;margin:4px 0}
-  #cmpLegendWrap{overflow-x:auto;margin-top:4px}
-  #cmpLegend{border-collapse:collapse;font-size:10px;width:100%}
-  #cmpLegend th,#cmpLegend td{border-bottom:1px solid var(--border);
-    padding:2px 3px;text-align:right;white-space:nowrap}
-  #cmpLegend th.cmp-name,#cmpLegend td.cmp-name{text-align:left}
+  #cmpCards{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+  .cmp-card{min-width:0;padding:12px;border:1px solid var(--border);border-radius:var(--radius);
+    background:var(--card);overflow-wrap:anywhere}
+  .cmp-card-header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .cmp-card-header h4{flex:1;min-width:0;margin:0;font-size:14px;font-weight:500}
+  .cmp-badge{padding:2px 6px;border-radius:4px;background:var(--secondary);
+    color:var(--secondary-foreground);font-size:11px}
+  .cmp-note{margin:6px 0;color:var(--muted-foreground);font-size:12px}
+  .cmp-summary{margin:10px 0}
+  .cmp-summary>div+div{margin-top:10px}
+  .cmp-summary dt,.cmp-details h5{font-size:12px;font-weight:500}
+  .cmp-summary dd{margin:3px 0 0}
+  .cmp-summary p{margin:3px 0;font-size:12px;color:var(--muted-foreground)}
+  .cmp-summary strong{font-weight:500;color:var(--foreground)}
+  .cmp-details{border-top:1px solid var(--border);padding-top:8px}
+  .cmp-details summary{cursor:pointer;font-size:12px;font-weight:500;color:var(--primary)}
+  .cmp-details summary:focus-visible{outline:2px solid var(--ring);outline-offset:3px}
+  .cmp-details h5{margin:12px 0 4px}
+  .cmp-details dl{margin:0}
+  .cmp-measurement{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;
+    border-bottom:1px solid var(--border);padding:6px 0;font-size:12px}
+  .cmp-measurement dt{color:var(--muted-foreground)}
+  .cmp-measurement dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+  .cmp-delta{display:block;margin-top:2px;color:var(--muted-foreground);font-size:11px}
   #comparePanel .cmp-sw{display:inline-block;width:14px;height:14px;flex:0 0 14px;
     border:1px solid #566168;border-radius:3px;vertical-align:middle}
-  #cmpLegend tr.cmp-excluded td{color:#b06a00;text-align:left}
-  #cmpLegend .cmp-delta{color:#2f4858}
+  .cmp-excluded{background:var(--muted)}
   #chartPanel h3{margin-top:4px}
   #chartPanel p{color:#40484d;font-size:12px}
   #left{min-height:0}

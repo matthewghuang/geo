@@ -11,6 +11,7 @@
     "dev": "node scripts/build.mjs --serve",
     "test": "tsx test/geometry.test.ts && tsx test/chart-geometry.test.ts",
     "test:ui": "node test/ui.test.js",
+    "test:compare": "node test/compare.test.js",
     "test:acceptance": "tsx test/acceptance.js",
     "test:large": "tsx test/large-photo.test.js"
   },
