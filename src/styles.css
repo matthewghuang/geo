@@ -130,9 +130,11 @@
     background:var(--background);overflow-x:auto;white-space:nowrap}
   #bikeTabs{flex:0 0 auto}
   #bikeTabs [role="tablist"]{height:40px;gap:0;padding:0}
-  #bikeTabs [role="tab"]{height:100%;padding:0 16px;border-radius:0}
+  #bikeTabs [role="tab"]{height:100%;padding:0 16px;border:0;border-radius:0}
   #bikeTabs [role="tab"]::after{bottom:0;background:var(--primary)}
   #bikeTabs [role="tab"][data-state="active"]{color:var(--primary)}
+  #bikeTabs [role="tab"]:focus-visible{outline:none;box-shadow:none;
+    text-decoration:underline;text-underline-offset:4px}
   #btnNewBike{flex:0 0 auto}
   #tabNotice{flex:0 0 auto;margin-left:auto;padding-left:12px;color:#b06a00;font-size:12px}
   #tabRenameInput{box-sizing:border-box;width:calc(100% - 16px);margin:4px 8px 6px;padding:5px 8px;

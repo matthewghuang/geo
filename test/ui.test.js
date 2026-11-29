@@ -44,6 +44,12 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.getByRole('tab').first().click();
     await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
     assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'demo');
+    const tabFocusStyle = () => page.getByRole('tab', { selected: true }).evaluate(node => {
+      const style = getComputedStyle(node);
+      return { border: style.borderWidth, outline: style.outlineStyle, shadow: style.boxShadow };
+    });
+    const borderlessTab = { border: '0px', outline: 'none', shadow: 'none' };
+    assert.deepEqual(await tabFocusStyle(), borderlessTab, 'clicking a tab must not draw a border or focus ring');
 
     const exportPoints = async () => {
       const [download] = await Promise.all([
@@ -104,6 +110,10 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await tabs.first().focus();
     await page.keyboard.press('ArrowRight');
     await page.getByRole('tab', { name: /Smoke frame/, selected: true }).waitFor({ timeout: 2000 });
+    assert.deepEqual(await tabFocusStyle(), borderlessTab, 'keyboard focus must not draw a border or focus ring');
+    assert.equal(await page.getByRole('tab', { selected: true }).evaluate(node =>
+      node === document.activeElement && getComputedStyle(node).textDecorationLine.includes('underline')
+    ), true, 'keyboard focus must underline the tab label');
     await tabs.nth(1).click();
     await page.getByRole('button', { name: 'Edit geometry' }).click();
     await page.getByLabel('Bike name / frame size').fill('Updated smoke frame');
