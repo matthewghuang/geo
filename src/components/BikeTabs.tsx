@@ -35,7 +35,7 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
           else store.commands.switchTab(id);
         }}
       >
-        <TabsList aria-label="Bikes">
+        <TabsList variant="line" aria-label="Bikes">
         {tabs.map((tab) => {
           const chart = tab.scene?.version === 7;
           return (

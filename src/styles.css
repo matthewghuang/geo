@@ -125,10 +125,14 @@
   #tabMenu .tmi.disabled:hover{background:transparent}
   /* ---- §17.4 multi-bike tab strip: first child of #left, normal flow (the
      flex:1 #canvasWrap below resizes honestly through the ResizeObserver) ---- */
-  #tabStrip{display:flex;align-items:center;gap:8px;padding:2px 8px;position:relative;
+  #tabStrip{display:flex;align-items:center;gap:8px;padding:0 8px;position:relative;
     border-bottom:1px solid var(--border);
-    background:var(--secondary);overflow-x:auto;white-space:nowrap}
+    background:var(--background);overflow-x:auto;white-space:nowrap}
   #bikeTabs{flex:0 0 auto}
+  #bikeTabs [role="tablist"]{height:40px;gap:0;padding:0}
+  #bikeTabs [role="tab"]{height:100%;padding:0 16px;border-radius:0}
+  #bikeTabs [role="tab"]::after{bottom:0;background:var(--primary)}
+  #bikeTabs [role="tab"][data-state="active"]{color:var(--primary)}
   #btnNewBike{flex:0 0 auto}
   #tabNotice{flex:0 0 auto;margin-left:auto;padding-left:12px;color:#b06a00;font-size:12px}
   #tabRenameInput{box-sizing:border-box;width:calc(100% - 16px);margin:4px 8px 6px;padding:5px 8px;
