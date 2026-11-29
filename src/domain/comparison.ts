@@ -12,13 +12,17 @@ import type {
   Points,
 } from "./types";
 const KEYS = POINT_KEYS;
+// Farthest-first OKLab spacing, with at least 4.5:1 opaque contrast on #23262a.
+// Store sRGB hex so canvas, legend swatches, and PNG exports use the same colors.
 export const CMP_PALETTE = [
-  "#ffd43b",
-  "#69db7c",
-  "#66d9e8",
-  "#74c0fc",
-  "#da77f2",
-  "#ff8787",
+  "#ffdd00",
+  "#ff00ff",
+  "#00aaee",
+  "#ff5522",
+  "#44aa00",
+  "#ffbbff",
+  "#00ffee",
+  "#00ff00",
 ];
 const CMP_MARGIN = 44,
   CMP_PX_MIN = 0.02,
