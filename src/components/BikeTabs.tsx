@@ -6,7 +6,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { blurFocus, pointOptions, type StoreProps } from "./shared";
+import { pointOptions, type StoreProps } from "./shared";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
@@ -213,30 +213,6 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
         )}
         </TabsList>
       </Tabs>
-      {!compare.active && activeId !== null && (
-        <Button
-          id="btnTabMenu"
-          variant="ghost"
-          size="icon"
-          aria-label="Bike tab menu"
-          aria-haspopup="menu"
-          aria-expanded={menu.tabId === activeId}
-          onClick={(event) => {
-            blurFocus();
-            if (menu.tabId === activeId) store.commands.closeMenus();
-            else {
-              const rect = event.currentTarget.getBoundingClientRect();
-              store.commands.showTabMenu(
-                activeId,
-                rect.right - 176,
-                rect.bottom + 2,
-              );
-            }
-          }}
-        >
-          ⋮
-        </Button>
-      )}
       <Button variant="outline" id="btnNewBike" onClick={store.commands.onNewBike}>
         + New bike
       </Button>
@@ -296,15 +272,7 @@ function useOutside(
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: PointerEvent) => {
-      if (
-        event
-          .composedPath()
-          .some(
-            (node) =>
-              node === ref.current ||
-              (node instanceof HTMLElement && node.id === "btnTabMenu"),
-          )
-      )
+      if (ref.current && event.composedPath().includes(ref.current))
         return;
       store.commands.closeMenus();
     };

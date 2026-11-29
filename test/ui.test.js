@@ -199,7 +199,8 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await renamedChart.waitFor();
     assert.equal(await renamedPhoto.isVisible(), true, 'photo tab rename survives reload');
     assert.equal(await renamedChart.getAttribute('aria-selected'), 'true', 'chart tab rename on blur survives reload');
-    await page.getByRole('button', { name: 'Bike tab menu' }).click();
+    assert.equal(await page.getByRole('button', { name: 'Bike tab menu' }).count(), 0);
+    await renamedChart.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
     assert.equal(await page.getByRole('menu', { name: 'Bike actions' }).isVisible(), false, 'menu Rename closes the menu');
     assert.equal(await rename.inputValue(), 'Renamed chart', 'menu Rename uses the tab editor');

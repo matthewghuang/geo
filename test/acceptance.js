@@ -2590,7 +2590,7 @@ async function pointWorkflow(page) {
     JSON.stringify({ out: zOut, dev: zPtDev(zExpB2.points, Z_PTS_B, ['rear', 'front', 'bb', 'saddle', 'tip']) }));
 
   // ---- z5: rename via the inline input — Enter commits, Escape cancels ------
-  await page.click('#btnTabMenu');
+  await page.getByRole('tab', { selected: true }).click({ button: 'right' });
   await page.waitForTimeout(120);
   const zMenuOpen = await page.getByRole('menu', { name: 'Bike actions' }).isVisible();
   await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
@@ -2607,7 +2607,7 @@ async function pointWorkflow(page) {
     zTabs[2].active && zTabs[2].label === 'Endurance' &&
       (await page.evaluate(() => document.getElementById('tabMenu').hidden)),
     JSON.stringify(zTabs));
-  await page.click('#btnTabMenu');
+  await page.getByRole('tab', { selected: true }).click({ button: 'right' });
   await page.waitForTimeout(120);
   await page.click('#tabMenu [data-act="rename"]');
   await page.waitForTimeout(120);
@@ -2622,7 +2622,7 @@ async function pointWorkflow(page) {
     JSON.stringify(zTabs));
 
   // ---- z6: duplicate — right after the source, "<name> copy", active --------
-  await page.click('#btnTabMenu');
+  await page.getByRole('tab', { selected: true }).click({ button: 'right' });
   await page.waitForTimeout(120);
   await page.click('#tabMenu [data-act="duplicate"]');
   await page.waitForTimeout(700);
@@ -2827,7 +2827,7 @@ async function pointWorkflow(page) {
   const zOutEnd = await readOut(page);
   check('z. setup: Endurance tab active with its numbers (66.8)',
     Math.abs(num(zOutEnd.e) - Z_B.e) < 0.05, JSON.stringify(zOutEnd));
-  await page.click('#btnTabMenu');
+  await page.getByRole('tab', { selected: true }).click({ button: 'right' });
   await page.waitForTimeout(120);
   await page.click('#tabMenu [data-act="delete"]');
   await page.waitForTimeout(700);
@@ -2840,7 +2840,7 @@ async function pointWorkflow(page) {
   // (c) deleting the FIRST active tab falls forward to the NEXT one
   await page.click('#bikeTabs [role="tab"][data-tab-id="' + zIdOf(zTabs, 'Bike 1') + '"]');
   await page.waitForTimeout(400);
-  await page.click('#btnTabMenu');
+  await page.getByRole('tab', { selected: true }).click({ button: 'right' });
   await page.waitForTimeout(120);
   await page.click('#tabMenu [data-act="delete"]');
   await page.waitForTimeout(700);
@@ -2851,17 +2851,17 @@ async function pointWorkflow(page) {
       Math.abs(num(zOut.e) - Z_A.e) < 0.05,
     JSON.stringify({ tabs: zTabs, out: zOut }));
   // (d) cascade to exactly one tab (never zero)
-  await page.click('#btnTabMenu');
+  await page.getByRole('tab', { selected: true }).click({ button: 'right' });
   await page.waitForTimeout(120);
   await page.click('#tabMenu [data-act="delete"]');   // active -> next = Endurance copy
   await page.waitForTimeout(700);
-  await page.click('#btnTabMenu');
+  await page.getByRole('tab', { selected: true }).click({ button: 'right' });
   await page.waitForTimeout(120);
   await page.click('#tabMenu [data-act="delete"]');   // active -> next = PXL
   await page.waitForTimeout(900);
   zTabs = await readTabStrip(page);
   // (e) zero-tab guard: delete is disabled/refused on the last tab
-  await page.click('#btnTabMenu');
+  await page.getByRole('tab', { selected: true }).click({ button: 'right' });
   await page.waitForTimeout(150);
   const zDelState = await page.evaluate(() => ({
     menuOpen: !document.getElementById('tabMenu').hidden,
