@@ -162,7 +162,8 @@
   #cmpLegend th,#cmpLegend td{border-bottom:1px solid var(--border);
     padding:2px 3px;text-align:right;white-space:nowrap}
   #cmpLegend th.cmp-name,#cmpLegend td.cmp-name{text-align:left}
-  #cmpLegend .cmp-sw{width:9px;height:9px;border-radius:2px;padding:0}
+  #comparePanel .cmp-sw{display:inline-block;width:14px;height:14px;flex:0 0 14px;
+    border:1px solid #566168;border-radius:3px;vertical-align:middle}
   #cmpLegend tr.cmp-excluded td{color:#b06a00;text-align:left}
   #cmpLegend .cmp-delta{color:#2f4858}
   #chartPanel h3{margin-top:4px}

@@ -136,7 +136,7 @@ Click **Add chart bike** to populate the current tab. The tool draws a labelled,
 
 Open **`+ Compare`** to compare chart and photo bikes together. Both use the existing BB alignment, horizontal axle datum and common mm scale. Choose a reference bike for signed deltas; include/exclude bikes as usual. A photo comparison needs its optional **Head tube** marker for a frame stack/reach delta. Photo overlays apply only to bikes with actual photos.
 
-Comparison bikes use eight high-contrast colors, ordered by perceptual separation in OKLab rather than equal HSV hue steps. Canvas lines, markers, legend swatches and PNG exports share the same colors. Colors repeat after eight bikes. Color alone does not guarantee separation for every type of color vision.
+Comparison bikes use eight high-contrast colors, ordered by perceptual separation in OKLab rather than equal HSV hue steps. A bordered color square beside each bike name in the comparison list and measurement table identifies its canvas color. Names keep their normal text color for readability. Canvas lines, markers, color squares and PNG exports share the same colors. Colors repeat after eight bikes. Color alone does not guarantee separation for every type of color vision.
 
 Chart bikes support the normal rename, duplicate, delete and local persistence workflow. **JSON** exports a self-contained v7 scene containing `source: "geometry-chart"`, its name and geometry inputs. **Import** opens it as a new chart tab without requiring a photo, recomputing points from the inputs. Photo JSON imports still target the current photo bike and require its matching photo.
 

@@ -49,7 +49,8 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
     <div id="comparePanel" hidden={!compare.active}>
       <h3>Compare</h3>
       <div id="cmpBikes">
-        {tabs.map((tab) => {
+        {model.bikes.map((bike) => {
+          const tab = bike.tab;
           const calibrated = cmpCalibrated(tab);
           const included =
             calibrated &&
@@ -66,9 +67,12 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
                 }
               />
               <Label htmlFor={"cmp-inc-" + tab.id}>
-                {tab.name}
-                {tab.scene?.version === 7 ? " · chart" : ""}
-                {calibrated ? "" : " · not calibrated"}
+                <span className="cmp-sw" style={{ backgroundColor: bike.color }} aria-hidden="true" />
+                <span>
+                  {tab.name}
+                  {tab.scene?.version === 7 ? " · chart" : ""}
+                  {calibrated ? "" : " · not calibrated"}
+                </span>
               </Label>
             </div>
           );
@@ -114,7 +118,7 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
         <table id="cmpLegend">
           <thead>
             <tr>
-              <th className="cmp-sw" />
+              <th aria-label="Color" />
               <th className="cmp-name">bike</th>
               {headings.map((heading) => (
                 <th key={heading}>{heading}</th>
@@ -126,7 +130,9 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
             {model.bikes.map((bike) =>
               bike.included ? (
                 <tr key={bike.id} data-tab-id={bike.id} data-color={bike.color}>
-                  <td className="cmp-sw" style={{ background: bike.color }} />
+                  <td>
+                    <span className="cmp-sw" style={{ backgroundColor: bike.color }} aria-hidden="true" />
+                  </td>
                   <td className="cmp-name">{bike.name}</td>
                   {metrics.map((metric) => (
                     <td key={metric} data-metric={metric}>
@@ -163,7 +169,9 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
                   data-tab-id={bike.id}
                   data-color={bike.color}
                 >
-                  <td className="cmp-sw" style={{ background: bike.color }} />
+                  <td>
+                    <span className="cmp-sw" style={{ backgroundColor: bike.color }} aria-hidden="true" />
+                  </td>
                   <td className="cmp-name">{bike.name}</td>
                   <td colSpan={metrics.length + 1}>
                     excluded — not calibrated

@@ -127,6 +127,22 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     assert.equal(await page.locator('#thetaSlider').getAttribute('aria-disabled'), 'true');
     assert.equal(await page.locator('#btnTabMenu').count(), 0);
     assert.equal(await page.getByRole('checkbox').last().isDisabled(), true);
+    for (const name of [/demo/, /Smoke frame/]) {
+      const bikeId = await page.getByRole('checkbox', { name }).getAttribute('data-tab-id');
+      const row = page.locator(`#cmpLegend tr[data-tab-id="${bikeId}"]`);
+      const color = await row.getAttribute('data-color');
+      const rgb = `rgb(${[1, 3, 5].map(start => parseInt(color.slice(start, start + 2), 16)).join(', ')})`;
+      for (const swatch of [
+        page.locator(`label[for="cmp-inc-${bikeId}"] .cmp-sw`),
+        row.locator('.cmp-sw'),
+      ]) {
+        const bounds = await swatch.boundingBox();
+        assert.ok(bounds && bounds.width >= 12 && bounds.height >= 12,
+          'each bike has a visible color square beside its name in the list and table');
+        assert.equal(await swatch.evaluate(node => getComputedStyle(node).backgroundColor), rgb,
+          'each color square matches its bike color');
+      }
+    }
     const reference = page.locator('#cmpRef');
     await reference.selectOption({ label: 'Smoke frame' });
     assert.equal(await reference.locator('option:checked').innerText(), 'Smoke frame');
@@ -143,6 +159,8 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await include.click();
     assert.equal(await include.getAttribute('aria-checked'), 'false');
     assert.equal(await page.locator(`#cmpLegend tr[data-tab-id="${includedId}"]`).count(), 0);
+    assert.equal(await page.locator(`label[for="cmp-inc-${includedId}"] .cmp-sw`).isVisible(), true,
+      'the color key stays visible when its bike is excluded');
     await include.click();
     assert.equal(await page.locator(`#cmpLegend tr[data-tab-id="${includedId}"]`).count(), 1);
 
