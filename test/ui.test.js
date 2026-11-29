@@ -167,9 +167,19 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await rename.waitFor({ state: 'visible' });
     assert.equal(await demoTab.getAttribute('aria-selected'), 'true', 'double-click activates an inactive bike');
     assert.equal(await rename.inputValue(), 'demo');
+    assert.equal(await page.getByRole('menu', { name: 'Bike actions' }).isVisible(), false, 'double-click must not open the menu');
+    const tabBounds = await demoTab.boundingBox();
+    const renameBounds = await rename.boundingBox();
+    assert.ok(renameBounds.x >= tabBounds.x && renameBounds.y >= tabBounds.y &&
+      renameBounds.x + renameBounds.width <= tabBounds.x + tabBounds.width &&
+      renameBounds.y + renameBounds.height <= tabBounds.y + tabBounds.height,
+    'rename input must stay inside the tab bounds');
     assert.equal(await rename.evaluate(node =>
       node === document.activeElement && node.selectionStart === 0 && node.selectionEnd === node.value.length
     ), true, 'double-click focuses and selects the current bike name');
+    await rename.press('ArrowLeft');
+    assert.equal(await rename.evaluate(node => node === document.activeElement), true, 'arrow keys edit the name instead of switching tabs');
+    assert.equal(await demoTab.getAttribute('aria-selected'), 'true');
     await rename.fill('Renamed photo');
     await rename.press('Enter');
     const renamedPhoto = page.getByRole('tab', { name: 'Renamed photo', exact: true });
@@ -189,6 +199,11 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await renamedChart.waitFor();
     assert.equal(await renamedPhoto.isVisible(), true, 'photo tab rename survives reload');
     assert.equal(await renamedChart.getAttribute('aria-selected'), 'true', 'chart tab rename on blur survives reload');
+    await page.getByRole('button', { name: 'Bike tab menu' }).click();
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+    assert.equal(await page.getByRole('menu', { name: 'Bike actions' }).isVisible(), false, 'menu Rename closes the menu');
+    assert.equal(await rename.inputValue(), 'Renamed chart', 'menu Rename uses the tab editor');
+    await rename.press('Escape');
     assert.deepEqual(errors, [], 'browser must have no page or console errors');
     console.log('UI smoke passed: offline forms, controls, comparison, tabs and export.');
   } finally {

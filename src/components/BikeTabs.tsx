@@ -13,6 +13,22 @@ import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 
 export function BikeTabs({ store, snapshot }: StoreProps) {
   const { tabs, activeId, compare, menu } = snapshot;
+  const renameInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (menu.renameId) {
+      renameInput.current?.focus();
+      renameInput.current?.select();
+    }
+  }, [menu.renameId]);
+  useEffect(() => {
+    if (!menu.renameId) return;
+    const commitOutside = (event: PointerEvent) => {
+      if (!event.composedPath().includes(renameInput.current as EventTarget))
+        store.commands.commitRename();
+    };
+    window.addEventListener("pointerdown", commitOutside);
+    return () => window.removeEventListener("pointerdown", commitOutside);
+  }, [menu.renameId, store]);
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
   const endDrag = () => {
@@ -48,11 +64,12 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
         {tabs.map((tab) => {
           const chart = tab.scene?.version === 7;
           return (
+            <div className="bike-tab" key={tab.id}>
             <TabsTrigger
-              key={tab.id}
               data-tab-id={tab.id}
               value={tab.id}
-              draggable
+              draggable={menu.renameId !== tab.id}
+              data-renaming={menu.renameId === tab.id || undefined}
               aria-describedby="tabReorderHint"
               aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
               data-dragging={dragId === tab.id || undefined}
@@ -113,10 +130,8 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
                   return;
                 }
               }}
-              onDoubleClick={(event) => {
+              onDoubleClick={() => {
                 cancelPress();
-                const rect = event.currentTarget.getBoundingClientRect();
-                store.commands.showTabMenu(tab.id, rect.left, rect.bottom + 2);
                 store.commands.beginRename(tab.id);
               }}
               onContextMenu={(event) => {
@@ -161,6 +176,29 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
                 {chart ? " · chart" : ""}
               </span>
             </TabsTrigger>
+            {menu.renameId === tab.id && (
+              <Input
+                id="tabRenameInput"
+                aria-label="Bike name"
+                ref={renameInput}
+                value={menu.renameValue}
+                onChange={(event) => store.commands.setRenameValue(event.currentTarget.value)}
+                onBlur={() => {
+                  if (store.getSnapshot().menu.renameId === tab.id)
+                    store.commands.commitRename();
+                }}
+                onKeyDown={(event) => {
+                  event.stopPropagation();
+                  if (event.key !== "Enter" && event.key !== "Escape") return;
+                  event.preventDefault();
+                  const trigger = event.currentTarget.previousElementSibling as HTMLElement | null;
+                  if (event.key === "Enter") store.commands.commitRename();
+                  else store.commands.cancelRename();
+                  trigger?.focus();
+                }}
+              />
+            )}
+            </div>
           );
         })}
         {compare.active && (
@@ -217,7 +255,6 @@ function useMenuPosition(
   x: number,
   y: number,
   fixed: boolean,
-  revision: string | null,
 ): CSSProperties {
   const [position, setPosition] = useState({ left: x, top: y });
   useLayoutEffect(() => {
@@ -245,7 +282,7 @@ function useMenuPosition(
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [ref, open, x, y, fixed, revision]);
+  }, [ref, open, x, y, fixed]);
   return position;
 }
 
@@ -267,8 +304,7 @@ function useOutside(
           )
       )
         return;
-      if (store.getSnapshot().menu.renameId) store.commands.commitRename();
-      else store.commands.closeMenus();
+      store.commands.closeMenus();
     };
     window.addEventListener("pointerdown", dismiss);
     return () => window.removeEventListener("pointerdown", dismiss);
@@ -277,8 +313,7 @@ function useOutside(
 
 export function TabMenu({ store, snapshot }: StoreProps) {
   const menu = snapshot.menu;
-  const ref = useRef<HTMLDivElement>(null),
-    input = useRef<HTMLInputElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const open = menu.tabId !== null;
   const position = useMenuPosition(
     ref,
@@ -286,15 +321,8 @@ export function TabMenu({ store, snapshot }: StoreProps) {
     menu.x,
     menu.y,
     true,
-    menu.renameId,
   );
   useOutside(ref, open, store);
-  useLayoutEffect(() => {
-    if (menu.renameId) {
-      input.current?.focus();
-      input.current?.select();
-    }
-  }, [menu.renameId]);
   const actions = [
     { key: "rename", label: "Rename" },
     { key: "duplicate", label: "Duplicate" },
@@ -321,31 +349,6 @@ export function TabMenu({ store, snapshot }: StoreProps) {
   };
   return (
     <div id="tabMenu" role="menu" aria-label="Bike actions" ref={ref} hidden={!open} style={position}>
-      <Input
-        type="text"
-        id="tabRenameInput"
-        aria-label="Bike name"
-        ref={input}
-        hidden={!menu.renameId}
-        value={menu.renameValue}
-        onChange={(event) =>
-          store.commands.setRenameValue(event.currentTarget.value)
-        }
-        onBlur={() => {
-          if (store.getSnapshot().menu.renameId) store.commands.commitRename();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.stopPropagation();
-            store.commands.commitRename();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            store.commands.cancelRename();
-          }
-        }}
-      />
       {actions.map((action) => (
         <Button
           variant="ghost"
@@ -371,7 +374,7 @@ export function TabMenu({ store, snapshot }: StoreProps) {
 export function ToolMenu({ store, snapshot }: StoreProps) {
   const ref = useRef<HTMLDivElement>(null);
   const menu = snapshot.menu;
-  const position = useMenuPosition(ref, menu.tool, menu.x, menu.y, false, null);
+  const position = useMenuPosition(ref, menu.tool, menu.x, menu.y, false);
   useOutside(ref, menu.tool, store);
   useLayoutEffect(() => {
     if (menu.tool) ref.current?.querySelector("button")?.focus({ preventScroll: true });

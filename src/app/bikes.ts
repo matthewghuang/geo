@@ -290,6 +290,9 @@ export function createBikeCommands(
       const tab = store.getSnapshot().tabs.find((t) => t.id === id);
       if (tab)
         store.update((d) => {
+          d.menu.tabId = null;
+          d.menu.tool = false;
+          d.menu.point = null;
           d.menu.renameId = id;
           d.menu.renameValue = tab.name;
         });

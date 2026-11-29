@@ -2592,22 +2592,19 @@ async function pointWorkflow(page) {
   // ---- z5: rename via the inline input — Enter commits, Escape cancels ------
   await page.click('#btnTabMenu');
   await page.waitForTimeout(120);
-  let zMenu = await page.evaluate(() => ({
-    open: !document.getElementById('tabMenu').hidden,
-    renameVisible: !document.getElementById('tabRenameInput').hidden }));
-  await page.click('#tabMenu [data-act="rename"]');
-  await page.waitForTimeout(120);
-  zMenu.renameVisible = await page.evaluate(() => !document.getElementById('tabRenameInput').hidden);
-  check('z. #btnTabMenu opens #tabMenu; Rename shows the inline #tabRenameInput prefilled',
-    zMenu.open && zMenu.renameVisible &&
-      (await page.inputValue('#tabRenameInput')) === 'zphoto-b',
-    JSON.stringify(zMenu));
+  const zMenuOpen = await page.getByRole('menu', { name: 'Bike actions' }).isVisible();
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  const zRename = page.getByRole('textbox', { name: 'Bike name', exact: true });
+  await zRename.waitFor();
+  check('z. menu Rename closes the menu and edits the bike name in the tab',
+    zMenuOpen && !await page.getByRole('menu', { name: 'Bike actions' }).isVisible() &&
+      await zRename.inputValue() === 'zphoto-b');
   await page.fill('#tabRenameInput', 'Endurance');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(150);
   zTabs = await readTabStrip(page);
-  check('z. rename Enter commits: label becomes "Endurance - 66.8°", menu closed',
-    zTabs[2].active && zTabs[2].label === 'Endurance - 66.8°' &&
+  check('z. rename Enter commits: label becomes "Endurance", menu closed',
+    zTabs[2].active && zTabs[2].label === 'Endurance' &&
       (await page.evaluate(() => document.getElementById('tabMenu').hidden)),
     JSON.stringify(zTabs));
   await page.click('#btnTabMenu');
@@ -2619,9 +2616,9 @@ async function pointWorkflow(page) {
   await page.waitForTimeout(150);
   zTabs = await readTabStrip(page);
   check('z. rename Escape cancels: name unchanged, input + menu closed',
-    zTabs[2].label === 'Endurance - 66.8°' &&
-      (await page.evaluate(() => document.getElementById('tabMenu').hidden &&
-        document.getElementById('tabRenameInput').hidden)),
+    zTabs[2].label === 'Endurance' &&
+      !await page.getByRole('menu', { name: 'Bike actions' }).isVisible() &&
+      !await zRename.isVisible(),
     JSON.stringify(zTabs));
 
   // ---- z6: duplicate — right after the source, "<name> copy", active --------
