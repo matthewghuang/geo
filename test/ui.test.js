@@ -50,7 +50,25 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
         childList: true, characterData: true, subtree: true,
       });
     });
+    const previousFrame = await page.locator('#canvas').evaluate(canvas => canvas.toDataURL());
+    await page.evaluate(() => {
+      const prototype = HTMLImageElement.prototype;
+      const src = Object.getOwnPropertyDescriptor(prototype, 'src');
+      Object.defineProperty(prototype, 'src', {
+        ...src,
+        set(value) {
+          Object.defineProperty(prototype, 'src', src);
+          window.resumePhotoLoad = () => src.set.call(this, value);
+        },
+      });
+    });
     await page.getByRole('tab').first().click();
+    await page.waitForFunction(() => typeof window.resumePhotoLoad === 'function');
+    assert.equal(await page.locator('#canvas').evaluate(canvas => canvas.toDataURL()),
+      previousFrame, 'keep the previous frame visible while the next photo decodes');
+    assert.equal(await page.getByText('Drop a photo here, or use Load photo above').isVisible(), false,
+      'do not flash the empty-photo prompt while restoring a saved photo');
+    await page.evaluate(() => window.resumePhotoLoad());
     await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
     assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '📷 demo');
     const photoTabLabels = await page.evaluate(() => {
@@ -59,6 +77,8 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     });
     assert.deepEqual([...new Set(photoTabLabels)], ['📷 demo'],
       'photo tab keeps its camera prefix while its image is restored');
+    assert.notEqual(await page.locator('#canvas').evaluate(canvas => canvas.toDataURL()),
+      previousFrame, 'replace the previous frame when the photo is ready');
     const tabFocusStyle = () => page.getByRole('tab', { selected: true }).evaluate(node => {
       const style = getComputedStyle(node);
       return {

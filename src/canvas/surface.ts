@@ -14,6 +14,14 @@ export function attachSurface(
   runtime.wrapper = wrapper;
 
   function draw(): void {
+    if (runtime.restoringPhoto) {
+      canvas.style.cursor = "wait";
+      return;
+    }
+    const width = Math.max(1, Math.round(runtime.logicalWidth * runtime.dpr));
+    const height = Math.max(1, Math.round(runtime.logicalHeight * runtime.dpr));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) return;
     const snapshot = store.getSnapshot();
@@ -75,11 +83,6 @@ export function attachSurface(
     runtime.logicalWidth = Math.max(1, bounds.width);
     runtime.logicalHeight = Math.max(1, bounds.height);
     runtime.dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.round(runtime.logicalWidth * runtime.dpr));
-    canvas.height = Math.max(
-      1,
-      Math.round(runtime.logicalHeight * runtime.dpr),
-    );
     draw();
   }
 

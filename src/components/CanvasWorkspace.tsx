@@ -15,6 +15,7 @@ export function CanvasWorkspace(
   }, [props.store]);
   const drop =
     !props.store.runtime.img &&
+    !props.store.runtime.restoringPhoto &&
     !props.snapshot.compare.active &&
     !isChoosing(props) &&
     !props.snapshot.chartForm.open;

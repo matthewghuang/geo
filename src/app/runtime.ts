@@ -11,6 +11,7 @@ export interface AppRuntime {
   img: SceneBitmap | null;
   originalImg: SceneBitmap | null;
   originalBlob: Blob | null;
+  restoringPhoto: boolean;
   levelSnap: { img: SceneBitmap; points: Points; rotationDeg: number } | null;
   view: { zoom: number; x: number; y: number };
   canvas: HTMLCanvasElement | null;
@@ -43,6 +44,7 @@ export function createRuntime(): AppRuntime {
     img: null,
     originalImg: null,
     originalBlob: null,
+    restoringPhoto: false,
     levelSnap: null,
     view: { zoom: 1, x: 0, y: 0 },
     canvas: null,
@@ -66,6 +68,7 @@ export function createRuntime(): AppRuntime {
 }
 export function invalidateDecodes(runtime: AppRuntime): void {
   runtime.generation++;
+  runtime.restoringPhoto = false;
   for (const cancel of runtime.decodeCleanups) cancel();
   runtime.decodeCleanups.clear();
 }

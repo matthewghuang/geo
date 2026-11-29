@@ -392,6 +392,7 @@ export function restoreTab(store: AppStore, id: string): void {
   const r = store.runtime;
   invalidateDecodes(r);
   const generation = r.generation;
+  r.restoringPhoto = tab.scene?.version !== 7 && !!tab.photo?.blob;
   // Clear ownership synchronously, before an asynchronous restore can permit an outgoing capture.
   r.img = null;
   r.originalImg = null;
@@ -459,6 +460,7 @@ export function restoreTab(store: AppStore, id: string): void {
     )
       return;
     store.cancelSave();
+    r.restoringPhoto = false;
     if (!image) {
       sceneOnly(store, id);
       return;
