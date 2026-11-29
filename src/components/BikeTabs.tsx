@@ -6,7 +6,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { blurFocus, fmt, pointOptions, type StoreProps } from "./shared";
+import { blurFocus, pointOptions, type StoreProps } from "./shared";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
@@ -24,7 +24,6 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
     press.current = null;
   };
   useEffect(() => cancelPress, []);
-  const live = snapshot.measurements.result;
   return (
     <div id="tabStrip">
       <Tabs
@@ -39,7 +38,6 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
         <TabsList aria-label="Bikes">
         {tabs.map((tab) => {
           const chart = tab.scene?.version === 7;
-          const e = tab.id === activeId ? live?.e : tab.scene?.results.eSTA;
           return (
             <TabsTrigger
               key={tab.id}
@@ -96,7 +94,6 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
               <span className="tab-lbl">
                 {tab.name}
                 {chart ? " · chart" : ""}
-                {e == null || !Number.isFinite(e) ? "" : " - " + fmt(e) + "°"}
               </span>
             </TabsTrigger>
           );

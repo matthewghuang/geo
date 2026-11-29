@@ -21,6 +21,7 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.goto(pathToFileURL(entry).href, { waitUntil: 'load' });
     await page.getByRole('button', { name: 'Demo' }).click();
     await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'demo');
     await page.getByRole('button', { name: '+ New bike' }).click();
     await page.getByRole('button', { name: 'Enter measurements' }).click();
     await page.getByLabel('Bike name / frame size').fill('Smoke frame');
@@ -38,7 +39,11 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     })) await page.locator(`[name="${name}"]`).fill(value);
     await page.locator('[name="bbDropMm"]').press('Enter');
     await page.getByRole('button', { name: 'Add chart bike' }).waitFor({ state: 'hidden' });
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'Smoke frame · chart');
+    assert.equal(await page.getByRole('tab').first().innerText(), 'demo');
     await page.getByRole('tab').first().click();
+    await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'demo');
 
     const exportPoints = async () => {
       const [download] = await Promise.all([
