@@ -123,6 +123,37 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
       page.waitForEvent('download'), page.getByRole('button', { name: 'PNG' }).click(),
     ]);
     assert.match(download.suggestedFilename(), /\.png$/i);
+    const originalOrder = await tabs.allTextContents();
+    const chartTab = page.getByRole('tab', { name: 'Updated smoke frame · chart', exact: true });
+    const demoTab = page.getByRole('tab', { name: 'demo', exact: true });
+    await chartTab.dragTo(demoTab, { targetPosition: { x: 4, y: 16 } });
+    const chartFirst = [originalOrder[1], originalOrder[0], ...originalOrder.slice(2)];
+    assert.deepEqual(await tabs.allTextContents(), chartFirst, 'dropping on the left inserts before the target');
+    assert.equal(await chartTab.getAttribute('aria-selected'), 'true');
+
+    const lastTab = tabs.last();
+    const lastBounds = await lastTab.boundingBox();
+    await chartTab.dragTo(lastTab, { targetPosition: { x: lastBounds.width - 4, y: 16 } });
+    const chartLast = [...originalOrder.filter(name => name !== originalOrder[1]), originalOrder[1]];
+    assert.deepEqual(await tabs.allTextContents(), chartLast, 'dropping on the right inserts after the target');
+    await chartTab.dragTo(chartTab);
+    assert.deepEqual(await tabs.allTextContents(), chartLast, 'dropping on the source leaves the order unchanged');
+
+    await chartTab.focus();
+    await chartTab.press('Alt+ArrowLeft');
+    const savedOrder = await tabs.allTextContents();
+    assert.deepEqual(savedOrder, [chartLast[0], chartLast[2], chartLast[1]]);
+    assert.equal(await chartTab.evaluate(node => node === document.activeElement), true);
+    await page.reload();
+    await chartTab.waitFor();
+    assert.deepEqual(await tabs.allTextContents(), savedOrder, 'tab order survives reload');
+    assert.equal(await chartTab.getAttribute('aria-selected'), 'true');
+    await page.getByRole('button', { name: 'Edit geometry' }).click();
+    assert.equal(await page.getByLabel('Bike name / frame size').inputValue(), 'Updated smoke frame');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: '+ Compare' }).click();
+    assert.deepEqual(await tabs.allTextContents(), [...savedOrder, 'Compare']);
+    assert.equal(await page.getByRole('tab', { name: 'Compare', exact: true }).getAttribute('draggable'), null);
     assert.deepEqual(errors, [], 'browser must have no page or console errors');
     console.log('UI smoke passed: offline forms, controls, comparison, tabs and export.');
   } finally {

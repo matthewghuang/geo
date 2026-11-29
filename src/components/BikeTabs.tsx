@@ -13,6 +13,12 @@ import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 
 export function BikeTabs({ store, snapshot }: StoreProps) {
   const { tabs, activeId, compare, menu } = snapshot;
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
+  const endDrag = () => {
+    setDragId(null);
+    setDrop(null);
+  };
   const press = useRef<{
     timer: ReturnType<typeof setTimeout>;
     x: number;
@@ -36,6 +42,9 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
         }}
       >
         <TabsList variant="line" aria-label="Bikes">
+        <span id="tabReorderHint" className="sr-only">
+          Drag to reorder bikes, or use Alt+Left Arrow and Alt+Right Arrow.
+        </span>
         {tabs.map((tab) => {
           const chart = tab.scene?.version === 7;
           return (
@@ -43,6 +52,56 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
               key={tab.id}
               data-tab-id={tab.id}
               value={tab.id}
+              draggable
+              aria-describedby="tabReorderHint"
+              aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+              data-dragging={dragId === tab.id || undefined}
+              data-drop={drop?.id === tab.id ? (drop.after ? "after" : "before") : undefined}
+              onDragStart={(event) => {
+                cancelPress();
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", tab.id);
+                setDragId(tab.id);
+                store.commands.closeMenus();
+              }}
+              onDragOver={(event) => {
+                if (!dragId || dragId === tab.id) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                const rect = event.currentTarget.getBoundingClientRect();
+                const after = event.clientX > rect.left + rect.width / 2;
+                setDrop((current) =>
+                  current?.id === tab.id && current.after === after
+                    ? current
+                    : { id: tab.id, after },
+                );
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+                  setDrop((current) => current?.id === tab.id ? null : current);
+              }}
+              onDrop={(event) => {
+                if (!dragId) return;
+                event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
+                store.commands.moveTab(
+                  dragId,
+                  tab.id,
+                  event.clientX > rect.left + rect.width / 2,
+                );
+                endDrag();
+              }}
+              onDragEnd={endDrag}
+              onKeyDown={(event) => {
+                if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight"))
+                  return;
+                event.preventDefault();
+                event.stopPropagation();
+                const index = tabs.findIndex((item) => item.id === tab.id);
+                const after = event.key === "ArrowRight";
+                const target = tabs[index + (after ? 1 : -1)];
+                if (target) store.commands.moveTab(tab.id, target.id, after);
+              }}
               onMouseDown={(event) => {
                 if (fired.current) event.preventDefault();
               }}

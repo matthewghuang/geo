@@ -135,6 +135,12 @@
   #bikeTabs [role="tab"][data-state="active"]{color:var(--primary)}
   #bikeTabs [role="tab"]:focus-visible{outline:none;box-shadow:none;
     text-decoration:underline;text-underline-offset:4px}
+  #bikeTabs [role="tab"][draggable="true"]{cursor:grab}
+  #bikeTabs [role="tab"][data-dragging]{opacity:.45;cursor:grabbing}
+  #bikeTabs [role="tab"][data-drop]::before{content:"";position:absolute;top:6px;bottom:6px;
+    width:2px;background:var(--primary)}
+  #bikeTabs [role="tab"][data-drop="before"]::before{left:0}
+  #bikeTabs [role="tab"][data-drop="after"]::before{right:0}
   #btnNewBike{flex:0 0 auto}
   #tabNotice{flex:0 0 auto;margin-left:auto;padding-left:12px;color:#b06a00;font-size:12px}
   #tabRenameInput{box-sizing:border-box;width:calc(100% - 16px);margin:4px 8px 6px;padding:5px 8px;

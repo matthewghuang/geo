@@ -130,6 +130,7 @@ export interface AppSnapshot {
 }
 export interface AppCommands {
   switchTab(id: string): void;
+  moveTab(id: string, targetId: string, after: boolean): void;
   onNewBike(): void;
   duplicateTab(id: string): void;
   deleteTab(id: string): void;

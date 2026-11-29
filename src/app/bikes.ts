@@ -8,6 +8,7 @@ export function createBikeCommands(
 ): Pick<
   AppCommands,
   | "switchTab"
+  | "moveTab"
   | "onNewBike"
   | "duplicateTab"
   | "deleteTab"
@@ -57,6 +58,19 @@ export function createBikeCommands(
       persistIndex();
       store.notice("tab", "");
       store.restoreTab(id);
+    },
+    moveTab(id: string, targetId: string, after: boolean) {
+      const s = store.getSnapshot();
+      const from = s.tabs.findIndex((tab) => tab.id === id);
+      const target = s.tabs.findIndex((tab) => tab.id === targetId);
+      if (from < 0 || target < 0 || from === target) return;
+      const to = target + Number(after) - Number(from < target);
+      if (from === to) return;
+      store.update((d) => {
+        const [tab] = d.tabs.splice(from, 1);
+        d.tabs.splice(to, 0, tab);
+      });
+      persistIndex();
     },
     onNewBike() {
       store.flushSave();
