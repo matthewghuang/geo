@@ -62,9 +62,10 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
           Drag to reorder bikes, or use Alt+Left Arrow and Alt+Right Arrow.
         </span>
         {tabs.map((tab) => {
-          const photo = tab.id === activeId && !compare.active
-            ? !!store.runtime.img && !snapshot.editor.chartScene
-            : !!tab.photo;
+          const photo = !!tab.photo || (
+            tab.id === activeId && !compare.active &&
+            !!store.runtime.img && !snapshot.editor.chartScene
+          );
           return (
             <div className="bike-tab" key={tab.id}>
             <TabsTrigger

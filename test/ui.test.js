@@ -41,9 +41,24 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.getByRole('button', { name: 'Add chart bike' }).waitFor({ state: 'hidden' });
     assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'Smoke frame');
     assert.equal(await page.getByRole('tab').first().innerText(), '📷 demo');
+    await page.getByRole('tab').first().evaluate(node => {
+      window.photoTabLabels = [node.textContent];
+      window.photoTabObserver = new MutationObserver(() => {
+        window.photoTabLabels.push(node.textContent);
+      });
+      window.photoTabObserver.observe(node, {
+        childList: true, characterData: true, subtree: true,
+      });
+    });
     await page.getByRole('tab').first().click();
     await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
     assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '📷 demo');
+    const photoTabLabels = await page.evaluate(() => {
+      window.photoTabObserver.disconnect();
+      return window.photoTabLabels;
+    });
+    assert.deepEqual([...new Set(photoTabLabels)], ['📷 demo'],
+      'photo tab keeps its camera prefix while its image is restored');
     const tabFocusStyle = () => page.getByRole('tab', { selected: true }).evaluate(node => {
       const style = getComputedStyle(node);
       return {
