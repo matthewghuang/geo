@@ -13,6 +13,10 @@ import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 
 export function BikeTabs({ store, snapshot }: StoreProps) {
   const { tabs, activeId, compare, menu } = snapshot;
+  const [compareOpened, setCompareOpened] = useState(compare.active);
+  useEffect(() => {
+    if (compare.active) setCompareOpened(true);
+  }, [compare.active]);
   const renameInput = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (menu.renameId) {
@@ -204,7 +208,7 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
             </div>
           );
         })}
-        {compare.active && (
+        {(compare.active || compareOpened) && (
           <TabsTrigger
             data-tab-id="compare"
             value="compare"

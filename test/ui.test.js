@@ -154,6 +154,14 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     assert.equal(await page.getByRole('tab', { selected: true }).evaluate(node =>
       node === document.activeElement
     ), true, 'keyboard navigation must focus the selected tab');
+    const compareTab = page.getByRole('tab', { name: 'Compare', exact: true });
+    assert.equal(await compareTab.isVisible(), true, 'Compare stays available after switching to a bike');
+    assert.equal(await compareTab.getAttribute('aria-selected'), 'false');
+    await compareTab.click();
+    assert.equal(await compareTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await reference.locator('option:checked').innerText(), 'Smoke frame',
+      'returning through the Compare tab keeps the comparison settings');
+    assert.equal(await overlay.getAttribute('aria-checked'), 'true');
     await tabs.nth(1).click();
     await page.getByRole('button', { name: 'Edit geometry' }).click();
     await page.getByLabel('Bike name / frame size').fill('Updated smoke frame');
@@ -163,30 +171,33 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
       page.waitForEvent('download'), page.getByRole('button', { name: 'PNG' }).click(),
     ]);
     assert.match(download.suggestedFilename(), /\.png$/i);
-    const originalOrder = await tabs.allTextContents();
+    const bikeTabs = tabs.filter({ hasNotText: /^Compare$/ });
+    const originalOrder = await bikeTabs.allTextContents();
     const chartTab = page.getByRole('tab', { name: 'Updated smoke frame', exact: true });
     const demoTab = page.getByRole('tab', { name: '📷 demo', exact: true });
     await chartTab.dragTo(demoTab, { targetPosition: { x: 4, y: 16 } });
     const chartFirst = [originalOrder[1], originalOrder[0], ...originalOrder.slice(2)];
-    assert.deepEqual(await tabs.allTextContents(), chartFirst, 'dropping on the left inserts before the target');
+    assert.deepEqual(await bikeTabs.allTextContents(), chartFirst, 'dropping on the left inserts before the target');
     assert.equal(await chartTab.getAttribute('aria-selected'), 'true');
 
-    const lastTab = tabs.last();
+    const lastTab = bikeTabs.last();
     const lastBounds = await lastTab.boundingBox();
     await chartTab.dragTo(lastTab, { targetPosition: { x: lastBounds.width - 4, y: 16 } });
     const chartLast = [...originalOrder.filter(name => name !== originalOrder[1]), originalOrder[1]];
-    assert.deepEqual(await tabs.allTextContents(), chartLast, 'dropping on the right inserts after the target');
+    assert.deepEqual(await bikeTabs.allTextContents(), chartLast, 'dropping on the right inserts after the target');
     await chartTab.dragTo(chartTab);
-    assert.deepEqual(await tabs.allTextContents(), chartLast, 'dropping on the source leaves the order unchanged');
+    assert.deepEqual(await bikeTabs.allTextContents(), chartLast, 'dropping on the source leaves the order unchanged');
 
     await chartTab.focus();
     await chartTab.press('Alt+ArrowLeft');
-    const savedOrder = await tabs.allTextContents();
+    const savedOrder = await bikeTabs.allTextContents();
+    assert.deepEqual(await tabs.allTextContents(), [...savedOrder, 'Compare'],
+      'Compare stays at the end while bike tabs are reordered');
     assert.deepEqual(savedOrder, [chartLast[0], chartLast[2], chartLast[1]]);
     assert.equal(await chartTab.evaluate(node => node === document.activeElement), true);
     await page.reload();
     await chartTab.waitFor();
-    assert.deepEqual(await tabs.allTextContents(), savedOrder, 'tab order survives reload');
+    assert.deepEqual(await bikeTabs.allTextContents(), savedOrder, 'tab order survives reload');
     assert.equal(await chartTab.getAttribute('aria-selected'), 'true');
     await page.getByRole('button', { name: 'Edit geometry' }).click();
     assert.equal(await page.getByLabel('Bike name / frame size').inputValue(), 'Updated smoke frame');
