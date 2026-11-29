@@ -2,6 +2,7 @@
 import assert from 'node:assert';
 import * as G from '../src/domain/geometry';
 import * as M from '../src/domain/measurements';
+import { cmpValues } from '../src/domain/comparison';
 import { buildScene, normalizePhotoScene } from '../src/domain/scenes';
 import type { Point, Points, SceneCalibrationInput } from '../src/domain/types';
 
@@ -159,6 +160,27 @@ ok('photo build/import persists new points and recomputes measurements', () => {
     assert.equal(imported.scene.results.effectiveSeatTubeAngleDeg,
       Math.round(M.photoGeometryResults(scene).effectiveSeatTubeAngleDeg! * 10) / 10);
   }
+});
+ok('comparison derives frame geometry from photo markers, not saddle position', () => {
+  const points = photoPoints();
+  points.bb = { x: 500, y: 770 };
+  points.saddle = { x: 500, y: 50 };
+  const scene = buildScene({ ...photoScene(points), photoName: 'bike.jpg', rotationDeg: 0 });
+  const values = cmpValues(scene, M.sceneCalibration(scene)!);
+  approx(values.seatTubeAngleDeg!, Math.atan2(670, 150) * 180 / Math.PI);
+  approx(values.eSTA!, 90);
+  approx(values.seatTubeLengthMm!, Math.hypot(150, 670));
+  approx(values.bbDropMm!, 70);
+  approx(values.chainstayMm!, Math.hypot(400, 70));
+  approx(values.headTubeAngleDeg!, Math.atan2(200, 50) * 180 / Math.PI);
+  approx(values.headtubeReachMm!, 300);
+  approx(values.headtubeStackMm!, 670);
+  scene.points.seattop = scene.points.headbottom = null;
+  const missing = cmpValues(scene, M.sceneCalibration(scene)!);
+  assert.equal(missing.seatTubeAngleDeg, null);
+  assert.equal(missing.seatTubeLengthMm, null);
+  assert.equal(missing.headTubeAngleDeg, null);
+  approx(missing.eSTA!, 90);
 });
 ok('old photo import fills new point markers with null', () => {
   const built = buildScene({ ...photoScene(), photoName: 'bike.jpg', rotationDeg: 0 });

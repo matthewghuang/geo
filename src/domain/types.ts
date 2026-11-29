@@ -133,7 +133,11 @@ export interface CompareSettings {
   opacity: number;
   alignMode: "axle";
 }
-export type CompareValues = Omit<SceneResults, "heightMm" | "rollDeg">;
+export type CompareValues = Omit<SceneResults, "heightMm" | "rollDeg"> &
+  Pick<GeometryInputs,
+    "seatTubeAngleDeg" | "seatTubeLengthMm" | "bbDropMm" |
+    "chainstayMm" | "headTubeAngleDeg"
+  >;
 export interface CompareBike {
   id: string;
   name: string;

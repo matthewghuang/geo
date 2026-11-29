@@ -17,20 +17,25 @@ type Metric = {
 
 const groups: readonly { name: string; metrics: readonly Metric[] }[] = [
   {
+    name: "Frame",
+    metrics: [
+      { key: "seatTubeAngleDeg", label: "Seat-tube angle (STA)", increase: "steeper", decrease: "slacker" },
+      { key: "seatTubeLengthMm", label: "Seat-tube length", increase: "longer", decrease: "shorter" },
+      { key: "bbDropMm", label: "BB drop", increase: "more drop", decrease: "less drop" },
+      { key: "chainstayMm", label: "Chainstay length", increase: "longer", decrease: "shorter" },
+      { key: "headTubeAngleDeg", label: "Head-tube angle", increase: "steeper", decrease: "slacker" },
+      { key: "headtubeReachMm", label: "Frame reach", increase: "longer", decrease: "shorter", summary: true },
+      { key: "headtubeStackMm", label: "Frame stack", increase: "higher", decrease: "lower", summary: true },
+    ],
+  },
+  {
     name: "Saddle",
     metrics: [
       { key: "diagonalMm", label: "BB → saddle distance", increase: "longer", decrease: "shorter", summary: true },
       { key: "setbackMm", label: "Saddle setback", increase: "farther back", decrease: "farther forward", summary: true },
-      { key: "eSTA", label: "Effective seat-tube angle", increase: "steeper", decrease: "slacker" },
+      { key: "eSTA", label: "Saddle eSTA", increase: "steeper", decrease: "slacker" },
       { key: "tipSetbackMm", label: "Saddle-tip setback", increase: "farther back", decrease: "farther forward" },
       { key: "tipHeightMm", label: "BB → saddle-tip distance", increase: "longer", decrease: "shorter" },
-    ],
-  },
-  {
-    name: "Frame",
-    metrics: [
-      { key: "headtubeStackMm", label: "Frame stack", increase: "higher", decrease: "lower", summary: true },
-      { key: "headtubeReachMm", label: "Frame reach", increase: "longer", decrease: "shorter", summary: true },
     ],
   },
   {
@@ -43,7 +48,7 @@ const groups: readonly { name: string; metrics: readonly Metric[] }[] = [
 ];
 
 function unit(metric: Metric): string {
-  return metric.key === "eSTA" ? "°" : " mm";
+  return metric.key === "eSTA" || metric.key.endsWith("AngleDeg") ? "°" : " mm";
 }
 
 function difference(metric: Metric, value: number | null | undefined, reference: number | null | undefined): string {
@@ -188,9 +193,8 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
                   <details className="cmp-details">
                     <summary>All measurements</summary>
                     {!isReference && <p className="cmp-note">Value · difference vs {ref?.name}</p>}
-                    {groups.map((group) => (
-                      <section key={group.name} aria-label={`${group.name} measurements`}>
-                        <h5>{group.name}</h5>
+                    {groups.map((group) => {
+                      const measurements = (
                         <dl>
                           {group.metrics.map((metric) => {
                             const value = bike.values?.[metric.key];
@@ -216,8 +220,19 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
                             );
                           })}
                         </dl>
-                      </section>
-                    ))}
+                      );
+                      return group.name === "Saddle" ? (
+                        <details className="cmp-saddle" key={group.name}>
+                          <summary>Saddle</summary>
+                          <section aria-label="Saddle measurements">{measurements}</section>
+                        </details>
+                      ) : (
+                        <section key={group.name} aria-label={`${group.name} measurements`}>
+                          <h5>{group.name}</h5>
+                          {measurements}
+                        </section>
+                      );
+                    })}
                   </details>
                 </>
               )}

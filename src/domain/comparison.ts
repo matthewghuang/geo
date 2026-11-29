@@ -1,5 +1,5 @@
 import * as Geom from "./geometry";
-import { sceneCalibration } from "./measurements";
+import { photoGeometryResults, sceneCalibration } from "./measurements";
 import { POINT_KEYS } from "./types";
 import type {
   BikeScene,
@@ -70,6 +70,11 @@ export function cmpValues(scene: BikeScene, cal: Calibration): CompareValues {
     headtubeReachMm: null,
     barStackMm: null,
     barReachMm: null,
+    seatTubeAngleDeg: null,
+    seatTubeLengthMm: null,
+    bbDropMm: null,
+    chainstayMm: null,
+    headTubeAngleDeg: null,
   };
   if (!bb) return v;
   if (p.saddle) {
@@ -92,6 +97,14 @@ export function cmpValues(scene: BikeScene, cal: Calibration): CompareValues {
     v.barStackMm = sr.height;
     v.barReachMm = -sr.setback;
   }
+  const frame = scene.version === 7 ? scene.geometry : photoGeometryResults(scene);
+  v.seatTubeAngleDeg = "seatTubeAngleDeg" in frame
+    ? frame.seatTubeAngleDeg
+    : frame.effectiveSeatTubeAngleDeg;
+  v.seatTubeLengthMm = frame.seatTubeLengthMm;
+  v.bbDropMm = frame.bbDropMm;
+  v.chainstayMm = frame.chainstayMm;
+  v.headTubeAngleDeg = frame.headTubeAngleDeg;
   return v;
 }
 export function compareModel(

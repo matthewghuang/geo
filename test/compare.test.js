@@ -25,10 +25,13 @@ const { chromium } = require('playwright');
     };
     await addBike('Current bike', {
       saddleDiagonalMm: 700, saddleAngleDeg: 76, barStackMm: 620, barReachMm: 475,
+      seatTubeAngleDeg: 74, seatTubeLengthMm: 520, headTubeAngleDeg: 73,
     });
     await addBike('New bike', {
       stackMm: 572, reachMm: 377,
       saddleDiagonalMm: 705, saddleAngleDeg: 76, barStackMm: 632, barReachMm: 467,
+      seatTubeAngleDeg: 73.5, seatTubeLengthMm: 510, headTubeAngleDeg: 72.5,
+      bbDropMm: 72, chainstayMm: 415,
     });
     const frameName = 'Frame only with a long model name / size 54';
     await addBike(frameName, { stackMm: 560.02 });
@@ -51,7 +54,7 @@ const { chromium } = require('playwright');
     assert.equal(await frame.getByText('Frame stack: Same as reference', { exact: true }).isVisible(), true,
       'sub-display differences must not produce 0.0 mm higher/lower');
     assert.equal(await frame.getByText('Handlebar stack: Not measured', { exact: true }).isVisible(), true);
-    assert.equal(await candidate.getByText('Effective seat-tube angle', { exact: true }).isVisible(), false,
+    assert.equal(await candidate.getByText('Saddle eSTA', { exact: true }).isVisible(), false,
       'secondary measurements start collapsed');
     const expand = candidate.getByText('All measurements', { exact: true });
     await expand.focus();
@@ -59,14 +62,48 @@ const { chromium } = require('playwright');
     const frameMeasurements = candidate.getByRole('region', { name: 'Frame measurements' });
     assert.equal(await frameMeasurements.getByText('572.0 mm', { exact: true }).isVisible(), true);
     assert.equal(await frameMeasurements.getByText('+12.0 mm', { exact: true }).isVisible(), true);
+    for (const [label, value, delta] of [
+      ['Seat-tube angle (STA)', '73.5°', '−0.5°'],
+      ['Seat-tube length', '510.0 mm', '−10.0 mm'],
+      ['BB drop', '72.0 mm', '+2.0 mm'],
+      ['Chainstay length', '415.0 mm', '+5.0 mm'],
+      ['Head-tube angle', '72.5°', '−0.5°'],
+      ['Frame reach', '377.0 mm', '−8.0 mm'],
+      ['Frame stack', '572.0 mm', '+12.0 mm'],
+    ]) {
+      const measurement = frameMeasurements.locator('.cmp-measurement').filter({
+        has: page.getByText(label, { exact: true }),
+      });
+      assert.equal(await measurement.getByText(value, { exact: true }).isVisible(), true, label);
+      assert.equal(await measurement.getByText(delta, { exact: true }).isVisible(), true, label);
+    }
+    await frameMeasurements.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/geo-compare-frame-measurements.png', fullPage: true });
+    assert.equal(await candidate.getByText('Saddle eSTA', { exact: true }).isVisible(), false,
+      'saddle measurements stay collapsed when All measurements opens');
+    const saddleToggle = candidate.locator('summary').filter({ hasText: /^Saddle$/ });
+    await saddleToggle.focus();
+    await saddleToggle.press('Enter');
     const saddleMeasurements = candidate.getByRole('region', { name: 'Saddle measurements' });
     assert.equal(await saddleMeasurements.getByText('76.0°', { exact: true }).isVisible(), true);
     assert.equal(await saddleMeasurements.getByText('+0.0°', { exact: true }).isVisible(), true);
     assert.equal(await saddleMeasurements.getByText('BB → saddle-tip distance', { exact: true }).isVisible(), true);
     assert.equal(await saddleMeasurements.getByText('Not measured', { exact: true }).count(), 4,
       'missing saddle-tip values and differences stay unavailable');
+    await saddleToggle.press('Space');
+    assert.equal(await candidate.getByText('Saddle eSTA', { exact: true }).isVisible(), false);
+    assert.equal(await frameMeasurements.getByText('73.5°', { exact: true }).isVisible(), true,
+      'collapsing saddle measurements keeps frame measurements visible');
+    await frame.getByText('All measurements', { exact: true }).click();
+    const missingFrame = frame.getByRole('region', { name: 'Frame measurements' });
+    for (const label of ['Seat-tube angle (STA)', 'Seat-tube length', 'Head-tube angle']) {
+      const measurement = missingFrame.locator('.cmp-measurement').filter({
+        has: page.getByText(label, { exact: true }),
+      });
+      assert.equal(await measurement.getByText('Not measured', { exact: true }).count(), 2, label);
+    }
     await expand.press('Space');
-    assert.equal(await candidate.getByText('Effective seat-tube angle', { exact: true }).isVisible(), false);
+    assert.equal(await candidate.getByText('Saddle eSTA', { exact: true }).isVisible(), false);
     await page.screenshot({ path: '/tmp/geo-compare-cards.png', fullPage: true });
     assert.equal(await page.locator('#sidebar').evaluate(node => node.scrollWidth <= node.clientWidth), true,
       'comparison cards must fit the sidebar without horizontal scrolling');
