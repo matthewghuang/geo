@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
@@ -122,6 +123,69 @@ const { chromium } = require('playwright');
     assert.equal(await reference.locator('option:checked').innerText(), 'Current bike',
       'excluding the reference selects a remaining included bike');
     assert.equal(await frame.getByText('Frame stack: Same as reference', { exact: true }).isVisible(), true);
+
+    // Use real photo loading and measurement import, then inspect composited pixels.
+    await page.getByRole('button', { name: '+ New bike' }).click();
+    await page.getByRole('button', { name: 'Demo', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
+    const [measurements] = await Promise.all([
+      page.waitForEvent('download'), page.getByRole('button', { name: 'JSON', exact: true }).click(),
+    ]);
+    const scene = fs.readFileSync(await measurements.path());
+    for (const [name, color] of [['red', '#ff0000'], ['blue', '#0000ff']]) {
+      await page.getByRole('button', { name: '+ New bike' }).click();
+      const image = await page.evaluate(color => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1200;
+        canvas.height = 800;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL().split(',')[1];
+      }, color);
+      await page.locator('#fileInput').setInputFiles({
+        name: `${name}.png`, mimeType: 'image/png', buffer: Buffer.from(image, 'base64'),
+      });
+      await page.getByRole('tab', { selected: true }).filter({ hasText: name }).waitFor();
+      await page.locator('#importInput').setInputFiles({
+        name: 'measurements.json', mimeType: 'application/json', buffer: scene,
+      });
+      await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
+    }
+    await page.getByRole('button', { name: '+ Compare' }).click();
+    await page.getByRole('checkbox', { name: 'demo', exact: true }).uncheck();
+    await page.getByRole('switch', { name: 'Photo overlay', exact: true }).click();
+    await page.waitForFunction(() => window.__estaCompare.photos.ready === 2);
+    const photoPixel = () => page.locator('#canvas').evaluate(canvas => {
+      const { origin, commonPxPerMm } = window.__estaCompare;
+      const dpr = window.devicePixelRatio || 1;
+      return Array.from(canvas.getContext('2d').getImageData(
+        Math.round((origin.x + 100 * commonPxPerMm) * dpr),
+        Math.round((origin.y - 200 * commonPxPerMm) * dpr), 1, 1,
+      ).data);
+    });
+    await reference.selectOption({ label: 'red' });
+    await page.waitForFunction(() => {
+      const compare = window.__estaCompare;
+      return compare.bikes.find(bike => bike.id === compare.refId)?.name === 'red';
+    });
+    let pixel = await photoPixel();
+    assert.ok(pixel[0] > pixel[2], `red reference must be the top photo: ${pixel}`);
+    await reference.selectOption({ label: 'blue' });
+    await page.waitForFunction(() => {
+      const compare = window.__estaCompare;
+      return compare.bikes.find(bike => bike.id === compare.refId)?.name === 'blue';
+    });
+    pixel = await photoPixel();
+    assert.ok(pixel[2] > pixel[0], `switching reference must put blue on top: ${pixel}`);
+    await reference.selectOption({ label: 'Current bike' });
+    await page.waitForFunction(() => {
+      const compare = window.__estaCompare;
+      return compare.bikes.find(bike => bike.id === compare.refId)?.name === 'Current bike';
+    });
+    pixel = await photoPixel();
+    assert.ok(pixel[2] > pixel[0], 'chart references keep photo tab order');
+    await page.screenshot({ path: '/tmp/geo-compare-photo-reference.png', fullPage: true });
     assert.deepEqual(errors, []);
     console.log('Comparison cards passed: directional differences, precision, missing values, keyboard expansion, reference changes and sidebar fit.');
   } finally {

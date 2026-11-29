@@ -249,7 +249,15 @@ function paintPhotos(
   let ready = 0;
   let wanted = 0;
   if (!snapshot.compare.overlay) return { ready, wanted };
-  for (const bike of model.drawn) {
+  let reference: CompareBike | undefined;
+  // Defer the reference photo without changing geometry or color order.
+  for (let index = 0; index <= model.drawn.length; index++) {
+    const bike = index === model.drawn.length ? reference : model.drawn[index];
+    if (!bike) continue;
+    if (index < model.drawn.length && bike.id === model.refId) {
+      reference = bike;
+      continue;
+    }
     if (!bike.tab.photo || !bike.scene || "source" in bike.scene) continue;
     wanted++;
     const photo = store.runtime.overlays.get(bike.id);
