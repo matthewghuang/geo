@@ -113,6 +113,12 @@ export function BikeTabs({ store, snapshot }: StoreProps) {
                   return;
                 }
               }}
+              onDoubleClick={(event) => {
+                cancelPress();
+                const rect = event.currentTarget.getBoundingClientRect();
+                store.commands.showTabMenu(tab.id, rect.left, rect.bottom + 2);
+                store.commands.beginRename(tab.id);
+              }}
               onContextMenu={(event) => {
                 event.preventDefault();
                 store.commands.showTabMenu(
@@ -261,7 +267,8 @@ function useOutside(
           )
       )
         return;
-      store.commands.closeMenus();
+      if (store.getSnapshot().menu.renameId) store.commands.commitRename();
+      else store.commands.closeMenus();
     };
     window.addEventListener("pointerdown", dismiss);
     return () => window.removeEventListener("pointerdown", dismiss);

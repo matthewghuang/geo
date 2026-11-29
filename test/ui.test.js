@@ -159,6 +159,36 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.getByRole('button', { name: '+ Compare' }).click();
     assert.deepEqual(await tabs.allTextContents(), [...savedOrder, 'Compare']);
     assert.equal(await page.getByRole('tab', { name: 'Compare', exact: true }).getAttribute('draggable'), null);
+
+    const rename = page.getByRole('textbox', { name: 'Bike name', exact: true });
+    await page.getByRole('tab', { name: 'Compare', exact: true }).dblclick();
+    assert.equal(await rename.isVisible(), false, 'Compare is not a bike and cannot be renamed');
+    await demoTab.dblclick();
+    await rename.waitFor({ state: 'visible' });
+    assert.equal(await demoTab.getAttribute('aria-selected'), 'true', 'double-click activates an inactive bike');
+    assert.equal(await rename.inputValue(), 'demo');
+    assert.equal(await rename.evaluate(node =>
+      node === document.activeElement && node.selectionStart === 0 && node.selectionEnd === node.value.length
+    ), true, 'double-click focuses and selects the current bike name');
+    await rename.fill('Renamed photo');
+    await rename.press('Enter');
+    const renamedPhoto = page.getByRole('tab', { name: 'Renamed photo', exact: true });
+    await renamedPhoto.waitFor();
+    await chartTab.dblclick();
+    assert.equal(await rename.inputValue(), 'Updated smoke frame', 'chart suffix is not part of the editable name');
+    await rename.fill('Discarded name');
+    await rename.press('Escape');
+    assert.equal(await chartTab.innerText(), 'Updated smoke frame · chart', 'Escape cancels the rename');
+    await chartTab.dblclick();
+    await rename.fill('Renamed chart');
+    await page.getByRole('button', { name: 'Edit geometry' }).click();
+    const renamedChart = page.getByRole('tab', { name: 'Renamed chart · chart', exact: true });
+    await renamedChart.waitFor();
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.reload();
+    await renamedChart.waitFor();
+    assert.equal(await renamedPhoto.isVisible(), true, 'photo tab rename survives reload');
+    assert.equal(await renamedChart.getAttribute('aria-selected'), 'true', 'chart tab rename on blur survives reload');
     assert.deepEqual(errors, [], 'browser must have no page or console errors');
     console.log('UI smoke passed: offline forms, controls, comparison, tabs and export.');
   } finally {
