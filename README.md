@@ -99,7 +99,7 @@ Toggle **Protractor** (needs both axles + BB placed). You get:
 
 ## Bike tabs — several bikes, saved locally
 
-The tab strip holds **one tab per bike**: either photo measurements or geometry-chart inputs. Tabs use flat labels with an underline on the active tab, separate from the outlined action buttons. Tab labels are never underlined, including on focus. Tabs show the bike name without eSTA; chart tabs also show `· chart`. Labels stay the same when switching bikes or updating measurements.
+The tab strip holds **one tab per bike**: either photo measurements or geometry-chart inputs. Tabs use flat labels with an underline on the active tab, separate from the outlined action buttons. Tab labels are never underlined, including on focus. Tabs show the bike name without eSTA. Photo tabs prefix the name with 📷; chart tabs and empty tabs show only the name. Labels stay the same when switching bikes or updating measurements.
 
 - **`+ New bike`** creates and activates an empty tab with two starting choices: **Measure from a photo → Choose photo** opens the image picker; **Enter geometry manually → Enter measurements** opens the geometry-chart form. Both methods populate that same tab, without creating another one. Photo tabs take the image's base name once loaded; manual tabs use the name entered in the form.
   Empty tabs retain the choice screen when revisited or reloaded. Cancelling the photo picker leaves both choices available; cancelling manual entry returns to the choice screen.

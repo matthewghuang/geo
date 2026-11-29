@@ -21,7 +21,7 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.goto(pathToFileURL(entry).href, { waitUntil: 'load' });
     await page.getByRole('button', { name: 'Demo' }).click();
     await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
-    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'demo');
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '📷 demo');
     await page.getByRole('button', { name: '+ New bike' }).click();
     await page.getByRole('button', { name: 'Enter measurements' }).click();
     await page.getByLabel('Bike name / frame size').fill('Smoke frame');
@@ -39,11 +39,11 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     })) await page.locator(`[name="${name}"]`).fill(value);
     await page.locator('[name="bbDropMm"]').press('Enter');
     await page.getByRole('button', { name: 'Add chart bike' }).waitFor({ state: 'hidden' });
-    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'Smoke frame · chart');
-    assert.equal(await page.getByRole('tab').first().innerText(), 'demo');
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'Smoke frame');
+    assert.equal(await page.getByRole('tab').first().innerText(), '📷 demo');
     await page.getByRole('tab').first().click();
     await page.waitForFunction(() => document.querySelector('#outE').textContent.trim() !== '—');
-    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'demo');
+    assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '📷 demo');
     const tabFocusStyle = () => page.getByRole('tab', { selected: true }).evaluate(node => {
       const style = getComputedStyle(node);
       return {
@@ -129,8 +129,8 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     ]);
     assert.match(download.suggestedFilename(), /\.png$/i);
     const originalOrder = await tabs.allTextContents();
-    const chartTab = page.getByRole('tab', { name: 'Updated smoke frame · chart', exact: true });
-    const demoTab = page.getByRole('tab', { name: 'demo', exact: true });
+    const chartTab = page.getByRole('tab', { name: 'Updated smoke frame', exact: true });
+    const demoTab = page.getByRole('tab', { name: '📷 demo', exact: true });
     await chartTab.dragTo(demoTab, { targetPosition: { x: 4, y: 16 } });
     const chartFirst = [originalOrder[1], originalOrder[0], ...originalOrder.slice(2)];
     assert.deepEqual(await tabs.allTextContents(), chartFirst, 'dropping on the left inserts before the target');
@@ -182,17 +182,17 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     assert.equal(await demoTab.getAttribute('aria-selected'), 'true');
     await rename.fill('Renamed photo');
     await rename.press('Enter');
-    const renamedPhoto = page.getByRole('tab', { name: 'Renamed photo', exact: true });
+    const renamedPhoto = page.getByRole('tab', { name: '📷 Renamed photo', exact: true });
     await renamedPhoto.waitFor();
     await chartTab.dblclick();
-    assert.equal(await rename.inputValue(), 'Updated smoke frame', 'chart suffix is not part of the editable name');
+    assert.equal(await rename.inputValue(), 'Updated smoke frame', 'chart name remains editable');
     await rename.fill('Discarded name');
     await rename.press('Escape');
-    assert.equal(await chartTab.innerText(), 'Updated smoke frame · chart', 'Escape cancels the rename');
+    assert.equal(await chartTab.innerText(), 'Updated smoke frame', 'Escape cancels the rename');
     await chartTab.dblclick();
     await rename.fill('Renamed chart');
     await page.getByRole('button', { name: 'Edit geometry' }).click();
-    const renamedChart = page.getByRole('tab', { name: 'Renamed chart · chart', exact: true });
+    const renamedChart = page.getByRole('tab', { name: 'Renamed chart', exact: true });
     await renamedChart.waitFor();
     await page.getByRole('button', { name: 'Cancel' }).click();
     await page.reload();
