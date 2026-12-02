@@ -1,5 +1,9 @@
 import type { PointKey, Points } from "../domain/types";
 export type SceneBitmap = HTMLImageElement | HTMLCanvasElement;
+export interface PointHistoryEntry {
+  points: Points;
+  selected: PointKey | null;
+}
 export interface OverlayPhoto {
   blob: Blob;
   cnv: HTMLCanvasElement;
@@ -26,6 +30,7 @@ export interface AppRuntime {
     startY: number;
   } | null;
   spaceDown: boolean;
+  pointDrag: { tabId: string; entry: PointHistoryEntry } | null;
   redraw: () => void;
   generation: number;
   started: boolean;
@@ -52,6 +57,7 @@ export function createRuntime(): AppRuntime {
     pointer: { x: 0, y: 0, inside: false },
     drag: null,
     spaceDown: false,
+    pointDrag: null,
     redraw: () => {},
     generation: 0,
     started: false,

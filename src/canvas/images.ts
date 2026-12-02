@@ -1,5 +1,6 @@
 import type { AppStore } from "../app/store";
 import { emptyPoints, resumeChartForm } from "../app/store";
+import { clearPointHistory } from "../app/editor";
 import {
   bitmapSize,
   invalidateDecodes,
@@ -80,6 +81,7 @@ export function installBitmap(
   blob: Blob | null,
   name: string,
   user = false,
+  preserveHistory = false,
 ): void {
   const r = store.runtime,
     before = store.getSnapshot();
@@ -98,9 +100,11 @@ export function installBitmap(
   r.originalBlob = blob;
   r.levelSnap = null;
   r.drag = null;
+  r.pointDrag = null;
   const photoName = stripExt(name);
   const pending = before.tabs.find((t) => t.id === id)?.pendingScene;
   store.update((s) => {
+    if (!preserveHistory) clearPointHistory(s, id);
     s.editor = {
       ...s.editor,
       points: emptyPoints(),
@@ -262,7 +266,11 @@ export function loadPhotoFile(store: AppStore, file: File): void {
     installBitmap(store, img, file, file.name, true);
   });
 }
-export function rotateScene(store: AppStore, deg: number): void {
+export function rotateScene(
+  store: AppStore,
+  deg: number,
+  preserveHistory = false,
+): void {
   const r = store.runtime,
     s = store.getSnapshot();
   if (
@@ -301,7 +309,9 @@ export function rotateScene(store: AppStore, deg: number): void {
     };
   }
   r.img = canvas;
+  r.pointDrag = null;
   store.update((d) => {
+    if (!preserveHistory) clearPointHistory(d, d.activeId);
     d.editor.points = points;
     d.editor.rotationDeg = norm180(d.editor.rotationDeg + deg);
     d.menu.tool = false;
@@ -342,7 +352,9 @@ export function resetRotation(store: AppStore): void {
   const snap = r.levelSnap;
   r.img = snap.img;
   r.levelSnap = null;
+  r.pointDrag = null;
   store.update((d) => {
+    clearPointHistory(d, d.activeId);
     d.editor.points = snap.points;
     d.editor.rotationDeg = norm180(snap.rotationDeg);
     d.menu.tool = false;
@@ -399,6 +411,7 @@ export function restoreTab(store: AppStore, id: string): void {
   r.originalBlob = null;
   r.levelSnap = null;
   r.drag = null;
+  r.pointDrag = null;
   store.update((s) => {
     resumeChartForm(s, id);
     s.editor.chartScene = null;
@@ -470,11 +483,11 @@ export function restoreTab(store: AppStore, id: string): void {
       const live = s.tabs.find((t) => t.id === id);
       if (live) live.pendingScene = null;
     });
-    installBitmap(store, image, blob, tab.photo?.name || tab.name);
+    installBitmap(store, image, blob, tab.photo?.name || tab.name, false, true);
     const scene = tab.scene;
     if (scene?.version === 6) {
       if (Math.abs(scene.imageRotationDeg) > 1e-12)
-        rotateScene(store, scene.imageRotationDeg);
+        rotateScene(store, scene.imageRotationDeg, true);
       applyPhotoScene(store, scene);
       store.update((s) => {
         s.warning = "";

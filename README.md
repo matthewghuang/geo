@@ -33,7 +33,7 @@ Load a photo (file picker or drag-and-drop). The crosshair and **4× magnifier**
 
 The first four points provide the main saddle measurements; the others are optional. A **checkmark** means a point is already placed; choosing it again immediately replaces it at the clicked location. The menu closes after placement, and the next click opens a fresh menu. There are no point-selection toolbar buttons or automatic next steps.
 
-Clicking an existing marker opens the same menu; **dragging** it moves it. **Arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). **Escape** or clicking outside dismisses the menu without placing anything. Menu entries also support arrow-key navigation and Enter/Space.
+Clicking an existing marker opens the same menu; **dragging** it moves it. **Arrow keys nudge** the selected marker by 1 image pixel (**Shift** = 5 px). Use **Undo** in the toolbar or press **Ctrl+Z** (**Cmd+Z** on macOS) to undo point placements, moves, or nudges; dragging a marker counts as a single undo step. **Escape** or clicking outside dismisses the menu without placing anything. Menu entries also support arrow-key navigation and Enter/Space.
 
 **Hold Space and left-drag to pan** without placing or moving markers; releasing Space or losing window focus ends that override. Scroll the mouse wheel to zoom around the cursor. Right-click also opens the same placement menu.
 

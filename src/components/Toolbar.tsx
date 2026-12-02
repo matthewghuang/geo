@@ -12,6 +12,12 @@ export function Toolbar(
   const importInput = useRef<HTMLInputElement>(null);
   const chart = !!snapshot.editor.chartScene && !snapshot.compare.active;
   const cal = snapshot.measurements.cal;
+  const canUndo =
+    !snapshot.compare.active &&
+    !snapshot.editor.chartScene &&
+    !snapshot.chartForm.open &&
+    !!store.runtime.img &&
+    !!(snapshot.activeId && snapshot.pointHistory[snapshot.activeId]?.length);
   return (
     <div id="toolbar">
       <span id="brand">eSTA</span>
@@ -22,6 +28,17 @@ export function Toolbar(
         onClick={() => photoInput.current?.click()}
       >
         Load photo
+      </Button>
+      <Button
+        variant="outline"
+        id="btnUndo"
+        hidden={chart}
+        disabled={!canUndo}
+        aria-keyshortcuts="Control+z Meta+z"
+        title="Undo point change (Ctrl/Cmd+Z)"
+        onClick={commands.undoPoint}
+      >
+        Undo
       </Button>
       <Button variant="outline"
         id="btnEditChart"
