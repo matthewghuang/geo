@@ -2,6 +2,7 @@ import type { AppStore } from "../app/store";
 import { drawScene } from "./scene-renderer";
 import { paintCompare } from "./compare-renderer";
 import { attachInteractions } from "./interactions";
+import { fitView } from "./images";
 import { publishCompare, publishGhost } from "../app/browser-hooks";
 
 export function attachSurface(
@@ -13,7 +14,21 @@ export function attachSurface(
   runtime.canvas = canvas;
   runtime.wrapper = wrapper;
 
+  function fitIfPending(bounds = wrapper.getBoundingClientRect()): boolean {
+    if (
+      !runtime.pendingFit ||
+      store.getSnapshot().compare.active ||
+      bounds.width <= 0 ||
+      bounds.height <= 0
+    )
+      return false;
+    fitView(store);
+    return true;
+  }
+
   function draw(): void {
+    if (fitIfPending()) return;
+    const snapshot = store.getSnapshot();
     if (runtime.restoringPhoto) {
       canvas.style.cursor = "wait";
       return;
@@ -24,7 +39,6 @@ export function attachSurface(
     if (canvas.height !== height) canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) return;
-    const snapshot = store.getSnapshot();
     context.setTransform(runtime.dpr, 0, 0, runtime.dpr, 0, 0);
     context.fillStyle = "#23262a";
     context.fillRect(0, 0, runtime.logicalWidth, runtime.logicalHeight);
@@ -83,6 +97,7 @@ export function attachSurface(
     runtime.logicalWidth = Math.max(1, bounds.width);
     runtime.logicalHeight = Math.max(1, bounds.height);
     runtime.dpr = window.devicePixelRatio || 1;
+    if (fitIfPending(bounds)) return;
     draw();
   }
 

@@ -22,6 +22,7 @@ export function createCompareCommands(
       store.flushSave();
       invalidateDecodes(store.runtime);
       store.runtime.drag = null;
+      store.runtime.pendingFit = false;
       store.update((s) => {
         suspendChartForm(s);
         s.compare.included = cmpSyncIncluded(s.tabs, compareSettings(s));

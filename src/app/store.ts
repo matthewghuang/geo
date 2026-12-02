@@ -580,6 +580,7 @@ export function createAppStore(): AppStore {
         runtime.originalImg = null;
         runtime.originalBlob = null;
         runtime.levelSnap = null;
+        runtime.pendingFit = false;
       };
       return cleanup;
     },
