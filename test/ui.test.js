@@ -40,6 +40,39 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.locator('[name="bbDropMm"]').press('Enter');
     await page.getByRole('button', { name: 'Add chart bike' }).waitFor({ state: 'hidden' });
     assert.equal(await page.getByRole('tab', { selected: true }).innerText(), 'Smoke frame');
+    const assertChartFitsViewport = async (label) => {
+      await page.locator('#canvas').waitFor({ state: 'visible' });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const box = await page.locator('#canvas').evaluate(canvas => {
+        const ctx = canvas.getContext('2d');
+        const { width, height } = canvas;
+        const data = ctx.getImageData(0, 0, width, height).data;
+        let minX = width, minY = height, maxX = -1, maxY = -1;
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const i = (y * width + x) * 4;
+            if (Math.abs(data[i] - 35) > 8 || Math.abs(data[i + 1] - 38) > 8 || Math.abs(data[i + 2] - 42) > 8) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        return { width, height, minX, minY, maxX, maxY };
+      });
+      assert.ok(box.maxX >= box.minX && box.maxY >= box.minY, `${label}: chart pixels must be visible on canvas`);
+      assert.ok(box.minX > 0 && box.maxX < box.width - 1, `${label}: chart must fit inside canvas horizontally (${box.minX}..${box.maxX} of ${box.width})`);
+      assert.ok(box.minY > 0 && box.maxY >= box.height * 0.6, `${label}: chart must span vertically inside canvas (${box.minY}..${box.maxY} of ${box.height})`);
+      const spanX = box.maxX - box.minX;
+      const spanY = box.maxY - box.minY;
+      assert.ok(spanX >= box.width * 0.5 || spanY >= box.height * 0.5, `${label}: chart must zoom to fill viewport (${spanX}x${spanY} in ${box.width}x${box.height})`);
+      const centerX = (box.minX + box.maxX) / 2;
+      const centerY = (box.minY + box.maxY) / 2;
+      assert.ok(Math.abs(centerX - box.width / 2) <= box.width * 0.15, `${label}: chart must be centered horizontally (${centerX} vs ${box.width / 2})`);
+      assert.ok(Math.abs(centerY - box.height / 2) <= box.height * 0.15, `${label}: chart must be centered vertically (${centerY} vs ${box.height / 2})`);
+    };
+    await assertChartFitsViewport('after Add chart bike');
     assert.equal(await page.getByRole('tab').first().innerText(), '📷 demo');
     await page.getByRole('tab').first().evaluate(node => {
       window.photoTabLabels = [node.textContent];
@@ -185,6 +218,7 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.getByLabel('Bike name / frame size').fill('Updated smoke frame');
     await page.getByRole('button', { name: 'Save geometry' }).click();
     assert.match(await page.getByRole('tab', { selected: true }).innerText(), /Updated smoke frame/);
+    await assertChartFitsViewport('after Save geometry');
     const [download] = await Promise.all([
       page.waitForEvent('download'), page.getByRole('button', { name: 'PNG' }).click(),
     ]);
@@ -220,6 +254,13 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.getByRole('button', { name: 'Edit geometry' }).click();
     assert.equal(await page.getByLabel('Bike name / frame size').inputValue(), 'Updated smoke frame');
     await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: '+ New bike' }).click();
+    await page.getByRole('button', { name: 'Enter measurements' }).click();
+    await chartTab.click();
+    await assertChartFitsViewport('after switching from chart form to chart tab');
+    await bikeTabs.last().click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    await chartTab.waitFor();
     await page.getByRole('button', { name: '+ Compare' }).click();
     assert.deepEqual(await tabs.allTextContents(), [...savedOrder, 'Compare']);
     assert.equal(await page.getByRole('tab', { name: 'Compare', exact: true }).getAttribute('draggable'), null);

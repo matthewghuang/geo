@@ -16,10 +16,22 @@ export function fitView(store: AppStore): void {
   if (store.getSnapshot().compare.active) return;
   const r = store.runtime;
   if (!r.img) {
+    r.pendingFit = false;
     r.view = { zoom: 1, x: 0, y: 0 };
     store.redraw();
     return;
   }
+  if (r.wrapper) {
+    const bounds = r.wrapper.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) {
+      // Defer fitting until the hidden canvas wrapper becomes visible and lays out.
+      r.pendingFit = true;
+      return;
+    }
+    r.logicalWidth = Math.max(1, bounds.width);
+    r.logicalHeight = Math.max(1, bounds.height);
+  }
+  r.pendingFit = false;
   const size = bitmapSize(r.img);
   const width = r.logicalWidth,
     height = r.logicalHeight;
@@ -395,6 +407,7 @@ export function restoreTab(store: AppStore, id: string): void {
   r.restoringPhoto = tab.scene?.version !== 7 && !!tab.photo?.blob;
   // Clear ownership synchronously, before an asynchronous restore can permit an outgoing capture.
   r.img = null;
+  r.pendingFit = false;
   r.originalImg = null;
   r.originalBlob = null;
   r.levelSnap = null;

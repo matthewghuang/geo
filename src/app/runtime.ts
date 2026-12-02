@@ -14,6 +14,7 @@ export interface AppRuntime {
   restoringPhoto: boolean;
   levelSnap: { img: SceneBitmap; points: Points; rotationDeg: number } | null;
   view: { zoom: number; x: number; y: number };
+  pendingFit: boolean;
   canvas: HTMLCanvasElement | null;
   wrapper: HTMLElement | null;
   pointer: { x: number; y: number; inside: boolean };
@@ -47,6 +48,7 @@ export function createRuntime(): AppRuntime {
     restoringPhoto: false,
     levelSnap: null,
     view: { zoom: 1, x: 0, y: 0 },
+    pendingFit: false,
     canvas: null,
     wrapper: null,
     pointer: { x: 0, y: 0, inside: false },

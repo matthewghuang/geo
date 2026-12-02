@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { attachSurface } from "../canvas/surface";
 import { BikeSourceChooser } from "./Toolbar";
 import { ToolMenu } from "./BikeTabs";
@@ -13,6 +13,11 @@ export function CanvasWorkspace(
     if (!canvas.current || !wrapper.current) return;
     return attachSurface(props.store, canvas.current, wrapper.current);
   }, [props.store]);
+  useLayoutEffect(() => {
+    if (props.store.runtime.pendingFit && !props.snapshot.chartForm.open) {
+      props.store.fitView();
+    }
+  }, [props.store, props.snapshot.chartForm.open]);
   const drop =
     !props.store.runtime.img &&
     !props.store.runtime.restoringPhoto &&
