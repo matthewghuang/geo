@@ -127,6 +127,7 @@ export function createBikeCommands(
       store.update((d) => {
         d.tabs.splice(index, 1);
         delete d.chartDrafts[id];
+        delete d.pointHistory[id];
         if (wasActive) d.activeId = (d.tabs[index - 1] || d.tabs[index]).id;
         if (d.compare.included !== null)
           d.compare.included = d.compare.included.filter(
@@ -255,6 +256,7 @@ export function createBikeCommands(
         d.compare.active = false;
         d.activeId = id;
         delete d.chartDrafts[id];
+        delete d.pointHistory[id];
         if (d.compare.included !== null && !d.compare.included.includes(id))
           d.compare.included.push(id);
         d.chartForm.open = false;

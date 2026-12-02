@@ -20,6 +20,7 @@ import {
   invalidateDecodes,
   bitmapSize,
   type AppRuntime,
+  type PointHistoryEntry,
   type SceneBitmap,
 } from "./runtime";
 import { createBikeCommands } from "./bikes";
@@ -114,6 +115,7 @@ export interface AppSnapshot {
   };
   chartForm: ChartDraft & { open: boolean; editId: string | null };
   chartDrafts: Record<string, ChartDraft | undefined>;
+  pointHistory: Record<string, PointHistoryEntry[] | undefined>;
   menu: {
     tabId: string | null;
     x: number;
@@ -152,9 +154,12 @@ export interface AppCommands {
   selectPoint(key: PointKey | null): void;
   placePoint(key: PointKey, point: Point): void;
   movePoint(key: PointKey, point: Point): void;
+  beginPointDrag(): void;
+  endPointDrag(): void;
   nudgeSelected(dx: number, dy: number): void;
   deleteSelected(): void;
   clearPoints(): void;
+  undoPoint(): void;
   setWheelbase(raw: string): void;
   setDiagonal(raw: string): void;
   setScaleSource(source: ScaleSource): void;
@@ -264,6 +269,7 @@ function clone(snapshot: AppSnapshot): AppSnapshot {
       values: { ...snapshot.chartForm.values },
     },
     chartDrafts: { ...snapshot.chartDrafts },
+    pointHistory: { ...snapshot.pointHistory },
     menu: { ...snapshot.menu, point: snapshot.menu.point && { ...snapshot.menu.point } },
     notice: { ...snapshot.notice },
   };
@@ -297,6 +303,7 @@ export function createAppStore(): AppStore {
     },
     chartForm: { open: false, editId: null, name: "", values: {}, error: "" },
     chartDrafts: {},
+    pointHistory: {},
     menu: {
       tabId: null,
       x: 0,
@@ -567,6 +574,7 @@ export function createAppStore(): AppStore {
         runtime.overlays.clear();
         runtime.overlayBusy = false;
         runtime.drag = null;
+        runtime.pointDrag = null;
         runtime.spaceDown = false;
         runtime.img = null;
         runtime.originalImg = null;
