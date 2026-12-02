@@ -47,6 +47,15 @@ export function attachInteractions(
     );
   }
 
+  function usingEditableInput(): boolean {
+    const element = document.activeElement;
+    return (
+      element instanceof HTMLElement &&
+      (element.isContentEditable ||
+        element.closest("input, textarea, select") !== null)
+    );
+  }
+
   let candidate:
     | {
         pointerId: number;
@@ -112,9 +121,11 @@ export function attachInteractions(
     if (pending && pending.pointerId === event.pointerId) {
       if (!runtime.drag && Math.hypot(point.x - pending.start.x, point.y - pending.start.y) >= 4) {
         const locked = store.getSnapshot().compare.active || !!store.getSnapshot().editor.chartScene;
+        const markerDrag = !!pending.hit && !locked && !runtime.spaceDown;
+        if (markerDrag) commands.beginPointDrag();
         runtime.drag = {
-          mode: pending.hit && !locked && !runtime.spaceDown ? "marker" : "pan",
-          ...(pending.hit && !locked && !runtime.spaceDown ? { key: pending.hit } : {}),
+          mode: markerDrag ? "marker" : "pan",
+          ...(markerDrag ? { key: pending.hit! } : {}),
           x: pending.start.x,
           y: pending.start.y,
           startX: pending.viewX,
@@ -135,8 +146,10 @@ export function attachInteractions(
     const pending = candidate;
     if (!pending || pending.pointerId !== event.pointerId) return;
     candidate = null;
+    const dragMode = runtime.drag?.mode;
     const dragged = !!runtime.drag;
     runtime.drag = null;
+    if (dragMode === "marker") commands.endPointDrag();
     if (!cancelled && !dragged && !pending.spacePan && !store.getSnapshot().compare.active &&
         !store.getSnapshot().editor.chartScene && runtime.img) {
       store.update((draft) => {
@@ -193,6 +206,26 @@ export function attachInteractions(
 
   listen(window, "keydown", (event) => {
     if (event.defaultPrevented) return;
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !(event.metaKey && event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "z"
+    ) {
+      if (usingEditableInput()) return;
+      const snapshot = store.getSnapshot();
+      if (
+        snapshot.compare.active ||
+        snapshot.editor.chartScene ||
+        snapshot.chartForm.open ||
+        !store.runtime.img
+      )
+        return;
+      event.preventDefault();
+      commands.undoPoint();
+      return;
+    }
     if (event.code === "Space" || event.key === " ") {
       if (usingControl()) return;
       event.preventDefault();
@@ -254,7 +287,11 @@ export function attachInteractions(
   });
   listen(window, "blur", () => {
     runtime.spaceDown = false;
-    if (runtime.drag?.mode === "pan") runtime.drag = null;
+    if (runtime.drag?.mode === "marker") commands.endPointDrag();
+    if (runtime.drag) {
+      candidate = null;
+      runtime.drag = null;
+    }
     store.redraw();
   });
   listen(window, "dragover", (event) => event.preventDefault());
