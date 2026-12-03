@@ -26,6 +26,14 @@ import {
 import { createBikeCommands } from "./bikes";
 import { createEditorCommands } from "./editor";
 import { createCompareCommands } from "./compare";
+import {
+  abortAiTest,
+  createAiCommands,
+  initialAiState,
+  type AiState,
+} from "./ai";
+import type { AiProviderConfig, AiProviderId } from "../ai/providers";
+import { loadAiSettings } from "../persistence/ai";
 import { installBitmap, restoreTab, fitView } from "../canvas/images";
 import { createExportCommands } from "./exports";
 import { runDemo } from "./demo";
@@ -129,6 +137,7 @@ export interface AppSnapshot {
   warning: string;
   selfCheck: string;
   hydrated: boolean;
+  ai: AiState;
 }
 export interface AppCommands {
   switchTab(id: string): void;
@@ -177,6 +186,16 @@ export interface AppCommands {
   setRenameValue(value: string): void;
   commitRename(): void;
   cancelRename(): void;
+  setAiProvider(provider: AiProviderId): void;
+  setAiField(
+    provider: AiProviderId,
+    field: keyof AiProviderConfig,
+    value: string,
+  ): void;
+  setAiPersistKeys(persist: boolean): void;
+  clearAiKeys(): void;
+  cancelAiTest(): void;
+  testAiConnection(): Promise<void>;
 }
 export interface AppStore {
   getSnapshot(): AppSnapshot;
@@ -272,6 +291,17 @@ function clone(snapshot: AppSnapshot): AppSnapshot {
     pointHistory: { ...snapshot.pointHistory },
     menu: { ...snapshot.menu, point: snapshot.menu.point && { ...snapshot.menu.point } },
     notice: { ...snapshot.notice },
+    ai: {
+      ...snapshot.ai,
+      profiles: {
+        "opencode-zen": { ...snapshot.ai.profiles["opencode-zen"] },
+        "opencode-go": { ...snapshot.ai.profiles["opencode-go"] },
+        openai: { ...snapshot.ai.profiles.openai },
+        gemini: { ...snapshot.ai.profiles.gemini },
+        claude: { ...snapshot.ai.profiles.claude },
+      },
+      testResult: snapshot.ai.testResult && { ...snapshot.ai.testResult },
+    },
   };
 }
 export function createAppStore(): AppStore {
@@ -317,6 +347,7 @@ export function createAppStore(): AppStore {
     warning: "",
     selfCheck: "",
     hydrated: false,
+    ai: initialAiState(),
   };
   const runtime = createRuntime(),
     persistence = createPersistence(),
@@ -489,6 +520,7 @@ export function createAppStore(): AppStore {
       if (!initialized) {
         initialized = true;
         const mirror = loadMirror();
+        const ai = loadAiSettings();
         store.update((s) => {
           s.tabs = mirror.tabs;
           s.activeId = mirror.activeId;
@@ -496,6 +528,10 @@ export function createAppStore(): AppStore {
             ...s.compare,
             ...mirror.compare,
             refId: mirror.compare.reference,
+          };
+          s.ai = {
+            ...s.ai,
+            ...ai,
           };
         });
         persistence.mirror(snapshot.tabs, snapshot.activeId);
@@ -559,6 +595,7 @@ export function createAppStore(): AppStore {
       const removeHooks = installBrowserHooks(store);
       const cleanup = () => {
         if (gen !== startGeneration) return;
+        abortAiTest(store);
         store.flushSave();
         startGeneration++;
         runtime.started = false;
@@ -591,6 +628,7 @@ export function createAppStore(): AppStore {
     createEditorCommands(store),
     createCompareCommands(store),
     createExportCommands(store),
+    createAiCommands(store),
     { runDemo: () => runDemo(store) },
   );
   return store;
