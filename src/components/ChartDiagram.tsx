@@ -1,25 +1,20 @@
 import { build } from "../domain/chart-geometry";
 import type { ChartSceneV7, GeometryField, Point } from "../domain/types";
-
 const GUIDE = build({
-  stackMm: 560, reachMm: 385, wheelbaseMm: 1000, chainstayMm: 410,
-  bbDropMm: 70, seatTubeAngleDeg: 74, seatTubeLengthMm: 520,
-  headTubeAngleDeg: 73, headTubeLengthMm: 150,
-  headsetTopStackMm: 10, headsetSpacerStackMm: 20,
-  stemStackMm: 40, stemAngleDeg: -6, stemLengthMm: 100,
-  saddleDiagonalMm: 700, saddleAngleDeg: 76,
+  stackMm: 560, reachMm: 385, wheelbaseMm: 1000, chainstayMm: 410, bbDropMm: 70,
+  seatTubeAngleDeg: 74, seatTubeLengthMm: 520, headTubeAngleDeg: 73, headTubeLengthMm: 150,
+  headsetTopStackMm: 10, headsetSpacerStackMm: 20, stemStackMm: 40, stemAngleDeg: -6,
+  stemLengthMm: 100, saddleDiagonalMm: 700, saddleAngleDeg: 76,
 });
 const LABELS: Record<GeometryField, string> = {
-  stackMm: "Stack", reachMm: "Reach", wheelbaseMm: "Wheelbase",
-  chainstayMm: "Chainstay", bbDropMm: "BB drop", seatTubeAngleDeg: "Seat-tube angle",
-  seatTubeLengthMm: "Seat-tube length", headTubeAngleDeg: "Head-tube angle",
-  headTubeLengthMm: "Head-tube length", effectiveTopTubeMm: "Effective top tube",
-  headsetTopStackMm: "Headset top stack", headsetSpacerStackMm: "Headset spacers",
-  stemStackMm: "Stem stack", stemAngleDeg: "Stem angle", stemLengthMm: "Stem length",
-  saddleDiagonalMm: "Saddle diagonal", saddleAngleDeg: "Saddle eSTA",
+  stackMm: "Stack", reachMm: "Reach", wheelbaseMm: "Wheelbase", chainstayMm: "Chainstay",
+  bbDropMm: "BB drop", seatTubeAngleDeg: "Seat-tube angle", seatTubeLengthMm: "Seat-tube length",
+  headTubeAngleDeg: "Head-tube angle", headTubeLengthMm: "Head-tube length",
+  effectiveTopTubeMm: "Effective top tube", headsetTopStackMm: "Headset top stack",
+  headsetSpacerStackMm: "Headset spacers", stemStackMm: "Stem stack", stemAngleDeg: "Stem angle",
+  stemLengthMm: "Stem length", saddleDiagonalMm: "Saddle diagonal", saddleAngleDeg: "Saddle eSTA",
   barStackMm: "Handlebar stack", barReachMm: "Handlebar reach",
 };
-
 type Props = {
   scene: ChartSceneV7 | null;
   values: Partial<Record<GeometryField, string>>;
@@ -27,30 +22,21 @@ type Props = {
   activeField: GeometryField | null;
   onSelect: (field: GeometryField) => void;
 };
-
 export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Props) {
   const source = scene ?? GUIDE;
   // Fit the geometry, not the labels: controls stay legible at any bike size.
   const points = [
-    ...Object.values(source.points),
-    source.frame.seatTop,
-    source.frame.headBottom,
-    source.frame.steererTop ?? null,
-    source.frame.stemEnd ?? null,
+    ...Object.values(source.points), source.frame.seatTop, source.frame.headBottom,
+    source.frame.steererTop ?? null, source.frame.stemEnd ?? null,
   ].filter((p): p is Point => p !== null);
-  const minX = Math.min(...points.map((p) => p.x));
-  const maxX = Math.max(...points.map((p) => p.x));
-  const minY = Math.min(...points.map((p) => p.y));
-  const maxY = Math.max(...points.map((p) => p.y));
+  const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const scale = Math.min(540 / Math.max(1, maxX - minX), 320 / Math.max(1, maxY - minY));
   const project = (p: Point): Point => ({
-    x: 480 + (p.x - (minX + maxX) / 2) * scale,
-    y: 330 + (p.y - (minY + maxY) / 2) * scale,
+    x: 480 + (p.x - (minX + maxX) / 2) * scale, y: 330 + (p.y - (minY + maxY) / 2) * scale,
   });
-  const bb = project(source.points.bb!);
-  const rear = project(source.points.rear!);
-  const front = project(source.points.front!);
-  const head = project(source.points.headtube!);
+  const bb = project(source.points.bb!), rear = project(source.points.rear!);
+  const front = project(source.points.front!), head = project(source.points.headtube!);
   const seat = source.frame.seatTop && project(source.frame.seatTop);
   const lower = source.frame.headBottom && project(source.frame.headBottom);
   const headsetTop = source.frame.headsetTop && project(source.frame.headsetTop);
@@ -60,37 +46,24 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
   const stemEnd = source.frame.stemEnd && project(source.frame.stemEnd);
   const saddle = source.points.saddle && project(source.points.saddle);
   const bar = source.points.bar && project(source.points.bar);
-  const line = (a: Point, b: Point, className?: string) => (
-    <line className={className} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
-  );
+  const line = (a: Point, b: Point, className?: string) => <line className={className} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />;
   function control(field: GeometryField, x: number, y: number) {
     const raw = values[field]?.trim();
-    const derivedReach = field === "reachMm" && !raw && scene;
-    const derivedBarStack = field === "barStackMm" && !raw && scene && scene.results.barStackMm != null;
-    const derivedBarReach = field === "barReachMm" && !raw && scene && scene.results.barReachMm != null;
-    const value = derivedReach
-      ? `${scene.results.headtubeReachMm!.toFixed(1)} mm · derived`
-      : derivedBarStack
-        ? `${scene.results.barStackMm!.toFixed(1)} mm · derived`
-        : derivedBarReach
-          ? `${scene.results.barReachMm!.toFixed(1)} mm · derived`
-          : raw ? `${raw}${field.endsWith("Deg") ? "°" : " mm"}` : "—";
+    const derived = field === "reachMm" && !raw && scene ? scene.results.headtubeReachMm
+      : field === "barStackMm" && !raw && scene ? scene.results.barStackMm
+      : field === "barReachMm" && !raw && scene ? scene.results.barReachMm : undefined;
+    const value = derived != null ? `${derived.toFixed(1)} mm · derived` : raw ? `${raw}${field.endsWith("Deg") ? "°" : " mm"}` : "—";
+    const wide = value.includes("derived");
     return (
-      <g
-        className={`chart-dimension${activeField === field ? " is-active" : ""}`}
-        role="button"
-        tabIndex={0}
-        aria-label={`Edit ${LABELS[field]}`}
-        data-field={field}
-        onClick={() => onSelect(field)}
+      <g className={`chart-dimension${activeField === field ? " is-active" : ""}`} role="button"
+        tabIndex={0} aria-label={`Edit ${LABELS[field]}`} data-field={field} onClick={() => onSelect(field)}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             onSelect(field);
           }
-        }}
-      >
-        <rect className="chart-hit" x={x - (value.includes("derived") ? 88 : 76)} y={y - 24} width={value.includes("derived") ? 176 : 152} height="48" rx="6" />
+        }}>
+        <rect className="chart-hit" x={x - (wide ? 88 : 76)} y={y - 24} width={wide ? 176 : 152} height="48" rx="6" />
         <text className="chart-dimension-label" x={x} y={y - 5} textAnchor="middle">{LABELS[field]}</text>
         <text className="chart-dimension-value" x={x} y={y + 14} textAnchor="middle">{value}</text>
       </g>
@@ -99,37 +72,26 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
   function dimension(a: Point, b: Point, from: Point, to: Point) {
     return (
       <g className="chart-dimension-line">
-        {line(a, from)}
-        {line(b, to)}
+        {line(a, from)}{line(b, to)}
         <line className="chart-measure-line" x1={from.x} y1={from.y} x2={to.x} y2={to.y} />
-        <circle cx={from.x} cy={from.y} r="2.5" />
-        <circle cx={to.x} cy={to.y} r="2.5" />
+        <circle cx={from.x} cy={from.y} r="2.5" /><circle cx={to.x} cy={to.y} r="2.5" />
       </g>
     );
   }
-  function leader(a: Point | null, b: Point) {
-    return a && <g className="chart-dimension-line">{line(a, b)}</g>;
-  }
+  const leader = (a: Point | null | undefined, b: Point) => a && <g className="chart-dimension-line">{line(a, b)}</g>;
   const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-  const axleY = rear.y;
-  const wheelY = Math.max(bb.y, axleY) + 95;
-  const reachY = head.y - 60;
-  const stackX = 850;
+  const axleY = rear.y, wheelY = Math.max(bb.y, axleY) + 95, reachY = head.y - 60, stackX = 850;
   const fit = mode === "fit";
   return (
     <div className="chart-diagram-wrap">
       <svg className="chart-diagram" viewBox="0 0 1000 700" role="group"
         aria-label={scene ? "Bicycle frame geometry diagram" : "Illustrative bicycle frame geometry guide"}>
         <g className="chart-datum">
-          {line({ x: 160, y: axleY }, { x: 800, y: axleY })}
-          {line({ x: bb.x, y: 160 }, { x: bb.x, y: 540 })}
+          {line({ x: 160, y: axleY }, { x: 800, y: axleY })}{line({ x: bb.x, y: 160 }, { x: bb.x, y: 540 })}
         </g>
         <g className="chart-frame">
-          {line(rear, bb)}
-          {seat && line(bb, seat)}
-          {seat && line(seat, head)}
-          {lower && line(bb, lower)}
-          {lower && line(head, lower)}
+          {line(rear, bb)}{seat && line(bb, seat)}{seat && line(seat, head)}
+          {lower && line(bb, lower)}{lower && line(head, lower)}
         </g>
         <g className="chart-cockpit">
           {headsetTop && line(head, headsetTop, "chart-cockpit-headset")}
@@ -138,8 +100,7 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
           {stemClamp && stemEnd && line(stemClamp, stemEnd, "chart-cockpit-stem")}
         </g>
         <g className="chart-point">
-          {[bb, rear, front, head, seat, lower].map((p, i) =>
-            p && <circle key={i} cx={p.x} cy={p.y} r={i === 0 ? 7 : 4} />)}
+          {[bb, rear, front, head, seat, lower].map((p, i) => p && <circle key={i} cx={p.x} cy={p.y} r={i === 0 ? 7 : 4} />)}
         </g>
         <g className="chart-point-name">
           <text x={rear.x} y={rear.y - 16} textAnchor="middle">Rear axle</text>
@@ -157,16 +118,12 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
           {leader(lower && midpoint(head, lower), { x: 765, y: 250 })}
           {leader(source.geometry.seatTubeAngleDeg == null ? null : bb, { x: 130, y: 175 })}
           {leader(source.geometry.headTubeAngleDeg == null ? null : head, { x: 800, y: 165 })}
-          {control("effectiveTopTubeMm", 420, 55)}
-          {control("reachMm", (bb.x + head.x) / 2, reachY)}
-          {control("stackMm", 885, (head.y + bb.y) / 2)}
-          {control("wheelbaseMm", (rear.x + front.x) / 2, wheelY + 28)}
+          {control("effectiveTopTubeMm", 420, 55)}{control("reachMm", (bb.x + head.x) / 2, reachY)}
+          {control("stackMm", 885, (head.y + bb.y) / 2)}{control("wheelbaseMm", (rear.x + front.x) / 2, wheelY + 28)}
           {control("chainstayMm", (rear.x + bb.x) / 2 - 25, (rear.y + bb.y) / 2 + 55)}
           {control("bbDropMm", bb.x + 150, bb.y + 45)}
-          {control("seatTubeAngleDeg", 130, 175)}
-          {control("seatTubeLengthMm", 130, 320)}
-          {control("headTubeAngleDeg", 800, 165)}
-          {control("headTubeLengthMm", 765, 250)}
+          {control("seatTubeAngleDeg", 130, 175)}{control("seatTubeLengthMm", 130, 320)}
+          {control("headTubeAngleDeg", 800, 165)}{control("headTubeLengthMm", 765, 250)}
         </>}
         {fit && <>
           <g className="chart-fit">
@@ -174,8 +131,7 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
             {saddle && line({ x: saddle.x - 36, y: saddle.y }, { x: saddle.x + 36, y: saddle.y })}
             {bar && <circle cx={bar.x} cy={bar.y} r="7" />}
           </g>
-          {saddle && dimension(bb, saddle,
-            { x: bb.x - 65, y: bb.y }, { x: saddle.x - 65, y: saddle.y })}
+          {saddle && dimension(bb, saddle, { x: bb.x - 65, y: bb.y }, { x: saddle.x - 65, y: saddle.y })}
           {leader(saddle && midpoint(bb, saddle), { x: 135, y: 330 })}
           {bar && dimension(bb, bar, { x: bb.x, y: 100 }, { x: bar.x, y: 100 })}
           {bar && dimension(bb, bar, { x: 780, y: bb.y }, { x: 780, y: bar.y })}
@@ -185,14 +141,10 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
           {leader(spacerTop && steererTop ? midpoint(spacerTop, steererTop) : null, { x: 885, y: 200 })}
           {leader(headsetTop && spacerTop ? midpoint(headsetTop, spacerTop) : null, { x: 885, y: 270 })}
           {leader(headsetTop ? midpoint(head, headsetTop) : null, { x: 885, y: 340 })}
-          {control("saddleAngleDeg", 135, 170)}
-          {control("saddleDiagonalMm", 135, 330)}
-          {control("barReachMm", 545, 58)}
-          {control("stemLengthMm", 760, 58)}
-          {control("stemAngleDeg", 885, 130)}
-          {control("stemStackMm", 885, 200)}
-          {control("headsetSpacerStackMm", 885, 270)}
-          {control("headsetTopStackMm", 885, 340)}
+          {control("saddleAngleDeg", 135, 170)}{control("saddleDiagonalMm", 135, 330)}
+          {control("barReachMm", 545, 58)}{control("stemLengthMm", 760, 58)}
+          {control("stemAngleDeg", 885, 130)}{control("stemStackMm", 885, 200)}
+          {control("headsetSpacerStackMm", 885, 270)}{control("headsetTopStackMm", 885, 340)}
           {control("barStackMm", 885, 450)}
         </>}
         <text className="chart-diagram-caption" x="500" y="675" textAnchor="middle">
