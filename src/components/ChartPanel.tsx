@@ -113,6 +113,44 @@ const groups: readonly {
       "Reach fallback: top tube − stack / tan(seat-tube angle). Assumes the seat axis passes through the BB and top tube is measured at head-tube-top height. Explicit reach takes precedence; check the manufacturer's measurement convention.",
   },
   {
+    title: "Headset & stem (optional)",
+    fields: [
+      {
+        key: "headsetTopStackMm",
+        label: "Headset top stack (mm)",
+        placeholder: "e.g. 10",
+        min: 0,
+      },
+      {
+        key: "headsetSpacerStackMm",
+        label: "Headset spacer stack (mm)",
+        placeholder: "e.g. 20",
+        min: 0,
+      },
+      {
+        key: "stemStackMm",
+        label: "Stem stack (mm)",
+        placeholder: "e.g. 40",
+        min: 0,
+      },
+      {
+        key: "stemAngleDeg",
+        label: "Stem angle (°)",
+        placeholder: "e.g. -6",
+        min: -89,
+        max: 89,
+      },
+      {
+        key: "stemLengthMm",
+        label: "Stem length (mm)",
+        placeholder: "e.g. 100",
+        min: 1,
+      },
+    ],
+    after:
+      "Measured along the steering axis from the top of the head tube. Stem angle is relative to perpendicular to the steerer (−17° is horizontal on a 73° head tube). Requires head-tube angle. Derives handlebar clamp stack and reach unless explicit handlebar coordinates are entered below.",
+  },
+  {
     title: "Saddle position (optional)",
     before:
       "A frame's seat-tube angle is not saddle eSTA. Leave these blank unless you know the saddle's actual 80 mm-point position. No fit is inferred from the frame chart.",
@@ -150,7 +188,7 @@ const groups: readonly {
       },
     ],
     after:
-      "Enter both relative to the BB. Use the same bar reference point as on your photo bike. Frame stack/reach do not include headset, spacers or stem.",
+      "Enter both relative to the BB. Use the same bar reference point as on your photo bike. Explicit handlebar stack and reach override the stem-derived clamp position.",
   },
 ];
 
@@ -209,12 +247,24 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
           ...(g.headTubeAngleDeg == null
             ? []
             : [`Head-tube angle: ${fmt(g.headTubeAngleDeg)}°`]),
+          ...(g.headsetTopStackMm == null &&
+          g.headsetSpacerStackMm == null &&
+          g.stemStackMm == null
+            ? []
+            : [
+                `Steerer stack: headset ${fmt(g.headsetTopStackMm ?? 0)} · spacers ${fmt(g.headsetSpacerStackMm ?? 0)} · stem ${fmt(g.stemStackMm ?? 0)} mm`,
+              ]),
+          ...(g.stemLengthMm == null
+            ? []
+            : [
+                `Stem: ${fmt(g.stemLengthMm)} mm · ${fmt(g.stemAngleDeg)}°`,
+              ]),
           g.saddleAngleDeg == null
             ? "Saddle eSTA: — (position not supplied)"
             : `Saddle eSTA: ${fmt(g.saddleAngleDeg)}° · diagonal: ${fmt(g.saddleDiagonalMm)} mm`,
-          g.barStackMm == null
+          chart.results.barStackMm == null
             ? "Handlebar position: — (not supplied)"
-            : `Bar stack / reach: ${fmt(g.barStackMm)} / ${fmt(g.barReachMm)} mm`,
+            : `Bar stack / reach: ${fmt(chart.results.barStackMm)} / ${fmt(chart.results.barReachMm)} mm${g.barStackMm == null ? " (from stem)" : ""}`,
         ].join("\n")
       : "";
   return (
@@ -359,7 +409,7 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
                         value={chartForm.values[field.key] ?? ""}
                         onFocus={() => {
                           setActiveField(field.key);
-                          setMode(/^(saddle|bar)/.test(field.key) ? "fit" : "frame");
+                          setMode(/^(saddle|bar|headset|stem)/.test(field.key) ? "fit" : "frame");
                         }}
                         onChange={(event) =>
                           store.commands.setChartField(

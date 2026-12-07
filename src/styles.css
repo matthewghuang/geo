@@ -242,6 +242,10 @@
 .chart-datum{fill:none;stroke:var(--border);stroke-width:1;stroke-dasharray:5 5}
 .chart-point{fill:var(--primary);stroke:var(--background);stroke-width:2}
 .chart-fit{fill:none;stroke:var(--secondary-foreground);stroke-width:5;stroke-linecap:round}
+.chart-cockpit{fill:none;stroke-linecap:butt;stroke-linejoin:round}
+.chart-cockpit-headset{stroke:var(--muted-foreground);stroke-width:10}
+.chart-cockpit-spacer{stroke:var(--input);stroke-width:9;stroke-dasharray:4 2}
+.chart-cockpit-stem{stroke:var(--secondary-foreground);stroke-width:7;stroke-linecap:round}
 .chart-dimension-line{fill:none;stroke:var(--input);stroke-width:1}
 .chart-measure-line{stroke:var(--secondary-foreground)}
 .chart-point-name,.chart-diagram-caption{fill:var(--muted-foreground);font-size:13px}

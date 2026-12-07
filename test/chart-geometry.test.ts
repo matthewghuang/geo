@@ -52,6 +52,64 @@ test('Explicit fit points retain independent saddle and bar measurements', () =>
   near(project(s, s.points.bar).h, 475); near(project(s, s.points.bar).v, 620);
   near(s.results.heightMm, 700);
 });
+test('Headset top stack, spacers, stem stack, angle and length derive bar position', () => {
+  const rad = Math.PI / 180;
+  const s = build({
+    headTubeAngleDeg: 73,
+    headsetTopStackMm: 10,
+    headsetSpacerStackMm: 20,
+    stemStackMm: 40,
+    stemAngleDeg: -17,
+    stemLengthMm: 100,
+  });
+  // -17 deg on 73 deg head tube is horizontal; center of stem clamp is 10 + 20 + 40/2 = 50 mm along steerer.
+  const expectedReach = 385 - 50 * Math.cos(73 * rad) + 100;
+  const expectedStack = 560 + 50 * Math.sin(73 * rad);
+  near(project(s, s.points.bar).h, expectedReach);
+  near(project(s, s.points.bar).v, expectedStack);
+  near(s.results.barReachMm, expectedReach);
+  near(s.results.barStackMm, expectedStack);
+  near(project(s, s.frame.stemEnd ?? null).h, expectedReach);
+  near(project(s, s.frame.stemEnd ?? null).v, expectedStack);
+  near(project(s, s.frame.steererTop ?? null).h, 385 - 70 * Math.cos(73 * rad));
+  near(project(s, s.frame.steererTop ?? null).v, 560 + 70 * Math.sin(73 * rad));
+  assert.equal(s.geometry.barStackMm, null, 'derived bar stack stays null in saved geometry');
+  assert.equal(s.geometry.barReachMm, null, 'derived bar reach stays null in saved geometry');
+
+  // Zero headset/spacer/stem stack is valid (slammed / integrated).
+  const slammed = build({
+    headTubeAngleDeg: 73,
+    headsetTopStackMm: 0,
+    headsetSpacerStackMm: 0,
+    stemStackMm: 0,
+    stemAngleDeg: -6,
+    stemLengthMm: 110,
+  });
+  const alpha = (90 - 73 - 6) * rad;
+  near(slammed.results.barReachMm, 385 + 110 * Math.cos(alpha));
+  near(slammed.results.barStackMm, 560 + 110 * Math.sin(alpha));
+
+  // Comparison picks up stem-derived bar stack and reach.
+  const cmp = cmpValues(s, cal(s));
+  near(cmp.barReachMm, expectedReach);
+  near(cmp.barStackMm, expectedStack);
+
+  // Explicit bar stack/reach override stem-derived bar point while retaining stem geometry.
+  const explicit = build({
+    headTubeAngleDeg: 73,
+    headsetTopStackMm: 10,
+    headsetSpacerStackMm: 20,
+    stemStackMm: 40,
+    stemAngleDeg: -17,
+    stemLengthMm: 100,
+    barStackMm: 630,
+    barReachMm: 480,
+  });
+  near(project(explicit, explicit.points.bar).v, 630);
+  near(project(explicit, explicit.points.bar).h, 480);
+  near(project(explicit, explicit.frame.stemEnd ?? null).v, expectedStack);
+  near(project(explicit, explicit.frame.stemEnd ?? null).h, expectedReach);
+});
 test('Comparison keeps canonical frame inputs separate from saddle fit', () => {
   const current = build({
     seatTubeAngleDeg: 74, seatTubeLengthMm: 520, headTubeAngleDeg: 73,
@@ -94,7 +152,19 @@ test('Missing, incomplete and impossible measurements fail before building', () 
     {seatTubeAngleDeg: 90}, {headTubeAngleDeg: 0}, {saddleAngleDeg: 180, saddleDiagonalMm: 700},
     {seatTubeLengthMm: 520}, {headTubeLengthMm: 150}, {saddleDiagonalMm: 700},
     {barStackMm: 620}, {barReachMm: 475}, {stackMm: 1e100},
-    {reachMm: null, effectiveTopTubeMm: 10, seatTubeAngleDeg: 74}
+    {reachMm: null, effectiveTopTubeMm: 10, seatTubeAngleDeg: 74},
+    {headsetTopStackMm: 10},
+    {headsetSpacerStackMm: 20},
+    {stemStackMm: 40},
+    {stemLengthMm: 100, stemAngleDeg: -6},
+    {headTubeAngleDeg: 73, stemLengthMm: 100},
+    {headTubeAngleDeg: 73, stemAngleDeg: -6},
+    {headTubeAngleDeg: 73, headsetTopStackMm: -1},
+    {headTubeAngleDeg: 73, headsetSpacerStackMm: -5},
+    {headTubeAngleDeg: 73, stemStackMm: -10},
+    {headTubeAngleDeg: 73, stemLengthMm: 0, stemAngleDeg: 0},
+    {headTubeAngleDeg: 73, stemLengthMm: 100, stemAngleDeg: -90},
+    {headTubeAngleDeg: 73, stemLengthMm: 100, stemAngleDeg: 90},
   ].forEach(extra => assert.throws(() => build(extra), Error));
 });
 console.log(`${tests} chart geometry tests passed`);

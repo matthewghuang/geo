@@ -12,6 +12,8 @@ export function chartSegments(scene: ChartSceneV7) {
     [p.headtube!, f.headBottom],
     [f.headBottom, p.bb!],
     [f.headBottom, p.front!],
+    [p.headtube!, f.steererTop ?? null],
+    [f.stemClamp ?? null, f.stemEnd ?? null],
   ];
 }
 

@@ -18,6 +18,11 @@ const FIELDS: Record<GeometryField, string> = {
   effectiveTopTubeMm: "Effective top tube",
   saddleDiagonalMm: "Saddle diagonal",
   saddleAngleDeg: "Saddle eSTA",
+  headsetTopStackMm: "Headset top stack",
+  headsetSpacerStackMm: "Headset spacer stack",
+  stemStackMm: "Stem stack",
+  stemAngleDeg: "Stem angle",
+  stemLengthMm: "Stem length",
   barStackMm: "Handlebar stack",
   barReachMm: "Handlebar reach",
 };
@@ -51,6 +56,20 @@ export function build(input: unknown): ChartSceneV7 {
   for (const k of fields) {
     const v = g[k];
     if (v == null || k === "bbDropMm" || k === "barReachMm") continue;
+    if (
+      k === "headsetTopStackMm" ||
+      k === "headsetSpacerStackMm" ||
+      k === "stemStackMm"
+    ) {
+      if (!(v >= 0))
+        throw new Error(FIELDS[k] + " must be 0 or greater.");
+      continue;
+    }
+    if (k === "stemAngleDeg") {
+      if (!(v > -90 && v < 90))
+        throw new Error(FIELDS[k] + " must be between -90° and 90°.");
+      continue;
+    }
     const max =
       k === "saddleAngleDeg" ? 180 : /AngleDeg$/.test(k) ? 90 : Infinity;
     if (!(v > 0 && v < max))
@@ -83,6 +102,7 @@ export function build(input: unknown): ChartSceneV7 {
   for (const [a, b] of [
     ["saddleDiagonalMm", "saddleAngleDeg"],
     ["barStackMm", "barReachMm"],
+    ["stemLengthMm", "stemAngleDeg"],
   ] as const) {
     if ((g[a] == null) !== (g[b] == null))
       throw new Error(
@@ -93,6 +113,15 @@ export function build(input: unknown): ChartSceneV7 {
           ", or leave both blank.",
       );
   }
+  const hasCockpit =
+    g.headsetTopStackMm != null ||
+    g.headsetSpacerStackMm != null ||
+    g.stemStackMm != null ||
+    g.stemLengthMm != null;
+  if (hasCockpit && g.headTubeAngleDeg == null)
+    throw new Error(
+      "Head-tube angle is required when entering headset or stem measurements.",
+    );
   if (!(Math.abs(g.bbDropMm!) < g.chainstayMm!))
     throw new Error("Chainstay length must exceed the absolute BB drop.");
   var rearX = -Math.sqrt(
@@ -100,6 +129,39 @@ export function build(input: unknown): ChartSceneV7 {
   );
   if (!(g.wheelbaseMm! + rearX > 0))
     throw new Error("Wheelbase must put the front axle ahead of the BB.");
+  let headsetTop: Point | null = null;
+  let spacerTop: Point | null = null;
+  let stemClamp: Point | null = null;
+  let steererTop: Point | null = null;
+  let stemEnd: Point | null = null;
+  if (hasCockpit) {
+    const hta = g.headTubeAngleDeg! * RAD;
+    const ux = -Math.cos(hta);
+    const uy = -Math.sin(hta);
+    const headset = g.headsetTopStackMm ?? 0;
+    const spacer = g.headsetSpacerStackMm ?? 0;
+    const stemStack = g.stemStackMm ?? 0;
+    const clampDist = headset + spacer + stemStack / 2;
+    const topDist = headset + spacer + stemStack;
+    headsetTop = { x: reach + headset * ux, y: -g.stackMm! + headset * uy };
+    spacerTop = {
+      x: reach + (headset + spacer) * ux,
+      y: -g.stackMm! + (headset + spacer) * uy,
+    };
+    stemClamp = { x: reach + clampDist * ux, y: -g.stackMm! + clampDist * uy };
+    steererTop = { x: reach + topDist * ux, y: -g.stackMm! + topDist * uy };
+    if (g.stemLengthMm != null) {
+      const stemRad = (90 - g.headTubeAngleDeg! + g.stemAngleDeg!) * RAD;
+      stemEnd = {
+        x: stemClamp.x + g.stemLengthMm * Math.cos(stemRad),
+        y: stemClamp.y - g.stemLengthMm * Math.sin(stemRad),
+      };
+    }
+  }
+  const barReach =
+    g.barStackMm != null ? g.barReachMm! : stemEnd != null ? stemEnd.x : null;
+  const barStack =
+    g.barStackMm != null ? g.barStackMm : stemEnd != null ? -stemEnd.y : null;
   const points: ChartSceneV7["points"] = {
     rear: { x: rearX, y: -g.bbDropMm! },
     front: { x: rearX + g.wheelbaseMm!, y: -g.bbDropMm! },
@@ -113,7 +175,10 @@ export function build(input: unknown): ChartSceneV7 {
             y: -g.saddleDiagonalMm! * Math.sin(g.saddleAngleDeg! * RAD),
           },
     tip: null,
-    bar: g.barStackMm! == null ? null : { x: g.barReachMm!, y: -g.barStackMm! },
+    bar:
+      barStack == null || barReach == null
+        ? null
+        : { x: barReach, y: -barStack },
     headbottom: null,
     seattop: null,
     toprear: null,
@@ -137,11 +202,21 @@ export function build(input: unknown): ChartSceneV7 {
               -g.stackMm! +
               g.headTubeLengthMm! * Math.sin(g.headTubeAngleDeg! * RAD),
           },
+    headsetTop,
+    spacerTop,
+    stemClamp,
+    steererTop,
+    stemEnd,
   };
   const all = [
     ...Object.values(points),
     frame.seatTop,
     frame.headBottom,
+    frame.headsetTop ?? null,
+    frame.spacerTop ?? null,
+    frame.stemClamp ?? null,
+    frame.steererTop ?? null,
+    frame.stemEnd ?? null,
   ].filter((p): p is Point => p !== null);
   var minX = 0,
     maxX = 0,
@@ -191,8 +266,8 @@ export function build(input: unknown): ChartSceneV7 {
       tipHeightMm: null,
       headtubeStackMm: g.stackMm!,
       headtubeReachMm: reach,
-      barStackMm: g.barStackMm!,
-      barReachMm: g.barReachMm!,
+      barStackMm: barStack,
+      barReachMm: barReach,
     },
   };
 }
