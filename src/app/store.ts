@@ -2,6 +2,7 @@ import type {
   BikeScene,
   ChartSceneV7,
   CompareSettings,
+  FitField,
   Point,
   PointKey,
   Points,
@@ -160,6 +161,7 @@ export interface AppCommands {
   setCompareReference(id: string): void;
   setCompareOverlay(on: boolean): void;
   setCompareOpacity(value: number): void;
+  updateCompareFit(id: string, patch: Partial<Record<FitField, number | null>>): string | null;
   setTheta(value: number): void;
   setProtractor(on: boolean): void;
   selectPoint(key: PointKey | null): void;

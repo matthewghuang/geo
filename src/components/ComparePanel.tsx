@@ -1,8 +1,10 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cmpCalibrated, compareModel } from "../domain/comparison";
-import type { CompareValues } from "../domain/types";
+import type { ChartSceneV7, CompareValues, FitField, GeometryInputs } from "../domain/types";
 import { fmt, signed, type StoreProps } from "./shared";
+import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
+import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { NativeSelect, NativeSelectOption } from "./ui/native-select";
 import { Slider } from "./ui/slider";
@@ -57,6 +59,169 @@ function difference(metric: Metric, value: number | null | undefined, reference:
   const delta = Math.round((value - reference) * 10) / 10;
   if (delta === 0) return "Same as reference";
   return `${fmt(Math.abs(delta))}${unit(metric)} ${delta > 0 ? metric.increase : metric.decrease}`;
+}
+
+type EditableFitField = Exclude<FitField, "barStackMm" | "barReachMm">;
+
+const COCKPIT_FIELDS: readonly {
+  key: EditableFitField;
+  label: string;
+  placeholder: string;
+  min?: number;
+  max?: number;
+  step?: number;
+}[] = [
+  { key: "headsetTopStackMm", label: "Headset top (mm)", placeholder: "10", min: 0, step: 1 },
+  { key: "headsetSpacerStackMm", label: "Spacers (mm)", placeholder: "20", min: 0, step: 5 },
+  { key: "stemStackMm", label: "Stem stack (mm)", placeholder: "40", min: 0, step: 1 },
+  { key: "stemAngleDeg", label: "Stem angle (°)", placeholder: "-6", min: -89, max: 89, step: 1 },
+  { key: "stemLengthMm", label: "Stem length (mm)", placeholder: "100", min: 1, step: 5 },
+];
+
+const SADDLE_FIELDS: readonly {
+  key: EditableFitField;
+  label: string;
+  placeholder: string;
+  min?: number;
+  max?: number;
+  step?: number;
+}[] = [
+  { key: "saddleDiagonalMm", label: "BB → saddle (mm)", placeholder: "700", min: 1, step: 1 },
+  { key: "saddleAngleDeg", label: "Saddle eSTA (°)", placeholder: "76", min: 0, max: 180, step: 0.5 },
+];
+
+const ALL_FIT_FIELDS: readonly FitField[] = [
+  "headsetTopStackMm",
+  "headsetSpacerStackMm",
+  "stemStackMm",
+  "stemAngleDeg",
+  "stemLengthMm",
+  "saddleDiagonalMm",
+  "saddleAngleDeg",
+  "barStackMm",
+  "barReachMm",
+];
+
+function pickFit(g: GeometryInputs): Record<FitField, number | null> {
+  return Object.fromEntries(ALL_FIT_FIELDS.map((k) => [k, g[k]])) as Record<FitField, number | null>;
+}
+
+function fitDraft(g: GeometryInputs): Record<EditableFitField, string> {
+  return Object.fromEntries(
+    [...COCKPIT_FIELDS, ...SADDLE_FIELDS].map((f) => [f.key, g[f.key] == null ? "" : String(g[f.key])]),
+  ) as Record<EditableFitField, string>;
+}
+
+function CompareFitEditor({
+  bikeId,
+  scene,
+  onUpdate,
+}: {
+  bikeId: string;
+  scene: ChartSceneV7;
+  onUpdate: (id: string, patch: Partial<Record<FitField, number | null>>) => string | null;
+}) {
+  const initial = useRef<Record<FitField, number | null>>(pickFit(scene.geometry));
+  const [draft, setDraft] = useState<Record<EditableFitField, string>>(() => fitDraft(scene.geometry));
+  const [error, setError] = useState("");
+  const g = scene.geometry;
+
+  useEffect(() => {
+    if (!error) setDraft(fitDraft(scene.geometry));
+  }, [scene.geometry]);
+
+  const hasHta = g.headTubeAngleDeg != null;
+  const hasManualBar = g.barStackMm != null || g.barReachMm != null;
+  const dirty = ALL_FIT_FIELDS.some((k) => g[k] !== initial.current[k]);
+
+  function applyDraft(next: Record<EditableFitField, string>, extra: Partial<Record<FitField, number | null>> = {}) {
+    setDraft(next);
+    const patch: Partial<Record<FitField, number | null>> = { ...extra };
+    for (const f of [...COCKPIT_FIELDS, ...SADDLE_FIELDS]) {
+      const raw = next[f.key].trim();
+      patch[f.key] = raw === "" ? null : Number(raw);
+    }
+    setError(onUpdate(bikeId, patch) ?? "");
+  }
+
+  function handleReset() {
+    const err = onUpdate(bikeId, initial.current);
+    setError(err ?? "");
+    if (!err) {
+      setDraft(
+        Object.fromEntries(
+          [...COCKPIT_FIELDS, ...SADDLE_FIELDS].map((f) => [
+            f.key,
+            initial.current[f.key] == null ? "" : String(initial.current[f.key]),
+          ]),
+        ) as Record<EditableFitField, string>,
+      );
+    }
+  }
+
+  function renderGrid(fields: typeof COCKPIT_FIELDS, disabled = false) {
+    return (
+      <div className="cmp-fit-grid">
+        {fields.map((field) => {
+          const id = `cmp-fit-${bikeId}-${field.key}`;
+          return (
+            <div className="cmp-fit-field" key={field.key}>
+              <Label htmlFor={id}>{field.label}</Label>
+              <Input
+                id={id}
+                type="number"
+                min={field.min}
+                max={field.max}
+                step={field.step ?? "any"}
+                placeholder={field.placeholder}
+                disabled={disabled}
+                value={draft[field.key]}
+                onChange={(event) => {
+                  const value = event.currentTarget.validity.badInput
+                    ? "invalid"
+                    : event.currentTarget.value;
+                  applyDraft({ ...draft, [field.key]: value });
+                }}
+              />
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <details className="cmp-fit">
+      <summary>Adjust fit</summary>
+      <div className="cmp-fit-body">
+        <h5>Headset &amp; stem</h5>
+        {!hasHta && (
+          <p className="cmp-note">Head-tube angle required for headset &amp; stem.</p>
+        )}
+        {hasManualBar && (
+          <div className="cmp-fit-override">
+            <p className="cmp-note">Manual handlebar stack/reach override stem.</p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => applyDraft(draft, { barStackMm: null, barReachMm: null })}
+            >
+              Use stem
+            </Button>
+          </div>
+        )}
+        {renderGrid(COCKPIT_FIELDS, !hasHta)}
+        <h5>Saddle</h5>
+        {renderGrid(SADDLE_FIELDS)}
+        <p className="cmp-fit-error" role="alert">{error}</p>
+        <div className="cmp-fit-actions">
+          <Button type="button" variant="outline" disabled={!dirty} onClick={handleReset}>
+            Reset
+          </Button>
+        </div>
+      </div>
+    </details>
+  );
 }
 
 export function ComparePanel({ store, snapshot }: StoreProps) {
@@ -189,6 +354,13 @@ export function ComparePanel({ store, snapshot }: StoreProps) {
                         ))}
                       </dl>
                     </>
+                  )}
+                  {bike.scene?.version === 7 && (
+                    <CompareFitEditor
+                      bikeId={bike.id}
+                      scene={bike.scene}
+                      onUpdate={commands.updateCompareFit}
+                    />
                   )}
                   <details className="cmp-details">
                     <summary>All measurements</summary>

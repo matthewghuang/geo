@@ -118,12 +118,42 @@ const { chromium } = require('playwright');
       'Frame reach: 8.0 mm longer',
       'Handlebar reach: 8.0 mm farther forward',
     ]) assert.equal(await current.getByText(text, { exact: true }).isVisible(), true, text);
+    // Live bike fit adjustments in comparison cards update deltas, canvas model, and support Reset.
+    await reference.selectOption({ label: 'Current bike' });
+    await candidate.getByText('Adjust fit', { exact: true }).click();
+    assert.equal(await candidate.getByRole('button', { name: 'Use stem', exact: true }).isVisible(), true);
+    await candidate.getByRole('button', { name: 'Use stem', exact: true }).click();
+    assert.equal(await candidate.getByText('Handlebar stack: Not measured', { exact: true }).isVisible(), true);
+    await candidate.getByLabel('Headset top (mm)', { exact: true }).fill('10');
+    await candidate.getByLabel('Spacers (mm)', { exact: true }).fill('15');
+    await candidate.getByLabel('Stem stack (mm)', { exact: true }).fill('40');
+    await candidate.getByLabel('Stem length (mm)', { exact: true }).fill('110');
+    assert.match(await candidate.getByRole('alert').textContent(), /stem angle/i);
+    await candidate.getByLabel('Stem angle (°)', { exact: true }).fill('-17');
+    assert.equal((await candidate.getByRole('alert', { includeHidden: true }).textContent()).trim(), '');
+    // With 572/377 frame, 72.5 deg HTA, 10+15+20=45 mm steerer, 110 mm -17 deg stem:
+    // alpha = 90 - 72.5 - 17 = 0.5 deg; stack ~= 615.9 mm (4.1 lower than 620), reach ~= 473.5 mm (1.5 closer than 475).
+    assert.equal(await candidate.getByText('Handlebar stack: 4.1 mm lower', { exact: true }).isVisible(), true);
+    assert.equal(await candidate.getByText('Handlebar reach: 1.5 mm closer', { exact: true }).isVisible(), true);
+    const liveBar = await page.evaluate(() => {
+      const bike = window.__estaCompare.bikes.find(b => b.name === 'New bike');
+      return { stack: bike?.values?.barStackMm, reach: bike?.values?.barReachMm };
+    });
+    assert.ok(Math.abs(liveBar.stack - 615.9) < 0.2, `expected live stack ~615.9, got ${liveBar.stack}`);
+    assert.ok(Math.abs(liveBar.reach - 473.5) < 0.2, `expected live reach ~473.5, got ${liveBar.reach}`);
+    assert.equal(await page.locator('#sidebar').evaluate(node => node.scrollWidth <= node.clientWidth), true,
+      'expanded Adjust fit controls must fit sidebar without horizontal scrolling');
+    await candidate.getByRole('button', { name: 'Reset', exact: true }).click();
+    assert.equal(await candidate.getByText('Handlebar stack: 12.0 mm higher', { exact: true }).isVisible(), true);
+    assert.equal(await candidate.getByText('Handlebar reach: 8.0 mm closer', { exact: true }).isVisible(), true);
+    await candidate.getByText('Adjust fit', { exact: true }).click();
+
+    await reference.selectOption({ label: 'New bike' });
     await page.getByRole('checkbox', { name: 'New bike · chart', exact: true }).click();
     assert.equal(await candidate.count(), 0, 'excluding the reference removes its card');
     assert.equal(await reference.locator('option:checked').innerText(), 'Current bike',
       'excluding the reference selects a remaining included bike');
     assert.equal(await frame.getByText('Frame stack: Same as reference', { exact: true }).isVisible(), true);
-
     // Use real photo loading and measurement import, then inspect composited pixels.
     await page.getByRole('button', { name: '+ New bike' }).click();
     await page.getByRole('button', { name: 'Demo', exact: true }).click();
