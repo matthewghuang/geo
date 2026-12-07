@@ -29,6 +29,29 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
       requests.push({ url: req.url(), method: req.method(), headers: req.headers(), body: req.postData() });
       const url = req.url();
       const headers = req.headers();
+      if (url === 'https://api.openai.com/v1/models') {
+        if (headers.authorization === 'Bearer sk-fail-key') {
+          await route.fulfill({
+            status: 401,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { message: 'Bad key: sk-fail-key' } }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: [
+              { id: 'gpt-4.1' },
+              { id: 'gpt-4o' },
+              { id: 'whisper-1' },
+              { id: 'text-embedding-3-small' },
+            ],
+          }),
+        });
+        return;
+      }
       if (url.startsWith('https://api.openai.com/v1/chat/completions')) {
         if (headers.authorization === 'Bearer sk-fail-key') {
           await route.fulfill({
@@ -133,6 +156,15 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await apiKeyInput().fill('sk-good-openai-1234');
     await testBtn.click();
     await page.waitForFunction(() => document.querySelector('#aiTestStatus').textContent.includes('Connected to OpenAI'));
+
+    // Fetch vision models from OpenAI, verify non-vision models are excluded, and select one.
+    await page.getByRole('button', { name: 'Fetch models', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#aiModelsStatus').textContent.includes('Loaded 2 vision models from OpenAI'));
+    const modelSelect = page.getByLabel('Fetched vision models', { exact: true });
+    const fetchedOptionValues = await modelSelect.locator('option').evaluateAll((els) => els.map((el) => el.value).filter(Boolean));
+    assert.deepEqual(fetchedOptionValues, ['gpt-4.1', 'gpt-4o']);
+    await modelSelect.selectOption('gpt-4o');
+    assert.equal(await modelInput.inputValue(), 'gpt-4o');
 
     // Switch to Gemini and Claude and test both.
     await provider.selectOption('gemini');

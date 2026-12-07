@@ -11,7 +11,7 @@
     "dev": "node scripts/build.mjs --serve",
     "test": "tsx test/geometry.test.ts && tsx test/chart-geometry.test.ts && tsx test/point-undo.test.ts && tsx test/ai.test.ts",
     "test:ui": "node test/ui.test.js",
-    "test:ai": "node test/ai-settings.test.js",
+    "test:ai": "node test/ai-settings.test.js && node test/ai-extract.test.js",
     "test:undo": "node test/point-undo-ui.test.js",
     "test:compare": "node test/compare.test.js",
     "test:acceptance": "tsx test/acceptance.js",

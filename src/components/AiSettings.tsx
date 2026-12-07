@@ -16,6 +16,7 @@ export function AiSettings({ store, snapshot }: StoreProps) {
   const { ai } = snapshot;
   const spec = AI_PROVIDERS[ai.activeProvider];
   const profile = ai.profiles[ai.activeProvider];
+  const fetchedModels = ai.modelsByProvider[ai.activeProvider] ?? [];
 
   return (
     <details className="ai-settings" data-ai-settings="true">
@@ -72,21 +73,97 @@ export function AiSettings({ store, snapshot }: StoreProps) {
 
         <div>
           <Label htmlFor="aiModel">Model</Label>
-          <Input
-            id="aiModel"
-            name="aiModel"
-            type="text"
-            spellCheck={false}
-            placeholder={spec.defaultModel}
-            value={profile.model}
-            onChange={(event) =>
-              store.commands.setAiField(
-                ai.activeProvider,
-                "model",
-                event.currentTarget.value,
-              )
+          <div className="ai-key-row">
+            <Input
+              id="aiModel"
+              name="aiModel"
+              type="text"
+              list="aiModelList"
+              spellCheck={false}
+              placeholder={spec.defaultModel}
+              value={profile.model}
+              onChange={(event) =>
+                store.commands.setAiField(
+                  ai.activeProvider,
+                  "model",
+                  event.currentTarget.value,
+                )
+              }
+            />
+            {ai.modelsLoading ? (
+              <Button
+                id="btnCancelAiModels"
+                variant="ghost"
+                size="sm"
+                onClick={store.commands.cancelAiModels}
+              >
+                Cancel
+              </Button>
+            ) : (
+              <Button
+                id="btnFetchAiModels"
+                variant="outline"
+                size="sm"
+                onClick={() => void store.commands.fetchAiModels()}
+              >
+                Fetch models
+              </Button>
+            )}
+          </div>
+          {fetchedModels.length > 0 && (
+            <>
+              <datalist id="aiModelList">
+                {fetchedModels.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </datalist>
+              <div className="ai-model-select-row">
+                <NativeSelect
+                  id="aiModelSelect"
+                  aria-label="Fetched vision models"
+                  value={
+                    fetchedModels.some((item) => item.id === profile.model)
+                      ? profile.model
+                      : ""
+                  }
+                  onChange={(event) => {
+                    const selected = event.currentTarget.value;
+                    if (selected) {
+                      store.commands.setAiField(
+                        ai.activeProvider,
+                        "model",
+                        selected,
+                      );
+                    }
+                  }}
+                >
+                  <NativeSelectOption value="">
+                    Select a fetched vision model...
+                  </NativeSelectOption>
+                  {fetchedModels.map((item) => (
+                    <NativeSelectOption key={item.id} value={item.id}>
+                      {item.label}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
+            </>
+          )}
+          <p
+            id="aiModelsStatus"
+            role="status"
+            className={
+              ai.modelsResult
+                ? ai.modelsResult.ok
+                  ? "ai-status-ok"
+                  : "ai-status-err"
+                : undefined
             }
-          />
+          >
+            {ai.modelsResult?.message ?? ""}
+          </p>
         </div>
 
         <div>

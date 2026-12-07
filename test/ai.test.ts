@@ -6,7 +6,17 @@ import {
   redactSecret,
   type AiProviderId,
 } from '../src/ai/providers';
-import { runAiPrompt, testAiConnection } from '../src/ai/client';
+import {
+  listAiModels,
+  runAiPrompt,
+  supportsImageInput,
+  testAiConnection,
+} from '../src/ai/client';
+import {
+  buildChartExtractionPrompt,
+  extractChartFromImage,
+  parseChartExtractionResponse,
+} from '../src/ai/extract';
 import {
   AI_STORAGE_KEY,
   loadAiSettings,
@@ -277,6 +287,228 @@ async function main() {
     assert.equal(migrated.activeProvider, 'opencode-go');
     assert.equal(migrated.profiles['opencode-go'].apiKey, 'oc-legacy-go');
     assert.equal(migrated.profiles['opencode-go'].model, 'glm-5');
+  });
+
+  await test('Chart extraction prompt includes schema fields and optional frame size hint', () => {
+    const withSize = buildChartExtractionPrompt('54');
+    assert.match(withSize.systemPrompt, /strict JSON/i);
+    assert.match(withSize.prompt, /frame size "54"/);
+    assert.match(withSize.prompt, /"stackMm"/);
+    assert.match(withSize.prompt, /"bbDropMm"/);
+
+    const withoutSize = buildChartExtractionPrompt('   ');
+    assert.match(withoutSize.prompt, /multiple frame sizes/i);
+  });
+
+  await test('Chart extraction parser handles direct JSON, fenced JSON, flat objects, and rejects invalid outputs', () => {
+    const fenced = [
+      'Here are the measurements I found:',
+      '```json',
+      JSON.stringify({
+        frameSize: 'M',
+        geometry: {
+          stackMm: 545,
+          reachMm: '386',
+          wheelbaseMm: 992,
+          chainstayMm: 410,
+          bbDropMm: 70,
+          seatTubeAngleDeg: 73.5,
+          headTubeAngleDeg: 72.8,
+          effectiveTopTubeMm: 548,
+          saddleDiagonalMm: null,
+        },
+        warnings: ['Converted cm to mm.'],
+      }),
+      '```',
+    ].join('\n');
+
+    const parsed = parseChartExtractionResponse(fenced);
+    assert.equal(parsed.frameSize, 'M');
+    assert.equal(parsed.geometry.stackMm, 545);
+    assert.equal(parsed.geometry.reachMm, 386);
+    assert.equal(parsed.geometry.bbDropMm, 70);
+    assert.equal(parsed.geometry.saddleDiagonalMm, null);
+    assert.equal(parsed.geometry.barStackMm, null);
+    assert.equal(parsed.extractedCount, 8);
+    assert.deepEqual(parsed.warnings, ['Converted cm to mm.']);
+
+    const flat = parseChartExtractionResponse(JSON.stringify({
+      stackMm: 523,
+      reachMm: 381,
+    }));
+    assert.equal(flat.frameSize, null);
+    assert.equal(flat.geometry.stackMm, 523);
+    assert.equal(flat.geometry.reachMm, 381);
+    assert.equal(flat.extractedCount, 2);
+
+    assert.throws(() => parseChartExtractionResponse('not json at all'), /valid JSON/i);
+    assert.throws(() => parseChartExtractionResponse('[]'), /JSON object/i);
+    assert.throws(() => parseChartExtractionResponse(JSON.stringify({ geometry: {} })), /No geometry measurements/i);
+    assert.throws(
+      () => parseChartExtractionResponse(JSON.stringify({ geometry: { stackMm: 'tall' } })),
+      /Invalid numeric value for stackMm/i,
+    );
+  });
+
+  await test('extractChartFromImage validates image data URL and extracts measurements via runAiPrompt', async () => {
+    let called = false;
+    const profiles = createDefaultProfiles();
+    profiles.openai.apiKey = 'sk-extract-test';
+
+    await assert.rejects(
+      extractChartFromImage(
+        'openai',
+        profiles.openai,
+        { imageDataUrl: 'https://example.com/chart.png' },
+        {
+          fetchImpl: async () => {
+            called = true;
+            return new Response('{}');
+          },
+        },
+      ),
+      /Unsupported image data URL/i,
+    );
+    assert.equal(called, false, 'invalid data URL must fail before network request');
+
+    let capturedBody: Record<string, unknown> | null = null;
+    const result = await extractChartFromImage(
+      'openai',
+      profiles.openai,
+      {
+        imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        frameSize: '56',
+      },
+      {
+        fetchImpl: async (_input, init) => {
+          capturedBody = JSON.parse(String(init?.body ?? '{}'));
+          return new Response(
+            JSON.stringify({
+              choices: [{
+                message: {
+                  content: JSON.stringify({
+                    frameSize: '56',
+                    geometry: {
+                      stackMm: 565,
+                      reachMm: 395,
+                      wheelbaseMm: 998,
+                      chainstayMm: 410,
+                      bbDropMm: 72,
+                    },
+                    warnings: ['Check BB drop sign.'],
+                  }),
+                },
+              }],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        },
+      },
+    );
+
+    assert.equal(result.provider, 'openai');
+    assert.equal(result.frameSize, '56');
+    assert.equal(result.extractedCount, 5);
+    assert.equal(result.geometry.stackMm, 565);
+    assert.deepEqual(result.warnings, ['Check BB drop sign.']);
+    assert.ok(capturedBody);
+    const messages = (capturedBody as { messages: Array<{ role: string; content: unknown }> }).messages;
+    assert.equal(messages[0].role, 'system');
+    assert.equal(messages[1].role, 'user');
+    assert.ok(Array.isArray(messages[1].content));
+  });
+
+  await test('listAiModels fetches and filters image-capable models across OpenAI, Claude, Gemini, and OpenCode', async () => {
+    const profiles = createDefaultProfiles();
+    profiles.openai.apiKey = 'sk-models-openai';
+    profiles.claude.apiKey = 'sk-ant-models-claude';
+    profiles.gemini.apiKey = 'AIzaSyModelsGeminiKey12345';
+    profiles['opencode-zen'].apiKey = 'oc_models_zen';
+
+    // OpenAI: keeps vision chat models, excludes whisper/tts/embedding/dall-e/realtime.
+    const openaiRes = await listAiModels('openai', profiles.openai, {
+      fetchImpl: async (input, init) => {
+        assert.equal(String(input), 'https://api.openai.com/v1/models');
+        assert.equal(init?.method, 'GET');
+        assert.equal((init?.headers as Record<string, string>).Authorization, 'Bearer sk-models-openai');
+        return new Response(JSON.stringify({
+          data: [
+            { id: 'gpt-4.1' },
+            { id: 'gpt-4o-mini' },
+            { id: 'gpt-4o-realtime-preview' },
+            { id: 'whisper-1' },
+            { id: 'text-embedding-3-large' },
+            { id: 'dall-e-3' },
+            { id: 'tts-1' },
+          ],
+        }), { status: 200 });
+      },
+    });
+    assert.equal(openaiRes.filtered, true);
+    assert.equal(openaiRes.totalCount, 7);
+    assert.deepEqual(openaiRes.models.map((m) => m.id), ['gpt-4.1', 'gpt-4o-mini']);
+
+    // Claude: sends required Anthropic headers and formats display_name.
+    const claudeRes = await listAiModels('claude', profiles.claude, {
+      fetchImpl: async (input, init) => {
+        assert.equal(String(input), 'https://api.anthropic.com/v1/models');
+        const headers = init?.headers as Record<string, string>;
+        assert.equal(headers['x-api-key'], 'sk-ant-models-claude');
+        assert.equal(headers['anthropic-dangerous-direct-browser-access'], 'true');
+        return new Response(JSON.stringify({
+          data: [
+            { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+            { id: 'claude-2.1', display_name: 'Claude 2.1' },
+          ],
+        }), { status: 200 });
+      },
+    });
+    assert.equal(claudeRes.filtered, true);
+    assert.deepEqual(claudeRes.models, [
+      { id: 'claude-sonnet-4-6', label: 'claude-sonnet-4-6 (Claude Sonnet 4.6)' },
+    ]);
+
+    // Gemini: strips models/ prefix, requires generateContent, excludes embedding/imagen.
+    const geminiRes = await listAiModels('gemini', profiles.gemini, {
+      fetchImpl: async (input, init) => {
+        assert.equal(String(input), 'https://generativelanguage.googleapis.com/v1beta/models');
+        const headers = init?.headers as Record<string, string>;
+        assert.equal(headers['x-goog-api-key'], 'AIzaSyModelsGeminiKey12345');
+        return new Response(JSON.stringify({
+          models: [
+            { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+            { name: 'models/imagen-3.0-generate-002', supportedGenerationMethods: ['generateContent'] },
+          ],
+        }), { status: 200 });
+      },
+    });
+    assert.equal(geminiRes.filtered, true);
+    assert.deepEqual(geminiRes.models.map((m) => m.id), ['gemini-2.5-flash']);
+
+    // OpenCode: prefers explicit input_modalities when present, falls back to all if none match.
+    const zenRes = await listAiModels('opencode-zen', profiles['opencode-zen'], {
+      fetchImpl: async () => new Response(JSON.stringify({
+        data: [
+          { id: 'custom-vision', input_modalities: ['text', 'image'] },
+          { id: 'gpt-4o-text-only', input_modalities: ['text'] },
+          { id: 'kimi-k2.5' },
+        ],
+      }), { status: 200 }),
+    });
+    assert.equal(zenRes.filtered, true);
+    assert.deepEqual(zenRes.models.map((m) => m.id), ['custom-vision', 'kimi-k2.5']);
+
+    const fallbackRes = await listAiModels('opencode-zen', profiles['opencode-zen'], {
+      fetchImpl: async () => new Response(JSON.stringify({
+        data: [{ id: 'my-private-proxy-model' }],
+      }), { status: 200 }),
+    });
+    assert.equal(fallbackRes.filtered, false);
+    assert.deepEqual(fallbackRes.models.map((m) => m.id), ['my-private-proxy-model']);
+
+    assert.equal(supportsImageInput('openai', 'gpt-4o'), true);
+    assert.equal(supportsImageInput('openai', 'whisper-1'), false);
   });
 
   console.log(`${tests} AI tests passed`);

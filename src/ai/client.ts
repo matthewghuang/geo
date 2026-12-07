@@ -34,6 +34,18 @@ export interface AiConnectionResult {
   message: string;
 }
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+}
+
+export interface AiModelListResult {
+  provider: AiProviderId;
+  models: AiModelOption[];
+  totalCount: number;
+  filtered: boolean;
+}
+
 type WireFormat = "openai" | "openai-responses" | "claude" | "gemini";
 
 interface WireRequest {
@@ -334,16 +346,17 @@ function mapHttpError(
   return new Error(`${label} request failed (HTTP ${status})${suffix}`);
 }
 
-/** Send a prompt (optionally with an image) to the configured AI provider. */
-export async function runAiPrompt(
+async function fetchProviderJson(
   provider: AiProviderId,
-  config: AiProviderConfig,
-  req: AiPromptRequest,
-  options: AiCallOptions = {},
-): Promise<AiPromptResponse> {
-  const wireReq = buildWireRequest(provider, config, req);
+  url: string,
+  baseUrl: string,
+  apiKey: string,
+  init: RequestInit,
+  options: AiCallOptions,
+  defaultTimeoutMs: number,
+): Promise<unknown> {
   const fetchFn = options.fetchImpl ?? fetch;
-  const timeoutMs = options.timeoutMs ?? 30_000;
+  const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
   const controller = new AbortController();
   let timedOut = false;
 
@@ -361,12 +374,7 @@ export async function runAiPrompt(
 
   let response: Response;
   try {
-    response = await fetchFn(wireReq.url, {
-      method: "POST",
-      headers: wireReq.headers,
-      body: wireReq.body,
-      signal: controller.signal,
-    });
+    response = await fetchFn(url, { ...init, signal: controller.signal });
   } catch (error) {
     if (timedOut) throw new Error("Request timed out.");
     if (options.signal?.aborted) throw new Error("Request cancelled.");
@@ -374,7 +382,7 @@ export async function runAiPrompt(
       throw new Error("Request cancelled.");
     }
     const label = AI_PROVIDERS[provider].label;
-    const host = new URL(wireReq.baseUrl).host;
+    const host = new URL(baseUrl).host;
     const proxyHint = isOpenCodeProvider(provider)
       ? " opencode.ai endpoints may require a CORS-enabled proxy from a browser."
       : "";
@@ -387,18 +395,40 @@ export async function runAiPrompt(
   }
 
   if (!response.ok) {
-    const detail = await readErrorDetail(response, wireReq.apiKey);
+    const detail = await readErrorDetail(response, apiKey);
     throw mapHttpError(provider, response.status, detail);
   }
 
-  let data: unknown;
   try {
-    data = await response.json();
+    return await response.json();
   } catch {
     throw new Error(
       `${AI_PROVIDERS[provider].label} returned an invalid or empty response.`,
     );
   }
+}
+
+/** Send a prompt (optionally with an image) to the configured AI provider. */
+export async function runAiPrompt(
+  provider: AiProviderId,
+  config: AiProviderConfig,
+  req: AiPromptRequest,
+  options: AiCallOptions = {},
+): Promise<AiPromptResponse> {
+  const wireReq = buildWireRequest(provider, config, req);
+  const data = await fetchProviderJson(
+    provider,
+    wireReq.url,
+    wireReq.baseUrl,
+    wireReq.apiKey,
+    {
+      method: "POST",
+      headers: wireReq.headers,
+      body: wireReq.body,
+    },
+    options,
+    30_000,
+  );
   const text = extractText(wireReq.wire, data);
   if (!text) {
     throw new Error(
@@ -425,5 +455,170 @@ export async function testAiConnection(
     provider: res.provider,
     model: res.model,
     message: `Connected to ${AI_PROVIDERS[res.provider].label} (${res.model}).`,
+  };
+}
+
+const NON_VISION_PATTERN =
+  /(?:embedding|whisper|tts|dall-e|moderation|audio|realtime|transcribe|imagen|veo|lyria|aqa|bison|gecko|sora|gpt-image|davinci|babbage)/i;
+
+const OPENAI_VISION_PATTERN =
+  /^(?:gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-4-vision|gpt-5|chatgpt-4o|o1|o3|o4)/i;
+
+const CLAUDE_VISION_PATTERN = /^claude-(?:3|4|sonnet|opus|haiku)/i;
+
+const GEMINI_VISION_PATTERN = /^gemini-/i;
+
+const GENERIC_VISION_PATTERN =
+  /(?:qwen.*(?:-vl|vl-|omni)|^qvq|^kimi-k2\.5|^moonshot-v1-.*vision|^glm-\d+(?:\.\d+)?v|vision|pixtral|llava|internvl|minicpm-v)/i;
+
+function readExplicitImageSupport(entry: Record<string, unknown>): boolean | null {
+  if (typeof entry.vision === "boolean") return entry.vision;
+  const caps = entry.capabilities;
+  if (caps && typeof caps === "object" && !Array.isArray(caps)) {
+    const capRec = caps as Record<string, unknown>;
+    if (typeof capRec.vision === "boolean") return capRec.vision;
+    if (typeof capRec.image === "boolean") return capRec.image;
+  }
+  const modalitySources: unknown[] = [
+    entry.input_modalities,
+    entry.modalities,
+    entry.architecture && typeof entry.architecture === "object"
+      ? (entry.architecture as Record<string, unknown>).input_modalities
+      : undefined,
+  ];
+  for (const list of modalitySources) {
+    if (Array.isArray(list) && list.every((item) => typeof item === "string")) {
+      return list.some((m) => /image|vision/i.test(m));
+    }
+  }
+  return null;
+}
+
+/** Determine whether a provider model entry likely supports image inputs. */
+export function supportsImageInput(
+  provider: AiProviderId,
+  id: string,
+  entry: Record<string, unknown> = {},
+): boolean {
+  const explicit = readExplicitImageSupport(entry);
+  if (explicit !== null) return explicit;
+
+  if (NON_VISION_PATTERN.test(id)) return false;
+
+  if (provider === "gemini") {
+    const methods = entry.supportedGenerationMethods;
+    if (Array.isArray(methods) && !methods.includes("generateContent")) {
+      return false;
+    }
+    return GEMINI_VISION_PATTERN.test(id);
+  }
+  if (provider === "claude") {
+    return CLAUDE_VISION_PATTERN.test(id);
+  }
+  if (provider === "openai") {
+    return OPENAI_VISION_PATTERN.test(id);
+  }
+  // OpenCode Zen / Go aggregate multiple model families.
+  return (
+    OPENAI_VISION_PATTERN.test(id) ||
+    CLAUDE_VISION_PATTERN.test(id) ||
+    GEMINI_VISION_PATTERN.test(id) ||
+    GENERIC_VISION_PATTERN.test(id)
+  );
+}
+
+function parseModelEntries(
+  provider: AiProviderId,
+  data: unknown,
+): Array<{ id: string; label: string; raw: Record<string, unknown> }> {
+  const items: unknown[] = Array.isArray(data)
+    ? data
+    : data && typeof data === "object"
+      ? Array.isArray((data as Record<string, unknown>).data)
+        ? ((data as Record<string, unknown>).data as unknown[])
+        : Array.isArray((data as Record<string, unknown>).models)
+          ? ((data as Record<string, unknown>).models as unknown[])
+          : []
+      : [];
+
+  const seen = new Set<string>();
+  const out: Array<{ id: string; label: string; raw: Record<string, unknown> }> = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const rawId =
+      typeof rec.id === "string"
+        ? rec.id
+        : typeof rec.name === "string"
+          ? rec.name
+          : "";
+    const id = (provider === "gemini" ? rawId.replace(/^models\//, "") : rawId).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const display =
+      typeof rec.display_name === "string" && rec.display_name.trim()
+        ? rec.display_name.trim()
+        : typeof rec.displayName === "string" && rec.displayName.trim()
+          ? rec.displayName.trim()
+          : "";
+    const label = display && display !== id ? `${id} (${display})` : id;
+    out.push({ id, label, raw: rec });
+  }
+  out.sort((a, b) => a.id.localeCompare(b.id));
+  return out;
+}
+
+/** Fetch available models from the configured provider and filter to image-capable models. */
+export async function listAiModels(
+  provider: AiProviderId,
+  config: AiProviderConfig,
+  options: AiCallOptions = {},
+): Promise<AiModelListResult> {
+  const spec = AI_PROVIDERS[provider];
+  const apiKey = config.apiKey.trim();
+  if (!apiKey) throw new Error(`Enter an API key for ${spec.label}.`);
+  const baseUrl = normalizeBaseUrl(config.baseUrl, spec.defaultBaseUrl);
+
+  const headers: Record<string, string> = {};
+  if (provider === "claude") {
+    headers["x-api-key"] = apiKey;
+    headers["anthropic-version"] = "2023-06-01";
+    headers["anthropic-dangerous-direct-browser-access"] = "true";
+  } else if (provider === "gemini") {
+    headers["x-goog-api-key"] = apiKey;
+  } else {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+
+  const data = await fetchProviderJson(
+    provider,
+    `${baseUrl}/models`,
+    baseUrl,
+    apiKey,
+    { method: "GET", headers },
+    options,
+    15_000,
+  );
+
+  const all = parseModelEntries(provider, data);
+  if (all.length === 0) {
+    throw new Error(`${spec.label} returned no models.`);
+  }
+  const vision = all.filter((entry) =>
+    supportsImageInput(provider, entry.id, entry.raw),
+  );
+  if (vision.length > 0) {
+    return {
+      provider,
+      models: vision.map(({ id, label }) => ({ id, label })),
+      totalCount: all.length,
+      filtered: true,
+    };
+  }
+  return {
+    provider,
+    models: all.map(({ id, label }) => ({ id, label })),
+    totalCount: all.length,
+    filtered: false,
   };
 }

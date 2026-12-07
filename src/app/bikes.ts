@@ -1,5 +1,6 @@
 import type { AppCommands, AppStore } from "./store";
 import { compareSettings, suspendChartForm } from "./store";
+import { abortAiExtract } from "./ai";
 import { newTab } from "../persistence/tabs";
 import { build, fields } from "../domain/chart-geometry";
 import { cmpCalibrated } from "../domain/comparison";
@@ -166,6 +167,7 @@ export function createBikeCommands(
       )
         return;
       const source = edit ? s.editor.chartScene?.geometry : null;
+      abortAiExtract(store);
       store.update((d) => {
         d.chartForm = {
           open: true,
@@ -179,14 +181,19 @@ export function createBikeCommands(
           ),
           error: "",
         };
+        d.ai.extracting = false;
+        d.ai.extractResult = null;
       });
     },
     closeChartForm() {
+      abortAiExtract(store);
       store.update((d) => {
         if (d.chartForm.editId) delete d.chartDrafts[d.chartForm.editId];
         d.chartForm.open = false;
         d.chartForm.editId = null;
         d.chartForm.error = "";
+        d.ai.extracting = false;
+        d.ai.extractResult = null;
       });
     },
     setChartField(key: string, value: string) {
@@ -261,7 +268,10 @@ export function createBikeCommands(
           d.compare.included.push(id);
         d.chartForm.open = false;
         d.chartForm.editId = null;
+        d.ai.extracting = false;
+        d.ai.extractResult = null;
       });
+      abortAiExtract(store);
       persistCompare();
       store.restoreTab(id);
       store.flushSave();

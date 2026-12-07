@@ -27,6 +27,8 @@ import { createBikeCommands } from "./bikes";
 import { createEditorCommands } from "./editor";
 import { createCompareCommands } from "./compare";
 import {
+  abortAiExtract,
+  abortAiModels,
   abortAiTest,
   createAiCommands,
   initialAiState,
@@ -196,6 +198,10 @@ export interface AppCommands {
   clearAiKeys(): void;
   cancelAiTest(): void;
   testAiConnection(): Promise<void>;
+  cancelAiExtract(): void;
+  extractChartImage(imageDataUrl: string, frameSize?: string): Promise<void>;
+  cancelAiModels(): void;
+  fetchAiModels(): Promise<void>;
 }
 export interface AppStore {
   getSnapshot(): AppSnapshot;
@@ -301,6 +307,17 @@ function clone(snapshot: AppSnapshot): AppSnapshot {
         claude: { ...snapshot.ai.profiles.claude },
       },
       testResult: snapshot.ai.testResult && { ...snapshot.ai.testResult },
+      extractResult: snapshot.ai.extractResult && {
+        ...snapshot.ai.extractResult,
+        warnings: snapshot.ai.extractResult.warnings.slice(),
+      },
+      modelsByProvider: Object.fromEntries(
+        Object.entries(snapshot.ai.modelsByProvider).map(([k, list]) => [
+          k,
+          list ? list.map((item) => ({ ...item })) : undefined,
+        ]),
+      ),
+      modelsResult: snapshot.ai.modelsResult && { ...snapshot.ai.modelsResult },
     },
   };
 }
@@ -596,6 +613,8 @@ export function createAppStore(): AppStore {
       const cleanup = () => {
         if (gen !== startGeneration) return;
         abortAiTest(store);
+        abortAiExtract(store);
+        abortAiModels(store);
         store.flushSave();
         startGeneration++;
         runtime.started = false;
