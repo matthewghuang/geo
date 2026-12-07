@@ -87,6 +87,11 @@ export type GeometryField =
   | "effectiveTopTubeMm"
   | "saddleDiagonalMm"
   | "saddleAngleDeg"
+  | "headsetTopStackMm"
+  | "headsetSpacerStackMm"
+  | "stemStackMm"
+  | "stemAngleDeg"
+  | "stemLengthMm"
   | "barStackMm"
   | "barReachMm";
 export type GeometryInputs = Record<GeometryField, number | null>;
@@ -98,7 +103,15 @@ export interface ChartSceneV7 extends SceneCalibrationInput {
   photoName: string;
   imageRotationDeg: number;
   geometry: GeometryInputs;
-  frame: { seatTop: Point | null; headBottom: Point | null };
+  frame: {
+    seatTop: Point | null;
+    headBottom: Point | null;
+    headsetTop?: Point | null;
+    spacerTop?: Point | null;
+    stemClamp?: Point | null;
+    steererTop?: Point | null;
+    stemEnd?: Point | null;
+  };
   imageSize: { width: number; height: number };
   results: SceneResults;
 }

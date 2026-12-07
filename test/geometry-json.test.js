@@ -9,6 +9,8 @@ const geometry = {
   stackMm: 523, reachMm: 381, wheelbaseMm: 977, chainstayMm: 410,
   bbDropMm: 72, seatTubeAngleDeg: 74, seatTubeLengthMm: 456,
   headTubeAngleDeg: 73, headTubeLengthMm: 120, effectiveTopTubeMm: 531,
+  headsetTopStackMm: null, headsetSpacerStackMm: null,
+  stemStackMm: null, stemAngleDeg: null, stemLengthMm: null,
   saddleDiagonalMm: null, saddleAngleDeg: null, barStackMm: null, barReachMm: null,
 };
 
