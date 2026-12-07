@@ -2,261 +2,131 @@ import * as Geom from "./geometry";
 import { photoGeometryResults, sceneCalibration } from "./measurements";
 import { POINT_KEYS } from "./types";
 import type {
-  BikeScene,
-  Calibration,
-  CompareBike,
-  CompareModel,
-  CompareSettings,
-  CompareValues,
-  PersistedTabRecord,
-  Points,
+  BikeScene, Calibration, CompareBike, CompareModel, CompareSettings, CompareValues, PersistedTabRecord, Points,
 } from "./types";
 const KEYS = POINT_KEYS;
+const DEG = 180 / Math.PI;
 // Farthest-first OKLab spacing, with at least 4.5:1 opaque contrast on #23262a.
-// Store sRGB hex so canvas, legend swatches, and PNG exports use the same colors.
-export const CMP_PALETTE = [
-  "#ffdd00",
-  "#ff00ff",
-  "#00aaee",
-  "#ff5522",
-  "#44aa00",
-  "#ffbbff",
-  "#00ffee",
-  "#00ff00",
-];
-const CMP_MARGIN = 44,
-  CMP_PX_MIN = 0.02,
-  CMP_PX_MAX = 20;
+const PALETTE = ["#ffdd00", "#ff00ff", "#00aaee", "#ff5522", "#44aa00", "#ffbbff", "#00ffee", "#00ff00"];
+const MARGIN = 44, PX_MIN = 0.02, PX_MAX = 20;
+const NULL_VALUES: CompareValues = {
+  eSTA: null, diagonalMm: null, setbackMm: null, tipSetbackMm: null, tipHeightMm: null,
+  headtubeStackMm: null, headtubeReachMm: null, barStackMm: null, barReachMm: null,
+  seatTubeAngleDeg: null, seatTubeLengthMm: null, bbDropMm: null, chainstayMm: null, headTubeAngleDeg: null,
+};
+
+const localPoints = (points: Points, bb: NonNullable<Points["bb"]>, cal: Calibration): Points =>
+  Object.fromEntries(KEYS.map(key => {
+    const p = points[key];
+    if (!p) return [key, null];
+    const q = Geom.project(p, bb, cal);
+    return [key, { x: -q.setback, y: q.height }]; // folded-up cal -> rotation invariant
+  })) as Points;
+
+function valuesFrom(scene: BikeScene, lp: Points): CompareValues {
+  const v: CompareValues = { ...NULL_VALUES };
+  const { saddle, tip, headtube, bar } = lp;
+  if (saddle) {
+    v.eSTA = Math.atan2(saddle.y, -saddle.x) * DEG; v.diagonalMm = Math.hypot(saddle.x, saddle.y); v.setbackMm = -saddle.x;
+  }
+  if (tip) { v.tipSetbackMm = -tip.x; v.tipHeightMm = Math.hypot(tip.x, tip.y); }
+  if (headtube) { v.headtubeStackMm = headtube.y; v.headtubeReachMm = headtube.x; }
+  if (bar) { v.barStackMm = bar.y; v.barReachMm = bar.x; }
+  const g = scene.version === 7 ? scene.geometry : photoGeometryResults(scene);
+  v.seatTubeAngleDeg = "seatTubeAngleDeg" in g ? g.seatTubeAngleDeg : g.effectiveSeatTubeAngleDeg;
+  Object.assign(v, { seatTubeLengthMm: g.seatTubeLengthMm, bbDropMm: g.bbDropMm, chainstayMm: g.chainstayMm, headTubeAngleDeg: g.headTubeAngleDeg });
+  return v;
+}
+
 export function cmpCalibrated(tab: PersistedTabRecord): boolean {
   const s = tab.scene;
   if (!s || !s.points.rear || !s.points.front || !s.points.bb) return false;
-  try {
-    return !!sceneCalibration(s);
-  } catch {
-    return false;
-  }
+  try { return !!sceneCalibration(s); } catch { return false; }
 }
-export function cmpIsIncluded(id: string, settings: CompareSettings): boolean {
-  return settings.included === null || settings.included.includes(id);
+const isIncluded = (id: string, settings: CompareSettings) =>
+  settings.included === null || settings.included.includes(id);
+
+export function cmpSyncIncluded(tabs: readonly PersistedTabRecord[], settings: CompareSettings): string[] | null {
+  return settings.included === null ? null
+    : tabs.filter(t => cmpCalibrated(t) && settings.included!.includes(t.id)).map(t => t.id);
 }
-export function cmpSyncIncluded(
-  tabs: readonly PersistedTabRecord[],
-  settings: CompareSettings,
-): string[] | null {
+
+export function cmpMaterialize(tabs: readonly PersistedTabRecord[], settings: CompareSettings): string[] {
   return settings.included === null
-    ? null
-    : tabs
-        .filter((t) => cmpCalibrated(t) && settings.included!.includes(t.id))
-        .map((t) => t.id);
-}
-export function cmpMaterialize(
-  tabs: readonly PersistedTabRecord[],
-  settings: CompareSettings,
-): string[] {
-  return settings.included === null
-    ? tabs.filter(cmpCalibrated).map((t) => t.id)
+    ? tabs.filter(cmpCalibrated).map(t => t.id)
     : [...settings.included];
 }
+
 export function cmpValues(scene: BikeScene, cal: Calibration): CompareValues {
-  var p = scene.points,
-    bb = p.bb;
-  var v: CompareValues = {
-    eSTA: null,
-    diagonalMm: null,
-    setbackMm: null,
-    tipSetbackMm: null,
-    tipHeightMm: null,
-    headtubeStackMm: null,
-    headtubeReachMm: null,
-    barStackMm: null,
-    barReachMm: null,
-    seatTubeAngleDeg: null,
-    seatTubeLengthMm: null,
-    bbDropMm: null,
-    chainstayMm: null,
-    headTubeAngleDeg: null,
-  };
-  if (!bb) return v;
-  if (p.saddle) {
-    v.eSTA = Geom.eSTA(p.saddle, bb, cal);
-    v.diagonalMm = Geom.distanceMm(p.saddle, bb, cal);
-    v.setbackMm = Geom.project(p.saddle, bb, cal).setback;
-  }
-  if (p.tip) {
-    v.tipSetbackMm = Geom.project(p.tip, bb, cal).setback;
-    v.tipHeightMm = Geom.distanceMm(p.tip, bb, cal);
-  }
-  var sr;
-  if (p.headtube) {
-    sr = Geom.project(p.headtube, bb, cal);
-    v.headtubeStackMm = sr.height;
-    v.headtubeReachMm = -sr.setback;
-  }
-  if (p.bar) {
-    sr = Geom.project(p.bar, bb, cal);
-    v.barStackMm = sr.height;
-    v.barReachMm = -sr.setback;
-  }
-  const frame = scene.version === 7 ? scene.geometry : photoGeometryResults(scene);
-  v.seatTubeAngleDeg = "seatTubeAngleDeg" in frame
-    ? frame.seatTubeAngleDeg
-    : frame.effectiveSeatTubeAngleDeg;
-  v.seatTubeLengthMm = frame.seatTubeLengthMm;
-  v.bbDropMm = frame.bbDropMm;
-  v.chainstayMm = frame.chainstayMm;
-  v.headTubeAngleDeg = frame.headTubeAngleDeg;
-  return v;
+  const bb = scene.points.bb;
+  return bb ? valuesFrom(scene, localPoints(scene.points, bb, cal)) : { ...NULL_VALUES };
 }
-export function compareModel(
-  tabs: readonly PersistedTabRecord[],
-  settings: CompareSettings,
-  W = 800,
-  H = 600,
-): CompareModel {
-  const bikes: CompareBike[] = [],
-    excluded: CompareModel["excluded"] = [],
-    drawn: CompareBike[] = [];
-  let i: number, k: number;
-  for (i = 0; i < tabs.length; i++) {
-    var t = tabs[i],
-      s = t.scene;
-    var rec: CompareBike = {
-      id: t.id,
-      name: t.name,
-      tab: t,
-      color: CMP_PALETTE[i % CMP_PALETTE.length],
-      included: false,
-      pxPerMm: null,
-      mmPerPx: null,
-      eSTA: null,
-      rollDeg: null,
-      bb: null,
-      pts: null,
-      rayEnd: null,
-      values: null,
-      cal: null,
-      scene: null,
-      lp: null,
+
+export function compareModel(tabs: readonly PersistedTabRecord[], settings: CompareSettings, W = 800, H = 600): CompareModel {
+  const bikes: CompareBike[] = [], excluded: CompareModel["excluded"] = [], drawn: CompareBike[] = [];
+  tabs.forEach((t, i) => {
+    const s = t.scene;
+    const rec: CompareBike = {
+      id: t.id, name: t.name, tab: t, color: PALETTE[i % PALETTE.length], included: false,
+      pxPerMm: null, mmPerPx: null, eSTA: null, rollDeg: null, bb: null, pts: null, rayEnd: null, values: null, cal: null, scene: null, lp: null,
     };
-    var cal: Calibration | null = null;
-    try {
-      if (s && s.points) cal = sceneCalibration(s);
-    } catch (err) {
-      cal = null;
-    }
+    let cal: Calibration | null = null;
+    try { if (s && s.points) cal = sceneCalibration(s); } catch { cal = null; }
     if (!cal || !s || !s.points || !s.points.bb) {
-      // no usable calibration (missing axles, bad wheelbase, or a diagonal
-      // source without diagonal+b+s): never drawn, flagged in the legend
+      // no usable calibration: never drawn, flagged in the legend
       excluded.push({ id: t.id, name: t.name, reason: "not calibrated" });
       bikes.push(rec);
-      continue;
+      return;
     }
-    var bb = s.points.bb;
-    const lp = {} as Points;
-    for (k = 0; k < KEYS.length; k++) {
-      const key = KEYS[k],
-        p = s.points[key];
-      if (!p) {
-        lp[key] = null;
-        continue;
-      }
-      const q = Geom.project(p, bb, cal); // folded-up cal -> rotation invariant
-      lp[key] = { x: -q.setback, y: q.height };
-    }
-    rec.cal = cal;
-    rec.scene = s;
-    rec.lp = lp;
-    rec.included = cmpIsIncluded(t.id, settings);
-    rec.pxPerMm = cal.pxPerMm;
-    rec.mmPerPx = cal.mmPerPx;
-    rec.rollDeg = cal.rollDeg;
+    const bb = s.points.bb, lp = localPoints(s.points, bb, cal);
+    rec.cal = cal; rec.scene = s; rec.lp = lp; rec.included = isIncluded(t.id, settings);
+    rec.pxPerMm = cal.pxPerMm; rec.mmPerPx = cal.mmPerPx; rec.rollDeg = cal.rollDeg;
     rec.eSTA = s.points.saddle ? Geom.eSTA(s.points.saddle, bb, cal) : null;
-    rec.values = cmpValues(s, cal);
+    rec.values = valuesFrom(s, lp);
     bikes.push(rec);
     if (rec.included) drawn.push(rec);
     else excluded.push({ id: t.id, name: t.name, reason: "excluded by user" });
+  });
+
+  // Auto-fit: union of the INCLUDED bikes' drawn local-mm bounding box.
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, any = false;
+  for (const b of drawn) for (const k of KEYS) {
+    const v = b.lp![k];
+    if (!v) continue;
+    any = true;
+    minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x); minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
   }
-  // ---- auto-fit: union of the INCLUDED bikes' drawn local-mm bounding box
-  var minX = Infinity,
-    maxX = -Infinity,
-    minY = Infinity,
-    maxY = -Infinity,
-    any = false;
-  for (i = 0; i < drawn.length; i++) {
-    for (k = 0; k < KEYS.length; k++) {
-      var v = drawn[i].lp![KEYS[k]];
-      if (!v) continue;
-      any = true;
-      if (v.x < minX) minX = v.x;
-      if (v.x > maxX) maxX = v.x;
-      if (v.y < minY) minY = v.y;
-      if (v.y > maxY) maxY = v.y;
-    }
-  }
-  var PX, origin, spanX, spanY;
+  let spanX: number, spanY: number, PX: number, origin: CompareModel["origin"];
   if (!any) {
-    spanX = 1000;
-    spanY = 800;
-    PX = 0.5;
-    origin = { x: W / 2, y: H / 2 };
+    spanX = 1000; spanY = 800; PX = 0.5; origin = { x: W / 2, y: H / 2 };
   } else {
-    spanX = Math.max(1e-6, maxX - minX);
-    spanY = Math.max(1e-6, maxY - minY);
-    PX = Math.min((W - 2 * CMP_MARGIN) / spanX, (H - 2 * CMP_MARGIN) / spanY);
-    PX = Math.min(CMP_PX_MAX, Math.max(CMP_PX_MIN, PX));
-    origin = {
-      x: W / 2 - ((minX + maxX) / 2) * PX,
-      y: H / 2 + ((minY + maxY) / 2) * PX,
-    };
+    spanX = Math.max(1e-6, maxX - minX); spanY = Math.max(1e-6, maxY - minY);
+    PX = Math.min((W - 2 * MARGIN) / spanX, (H - 2 * MARGIN) / spanY);
+    PX = Math.min(PX_MAX, Math.max(PX_MIN, PX));
+    origin = { x: W / 2 - (minX + maxX) / 2 * PX, y: H / 2 + (minY + maxY) / 2 * PX };
   }
-  var R = Math.max(28, 0.42 * Math.min(spanX * PX, spanY * PX));
-  // canvas points + reference + eSTA ray end (all LOGICAL px, pre-view)
-  var refId = null;
-  for (i = 0; i < drawn.length; i++) {
-    if (drawn[i].id === settings.reference) refId = drawn[i].id;
-  }
-  if (!refId && drawn.length) refId = drawn[0].id; // default = first included
-  for (i = 0; i < bikes.length; i++) {
-    var b = bikes[i];
+  const R = Math.max(28, 0.42 * Math.min(spanX * PX, spanY * PX));
+  const refId = drawn.find(b => b.id === settings.reference)?.id ?? drawn[0]?.id ?? null;
+
+  // Canvas points + eSTA ray end (all LOGICAL px, pre-view).
+  for (const b of bikes) {
     if (!b.lp) continue;
     b.bb = { x: origin.x, y: origin.y };
-    b.pts = {} as Points;
-    for (k = 0; k < KEYS.length; k++) {
-      var lv = b.lp[KEYS[k]];
-      b.pts[KEYS[k]] = lv
-        ? { x: origin.x + lv.x * PX, y: origin.y - lv.y * PX }
-        : null;
-    }
+    b.pts = Object.fromEntries(KEYS.map(k => {
+      const lv = b.lp![k];
+      return [k, lv ? { x: origin.x + lv.x * PX, y: origin.y - lv.y * PX } : null];
+    })) as Points;
     if (b.eSTA != null) {
-      var th = (b.eSTA * Math.PI) / 180;
-      b.rayEnd = {
-        x: origin.x - R * 1.1 * PX * Math.cos(th),
-        y: origin.y - R * 1.1 * PX * Math.sin(th),
-      };
+      const th = b.eSTA * Math.PI / 180;
+      b.rayEnd = { x: origin.x - R * 1.1 * PX * Math.cos(th), y: origin.y - R * 1.1 * PX * Math.sin(th) };
     }
   }
-  return {
-    W: W,
-    H: H,
-    PX: PX,
-    origin: origin,
-    R: R,
-    bikes: bikes,
-    excluded: excluded,
-    drawn: drawn,
-    refId: refId,
-  };
+  return { W, H, PX, origin, R, bikes, excluded, drawn, refId };
 }
 
-export function compareDeltas(
-  values: CompareValues,
-  reference: CompareValues,
-): CompareValues {
-  const out = {} as CompareValues;
-  for (const key of Object.keys(values) as (keyof CompareValues)[]) {
-    const a = values[key],
-      b = reference[key];
-    out[key] = a == null || b == null ? null : a - b;
-  }
-  return out;
+export function compareDeltas(values: CompareValues, reference: CompareValues): CompareValues {
+  return Object.fromEntries(Object.keys(values).map(key => {
+    const k = key as keyof CompareValues, a = values[k], b = reference[k];
+    return [key, a == null || b == null ? null : a - b];
+  })) as CompareValues;
 }
