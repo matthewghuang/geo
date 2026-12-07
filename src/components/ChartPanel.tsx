@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { GeometryField } from "../domain/types";
 import { build, fields } from "../domain/chart-geometry";
 import { ChartDiagram } from "./ChartDiagram";
+import { AiSettings } from "./AiSettings";
+import { ChartAiImport } from "./ChartAiImport";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -281,7 +283,9 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
             event.target instanceof HTMLInputElement
           ) {
             event.preventDefault();
-            store.commands.saveChartForm();
+            if (!event.target.closest("[data-ai-settings]")) {
+              store.commands.saveChartForm();
+            }
           }
         }}
         onSubmit={(event) => {
@@ -305,6 +309,8 @@ export function ChartPanel({ store, snapshot }: StoreProps) {
               }
             />
           </div>
+          <AiSettings store={store} snapshot={snapshot} />
+          <ChartAiImport store={store} snapshot={snapshot} />
           <details>
             <summary>Dev: import geometry JSON</summary>
             <p id="geometryJSONHelp">
