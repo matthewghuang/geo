@@ -94,6 +94,16 @@ export type GeometryField =
   | "stemLengthMm"
   | "barStackMm"
   | "barReachMm";
+export type FitField =
+  | "headsetTopStackMm"
+  | "headsetSpacerStackMm"
+  | "stemStackMm"
+  | "stemAngleDeg"
+  | "stemLengthMm"
+  | "saddleDiagonalMm"
+  | "saddleAngleDeg"
+  | "barStackMm"
+  | "barReachMm";
 export type GeometryInputs = Record<GeometryField, number | null>;
 export interface ChartSceneV7 extends SceneCalibrationInput {
   version: 7;

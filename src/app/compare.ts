@@ -1,6 +1,7 @@
 import type { AppCommands, AppStore } from "./store";
 import { compareSettings, suspendChartForm } from "./store";
 import { cmpMaterialize, cmpSyncIncluded } from "../domain/comparison";
+import { build } from "../domain/chart-geometry";
 import { invalidateDecodes } from "./runtime";
 export function createCompareCommands(
   store: AppStore,
@@ -12,6 +13,7 @@ export function createCompareCommands(
   | "setCompareReference"
   | "setCompareOverlay"
   | "setCompareOpacity"
+  | "updateCompareFit"
 > {
   function persist() {
     store.persistence.compare(compareSettings(store.getSnapshot()));
@@ -73,6 +75,25 @@ export function createCompareCommands(
         s.compare.opacity = Math.max(0, Math.min(1, value));
       });
       persist();
+    },
+    updateCompareFit(id, patch) {
+      const tab = store.getSnapshot().tabs.find((t) => t.id === id);
+      if (!tab?.scene || tab.scene.version !== 7) return null;
+      let scene;
+      try {
+        scene = build({ ...tab.scene.geometry, ...patch });
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      store.update((s) => {
+        const target = s.tabs.find((t) => t.id === id);
+        if (!target) return;
+        target.scene = { ...scene, name: target.name };
+        target.updatedAt = Date.now();
+      });
+      store.redraw();
+      store.scheduleSave();
+      return null;
     },
   };
 }
