@@ -205,6 +205,7 @@ const TAB_ACTIONS = [
   { key: "delete", label: "Delete" },
   { key: "export-json", label: "Export JSON" },
   { key: "export-png", label: "Export PNG" },
+  { key: "export-bundle", label: "Export bundle (.esta)" },
 ];
 export function TabMenu({ store, snapshot }: StoreProps) {
   const { menu, tabs } = snapshot;
@@ -221,6 +222,7 @@ export function TabMenu({ store, snapshot }: StoreProps) {
     else if (key === "delete") store.commands.deleteTab(id);
     else if (key === "export-json") store.commands.exportJSON(id);
     else if (key === "export-png") store.commands.exportPNG(id);
+    else if (key === "export-bundle") void store.commands.exportBundle(id);
   };
   return (
     <div id="tabMenu" role="menu" aria-label="Bike actions" ref={ref} hidden={!open} style={position}>

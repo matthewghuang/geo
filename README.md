@@ -8,7 +8,7 @@ Everything runs **entirely in your browser**. There is no server, no upload, no 
 
 **Open the built `dist/index.html` by double-clicking it.** Keep the complete `dist/` directory together: its JavaScript, stylesheet and fonts are local assets. Users need no server, package manager, installation or runtime network access. Developers build the distribution using the commands below.
 
-For an existing installation, keep the root `index.html` at its original location and build alongside it. It loads the same application bundle and retains the existing browser-storage URL. Moving `dist/` elsewhere or using another browser can use a different storage location; transfer measurements with JSON and the matching original photo rather than assuming storage follows the files.
+For an existing installation, keep the root `index.html` at its original location and build alongside it. It loads the same application bundle and retains the existing browser-storage URL. Moving `dist/` elsewhere or using another browser can use a different storage location; transfer measurements with a **bundle (.esta)** — the photo and its numbers travel together — rather than assuming storage follows the files.
 
 ### Dev: paste extracted geometry JSON
 
@@ -94,8 +94,9 @@ Toggle **Protractor** (needs both axles + BB placed). You get:
 
 - **PNG** — the photo with overlays and legend, including all available photo and frame measurements. The legend grows to fit its rows; frame-only exports do not require a saddle marker.
 - **JSON** — the session (schema **version 6**): optional `headbottom`, `seattop`, `toprear`, and `topfront` points and nullable `frontCentreMm`, `chainstayMm`, `bbDropMm`, `seatTubeLengthMm`, `headTubeLengthMm`, `headTubeAngleDeg`, `forkRakeMm`, `forkLengthMm`, `effectiveSeatTubeAngleDeg`, `effectiveTopTubeMm`, and `topTubeAngleDeg` results are additive; older v6 files import with missing points null and results recomputed. Imports accept schema versions 1–6.
+- **Bundle (`.esta`)** — one self-contained file with the photo **and** its measurements: a 13-byte header (`ESTA` magic, format version 1, manifest length, image length), a UTF-8 JSON manifest (`format: "esta-bundle"`, tab name, export time, the version-6/7 scene, photo name/type/size) and the original image bytes. **Import** (toolbar button or drag-and-drop) accepts a bundle without the source photo: it creates a new tab with the image cached and every marker, calibration value and readout restored. Files are validated on import — wrong magic, truncated payload, inconsistent lengths or an invalid scene are rejected with a notice instead of a broken tab. Bundles are the portable session archive; JSON remains the small, photo-free interchange format.
 
-**The JSON contains no photo data** (that's why the files stay small). It stores only point coordinates and numbers — the coordinates are **image-relative** and the file carries `imageRotationDeg`, the bitmap's net rotation at export time. On import the points are mapped across the rotation difference between the file and the current display, so they land **on the same physical features** whether or not **Level image** was ever used (same orientation → an exact no-op). **Keep the photo next to its JSON** — to restore a session later, load the photo first, then click **Import** and pick the JSON. The readouts come back identical. The tool warns if the JSON's photo name doesn't match the loaded photo.
+**The JSON contains no photo data** (that's why the files stay small). It stores only point coordinates and numbers — the coordinates are **image-relative** and the file carries `imageRotationDeg`, the bitmap's net rotation at export time. On import the points are mapped across the rotation difference between the file and the current display, so they land **on the same physical features** whether or not **Level image** was ever used (same orientation → an exact no-op). **Keep the photo next to its JSON** — to restore a session later, load the photo first, then click **Import** and pick the JSON. The readouts come back identical. The tool warns if the JSON's photo name doesn't match the loaded photo. Use a **bundle** when the photo must travel with the numbers.
 
 ## Bike tabs — several bikes, saved locally
 
@@ -106,7 +107,7 @@ The tab strip holds **one tab per bike**: either photo measurements or geometry-
 - **Switching tabs** saves the current bike first, then restores the target: photo → rotation → scene → fitted view, so measurements are identical to when you left them. The previous canvas frame stays visible while the target photo loads; the tool replaces it when the photo is ready.
 - **Reordering tabs:** drag a bike tab and drop on the left or right half of another bike tab to insert it before or after that tab. A vertical marker shows the drop position. The order is saved locally and restored on reload. With a bike tab focused, **Alt+Left Arrow / Alt+Right Arrow** moves it one position. Once opened, the **Compare** tab stays at the end when you switch bikes during the current page session. Select it to return to the same comparison.
 - **Renaming tabs:** double-click a bike tab to replace its label with an input inside the tab. The current name is selected. Enter or clicking outside saves; Escape cancels. The **Compare** tab cannot be renamed.
-- **The tab menu** — **right-click** a bike tab on desktop or **long-press** on touch — offers **Rename** (closes the menu and edits the name inside the tab), **Duplicate** (scene + photo copied into a new tab inserted right after the source), **Delete** (removes the tab; deleting the *active* tab selects the previous neighbour, falling forward to the next one when it was first; deleting a *non-active* tab never touches the scene you're looking at; the last remaining tab cannot be deleted), **Export JSON** and **Export PNG** (both reuse the normal export paths for that tab — the menu offers to switch first when a non-active tab's PNG is requested).
+- **The tab menu** — **right-click** a bike tab on desktop or **long-press** on touch — offers **Rename** (closes the menu and edits the name inside the tab), **Duplicate** (scene + photo copied into a new tab inserted right after the source), **Delete** (removes the tab; deleting the *active* tab selects the previous neighbour, falling forward to the next one when it was first; deleting a *non-active* tab never touches the scene you're looking at; the last remaining tab cannot be deleted), **Export JSON** and **Export PNG** (both reuse the normal export paths for that tab — the menu offers to switch first when a non-active tab's PNG is requested), and **Export bundle (.esta)** (works for any tab with a saved scene, active or not).
 - The strip never steals canvas input: Space still pans, right-click still opens the marker menu, markers drag and the wheel zooms exactly as before.
 
 **Where the data lives — everything stays on your machine:**
@@ -205,6 +206,7 @@ npx playwright install chromium  # once, if Chromium is not already cached
 npm run build
 npm test
 npm run test:ui                   # focused offline shadcn/ui interaction smoke test
+npm run test:bundle               # .esta bundle codec + browser round trip and image cache
 npm run test:acceptance
 npm run test:large
 node test/loupe.test.js           # focused magnifier point/replacement/zoom check

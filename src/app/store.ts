@@ -68,7 +68,8 @@ export interface AppCommands {
   deleteSelected(): void; clearPoints(): void; undoPoint(): void; setWheelbase(raw: string): void;
   setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void; loadPhoto(file: File): void;
   rotateScene(deg: number): void; levelScene(): void; resetRotation(): void; importJSON(file: File | string): void;
-  exportJSON(id?: string): void; exportPNG(id?: string): void; runDemo(): void;
+  importBundle(file: File): Promise<void>;
+  exportJSON(id?: string): void; exportPNG(id?: string): void; exportBundle(id?: string): Promise<void>; runDemo(): void;
   showTabMenu(id: string, x: number, y: number): void; closeMenus(): void; beginRename(id: string): void;
   setRenameValue(value: string): void; commitRename(): void; cancelRename(): void;
   setAiProvider(provider: AiProviderId): void; setAiField(provider: AiProviderId, field: keyof AiProviderConfig, value: string): void;
