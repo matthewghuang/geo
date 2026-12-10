@@ -24,6 +24,16 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '📷 demo');
     await page.getByRole('button', { name: '+ New bike' }).click();
     await page.getByRole('button', { name: 'Enter measurements' }).click();
+    for (const field of ['seatTubeAngleDeg', 'headTubeAngleDeg']) {
+      assert.equal(await page.locator(`[data-angle="${field}"] .chart-angle-wedge`).count(), 1, `${field} renders angle wedge`);
+      assert.equal(await page.locator(`[data-angle="${field}"] .chart-measure-line`).count(), 1, `${field} renders angle arc`);
+    }
+    await page.getByRole('button', { name: 'Bike fit' }).click();
+    for (const field of ['saddleAngleDeg', 'stemAngleDeg']) {
+      assert.equal(await page.locator(`[data-angle="${field}"] .chart-angle-wedge`).count(), 1, `${field} renders angle wedge`);
+      assert.equal(await page.locator(`[data-angle="${field}"] .chart-measure-line`).count(), 1, `${field} renders angle arc`);
+    }
+    await page.getByRole('button', { name: 'Frame geometry' }).click();
     await page.getByLabel('Bike name / frame size').fill('Smoke frame');
     await page.locator('[name="stackMm"]').fill('560');
     await page.getByRole('button', { name: 'Cancel' }).click();

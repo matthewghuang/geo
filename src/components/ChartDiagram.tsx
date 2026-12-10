@@ -1,5 +1,6 @@
 import { build } from "../domain/chart-geometry";
 import type { ChartSceneV7, GeometryField, Point } from "../domain/types";
+const RAD = Math.PI / 180;
 const GUIDE = build({
   stackMm: 560, reachMm: 385, wheelbaseMm: 1000, chainstayMm: 410, bbDropMm: 70,
   seatTubeAngleDeg: 74, seatTubeLengthMm: 520, headTubeAngleDeg: 73, headTubeLengthMm: 150,
@@ -78,6 +79,32 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
       </g>
     );
   }
+  function angle(
+    field: GeometryField, vertex: Point, startDeg: number, sweepDeg: number,
+    radius: number, label: Point, drawRay = false,
+  ) {
+    const polar = (deg: number, r: number): Point => ({
+      x: vertex.x + r * Math.cos(deg * RAD),
+      y: vertex.y - r * Math.sin(deg * RAD),
+    });
+    const endDeg = startDeg + sweepDeg;
+    const p1 = polar(startDeg, radius), p2 = polar(endDeg, radius);
+    const mid = polar(startDeg + sweepDeg / 2, radius);
+    const large = Math.abs(sweepDeg) > 180 ? 1 : 0, sweep = sweepDeg < 0 ? 1 : 0;
+    const hasArc = Math.abs(sweepDeg) > 0.1;
+    const arc = `M ${p1.x} ${p1.y} A ${radius} ${radius} 0 ${large} ${sweep} ${p2.x} ${p2.y}`;
+    const wedge = `M ${vertex.x} ${vertex.y} L ${p1.x} ${p1.y} A ${radius} ${radius} 0 ${large} ${sweep} ${p2.x} ${p2.y} Z`;
+    return (
+      <g className={`chart-dimension-line chart-angle${activeField === field ? " is-active" : ""}`} data-angle={field}>
+        {hasArc && <path className="chart-angle-wedge" d={wedge} />}
+        {line(vertex, polar(startDeg, radius + 20), "chart-angle-ref")}
+        {drawRay && line(vertex, polar(endDeg, radius + 20), "chart-angle-ref")}
+        {hasArc && <path className="chart-measure-line" d={arc} />}
+        <circle cx={p1.x} cy={p1.y} r="2" />{hasArc && <circle cx={p2.x} cy={p2.y} r="2" />}
+        {line(mid, label)}
+      </g>
+    );
+  }
   const leader = (a: Point | null | undefined, b: Point) => a && <g className="chart-dimension-line">{line(a, b)}</g>;
   const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   const axleY = rear.y, wheelY = Math.max(bb.y, axleY) + 95, reachY = head.y - 60, stackX = 850;
@@ -116,8 +143,10 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
           {leader(midpoint(bb, { x: bb.x, y: axleY }), { x: bb.x + 150, y: bb.y + 45 })}
           {leader(seat && midpoint(bb, seat), { x: 130, y: 320 })}
           {leader(lower && midpoint(head, lower), { x: 765, y: 250 })}
-          {leader(source.geometry.seatTubeAngleDeg == null ? null : bb, { x: 130, y: 175 })}
-          {leader(source.geometry.headTubeAngleDeg == null ? null : head, { x: 800, y: 165 })}
+          {source.geometry.seatTubeAngleDeg != null &&
+            angle("seatTubeAngleDeg", bb, 180, -source.geometry.seatTubeAngleDeg, 56, { x: 130, y: 175 }, !seat)}
+          {source.geometry.headTubeAngleDeg != null &&
+            angle("headTubeAngleDeg", head, 0, -source.geometry.headTubeAngleDeg, 46, { x: 800, y: 165 }, !lower)}
           {control("effectiveTopTubeMm", 420, 55)}{control("reachMm", (bb.x + head.x) / 2, reachY)}
           {control("stackMm", 885, (head.y + bb.y) / 2)}{control("wheelbaseMm", (rear.x + front.x) / 2, wheelY + 28)}
           {control("chainstayMm", (rear.x + bb.x) / 2 - 25, (rear.y + bb.y) / 2 + 55)}
@@ -135,9 +164,11 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
           {leader(saddle && midpoint(bb, saddle), { x: 135, y: 330 })}
           {bar && dimension(bb, bar, { x: bb.x, y: 100 }, { x: bar.x, y: 100 })}
           {bar && dimension(bb, bar, { x: 780, y: bb.y }, { x: 780, y: bar.y })}
-          {leader(saddle, { x: 135, y: 170 })}
+          {saddle && source.geometry.saddleAngleDeg != null &&
+            angle("saddleAngleDeg", bb, 180, -source.geometry.saddleAngleDeg, 56, { x: 135, y: 170 })}
           {leader(stemClamp && stemEnd ? midpoint(stemClamp, stemEnd) : null, { x: 760, y: 58 })}
-          {leader(stemClamp ?? null, { x: 885, y: 130 })}
+          {stemClamp && source.geometry.stemAngleDeg != null && source.geometry.headTubeAngleDeg != null &&
+            angle("stemAngleDeg", stemClamp, 90 - source.geometry.headTubeAngleDeg, source.geometry.stemAngleDeg, 32, { x: 885, y: 130 })}
           {leader(spacerTop && steererTop ? midpoint(spacerTop, steererTop) : null, { x: 885, y: 200 })}
           {leader(headsetTop && spacerTop ? midpoint(headsetTop, spacerTop) : null, { x: 885, y: 270 })}
           {leader(headsetTop ? midpoint(head, headsetTop) : null, { x: 885, y: 340 })}
