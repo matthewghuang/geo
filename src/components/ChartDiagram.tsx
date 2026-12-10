@@ -111,7 +111,8 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
     const rad = deg * RAD;
     return { x: p.x - (p.y - axleY) * Math.cos(rad) / Math.sin(rad), y: axleY };
   };
-  const axleY = rear.y, wheelY = Math.max(bb.y, axleY) + 95, reachY = head.y - 60, stackX = 850;
+  const axleY = rear.y, wheelY = Math.max(bb.y, axleY) + 95, reachY = head.y - 60, stackX = 910;
+  const headLenY = Math.max(235, head.y + 38), headAngY = Math.max(335, headLenY + 80);
   const fit = mode === "fit";
   return (
     <div className="chart-diagram-wrap">
@@ -136,37 +137,37 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
         <g className="chart-point-name">
           <text x={rear.x} y={rear.y - 16} textAnchor="middle">Rear axle</text>
           <text x={front.x} y={front.y - 16} textAnchor="middle">Front axle</text>
-          <text x={bb.x - 14} y={bb.y + 20} textAnchor="end">BB</text>
+          <text x={bb.x + 12} y={bb.y + 18} textAnchor="start">BB</text>
         </g>
         {!fit && <>
           {dimension(bb, head, { x: bb.x, y: reachY }, { x: head.x, y: reachY })}
           {dimension(bb, head, { x: stackX, y: bb.y }, { x: stackX, y: head.y })}
           {dimension(rear, front, { x: rear.x, y: wheelY }, { x: front.x, y: wheelY })}
-          {dimension(rear, bb, { x: rear.x - 25, y: rear.y + 55 }, { x: bb.x - 25, y: bb.y + 55 })}
+          {dimension(rear, bb, { x: rear.x, y: rear.y + 44 }, { x: bb.x, y: bb.y + 44 })}
           {dimension(bb, { x: bb.x, y: axleY }, { x: bb.x + 70, y: bb.y }, { x: bb.x + 70, y: axleY })}
-          {leader(midpoint(bb, { x: bb.x, y: axleY }), { x: bb.x + 150, y: bb.y + 45 })}
-          {leader(seat && midpoint(bb, seat), { x: 130, y: 320 })}
-          {leader(lower && midpoint(head, lower), { x: 765, y: 250 })}
+          {leader({ x: bb.x + 70, y: (bb.y + axleY) / 2 }, { x: bb.x + 155, y: bb.y + 21 })}
+          {leader(seat && midpoint(bb, seat), { x: 206, y: 265 })}
+          {leader(lower && midpoint(head, lower), { x: 689, y: headLenY })}
           {source.geometry.seatTubeAngleDeg != null && (() => {
             const v = axleIntersect(bb, source.geometry.seatTubeAngleDeg);
             return <>
               {(!seat || bb.y < axleY) && <g className="chart-dimension-line">{line(bb, v, "chart-angle-ref")}</g>}
-              {angle("seatTubeAngleDeg", v, 180, -source.geometry.seatTubeAngleDeg, 56, { x: 130, y: 175 }, !seat)}
+              {angle("seatTubeAngleDeg", v, 180, -source.geometry.seatTubeAngleDeg, 56, { x: 206, y: 365 }, !seat)}
             </>;
           })()}
           {source.geometry.headTubeAngleDeg != null && (() => {
             const v = axleIntersect(head, source.geometry.headTubeAngleDeg);
             return <>
               <g className="chart-dimension-line">{line(lower ?? head, v, "chart-angle-ref")}</g>
-              {angle("headTubeAngleDeg", v, 180, -source.geometry.headTubeAngleDeg, 56, { x: 800, y: 165 })}
+              {angle("headTubeAngleDeg", v, 180, -source.geometry.headTubeAngleDeg, 56, { x: 699, y: headAngY })}
             </>;
           })()}
           {control("effectiveTopTubeMm", 420, 55)}{control("reachMm", (bb.x + head.x) / 2, reachY)}
-          {control("stackMm", 885, (head.y + bb.y) / 2)}{control("wheelbaseMm", (rear.x + front.x) / 2, wheelY + 28)}
-          {control("chainstayMm", (rear.x + bb.x) / 2 - 25, (rear.y + bb.y) / 2 + 55)}
-          {control("bbDropMm", bb.x + 150, bb.y + 45)}
-          {control("seatTubeAngleDeg", 130, 175)}{control("seatTubeLengthMm", 130, 320)}
-          {control("headTubeAngleDeg", 800, 165)}{control("headTubeLengthMm", 765, 250)}
+          {control("stackMm", stackX, Math.min(bb.y - 35, Math.max((head.y + bb.y) / 2, 410)))}{control("wheelbaseMm", (rear.x + front.x) / 2, wheelY + 28)}
+          {control("chainstayMm", (rear.x + bb.x) / 2, (rear.y + bb.y) / 2 + 44)}
+          {control("bbDropMm", bb.x + 155, bb.y + 45)}
+          {control("seatTubeLengthMm", 130, 265)}{control("seatTubeAngleDeg", 130, 365)}
+          {control("headTubeLengthMm", 765, headLenY)}{control("headTubeAngleDeg", 775, headAngY)}
         </>}
         {fit && <>
           <g className="chart-fit">
@@ -175,27 +176,27 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
             {bar && <circle cx={bar.x} cy={bar.y} r="7" />}
           </g>
           {saddle && dimension(bb, saddle, { x: bb.x - 65, y: bb.y }, { x: saddle.x - 65, y: saddle.y })}
-          {leader(saddle && midpoint(bb, saddle), { x: 135, y: 330 })}
+          {leader(saddle && { x: (bb.x + saddle.x) / 2 - 65, y: (bb.y + saddle.y) / 2 }, { x: 211, y: 245 })}
           {bar && dimension(bb, bar, { x: bb.x, y: 100 }, { x: bar.x, y: 100 })}
-          {bar && dimension(bb, bar, { x: 780, y: bb.y }, { x: 780, y: bar.y })}
+          {bar && dimension(bb, bar, { x: 905, y: bb.y }, { x: 905, y: bar.y })}
           {saddle && source.geometry.saddleAngleDeg != null && (() => {
             const v = axleIntersect(bb, source.geometry.saddleAngleDeg);
             return <>
               {bb.y < axleY && <g className="chart-dimension-line">{line(bb, v, "chart-angle-ref")}</g>}
-              {angle("saddleAngleDeg", v, 180, -source.geometry.saddleAngleDeg, 56, { x: 135, y: 170 })}
+              {angle("saddleAngleDeg", v, 180, -source.geometry.saddleAngleDeg, 56, { x: 211, y: 365 })}
             </>;
           })()}
-          {leader(stemClamp && stemEnd ? midpoint(stemClamp, stemEnd) : null, { x: 760, y: 58 })}
+          {leader(stemClamp && stemEnd ? midpoint(stemClamp, stemEnd) : null, { x: 684, y: 70 })}
           {stemClamp && source.geometry.stemAngleDeg != null && source.geometry.headTubeAngleDeg != null &&
-            angle("stemAngleDeg", stemClamp, 90 - source.geometry.headTubeAngleDeg, source.geometry.stemAngleDeg, 32, { x: 885, y: 130 })}
-          {leader(spacerTop && steererTop ? midpoint(spacerTop, steererTop) : null, { x: 885, y: 200 })}
-          {leader(headsetTop && spacerTop ? midpoint(headsetTop, spacerTop) : null, { x: 885, y: 270 })}
-          {leader(headsetTop ? midpoint(head, headsetTop) : null, { x: 885, y: 340 })}
-          {control("saddleAngleDeg", 135, 170)}{control("saddleDiagonalMm", 135, 330)}
-          {control("barReachMm", 545, 58)}{control("stemLengthMm", 760, 58)}
-          {control("stemAngleDeg", 885, 130)}{control("stemStackMm", 885, 200)}
-          {control("headsetSpacerStackMm", 885, 270)}{control("headsetTopStackMm", 885, 340)}
-          {control("barStackMm", 885, 450)}
+            angle("stemAngleDeg", stemClamp, 90 - source.geometry.headTubeAngleDeg, source.geometry.stemAngleDeg, 32, { x: 684, y: 145 })}
+          {leader(spacerTop && steererTop ? midpoint(spacerTop, steererTop) : null, { x: 684, y: 255 })}
+          {leader(headsetTop && spacerTop ? midpoint(headsetTop, spacerTop) : null, { x: 684, y: 315 })}
+          {leader(headsetTop ? midpoint(head, headsetTop) : null, { x: 684, y: 375 })}
+          {control("saddleDiagonalMm", 135, 245)}{control("saddleAngleDeg", 135, 365)}
+          {control("barReachMm", bar ? (bb.x + bar.x) / 2 : 545, 100)}{control("stemLengthMm", 760, 70)}
+          {control("stemAngleDeg", 760, 145)}{control("stemStackMm", 760, 255)}
+          {control("headsetSpacerStackMm", 760, 315)}{control("headsetTopStackMm", 760, 375)}
+          {control("barStackMm", 905, 455)}
         </>}
         <text className="chart-diagram-caption" x="500" y="675" textAnchor="middle">
           {fit ? "Headset and stem derive handlebar clamp position unless bar stack/reach are entered explicitly." : "Frame dimensions only · wheel, fork and component sizes are not inferred."}
