@@ -132,14 +132,24 @@ function readBundle(file) {
       'storage wipe clears the tab records');
     assert.equal(await canvasPixels(page), 0, 'no photo after wipe');
 
-    // Import the bundle: image and measurements come back from the file alone.
+    // Import the bundle on the empty default tab: replaces it instead of leaving "Bike 1".
     await page.setInputFiles('#importInput', bundlePath);
     await waitForPhoto(page);
     await page.waitForFunction(() => document.getElementById('outE').textContent.includes('71.6'));
     assert.equal(await readout(page), before.e, 'imported bundle restores the same eSTA readout');
     const importedTabs = await page.getByRole('tab').allInnerTexts();
-    assert.ok(importedTabs.some((label) => label.includes('cached-bike')), 'bundle import creates its tab: ' + importedTabs);
+    assert.equal(importedTabs.length, 1, 'bundle import replaces the empty tab: ' + importedTabs);
+    assert.ok(importedTabs[0].includes('cached-bike'), 'bundle import populates the active tab: ' + importedTabs);
 
+    // Click "+ New bike" and import again: replaces the new empty tab instead of adding a third.
+    await page.getByRole('button', { name: '+ New bike' }).click();
+    assert.equal((await page.getByRole('tab').allInnerTexts()).length, 2, 'new bike creates an empty second tab');
+    await page.setInputFiles('#importInput', bundlePath);
+    await waitForPhoto(page);
+    const afterNewBikeImport = await page.getByRole('tab').allInnerTexts();
+    assert.equal(afterNewBikeImport.length, 2, 'import replaces the new empty tab: ' + afterNewBikeImport);
+    assert.ok(afterNewBikeImport.every((label) => label.includes('cached-bike')),
+      'no default Bike N tab left behind: ' + afterNewBikeImport);
     // The imported photo is cached again: a reload keeps showing it.
     await page.waitForTimeout(700);
     const cached = await storePhoto(page);
