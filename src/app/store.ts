@@ -182,14 +182,17 @@ export function createAppStore(): AppStore {
       if (!runtime.img || snapshot.compare.active) return;
       const index = snapshot.tabs.findIndex((t) => t.id === snapshot.activeId);
       if (index < 0) return;
-      const scene = store.buildScene();
+      const scene = store.buildScene(), previous = snapshot.tabs[index];
       const size = runtime.originalImg ? bitmapSize(runtime.originalImg) : { width: 0, height: 0 };
+      // Never replace a stored image with a null blob: a canvas-only install (demo)
+      // keeps the previous photo record until its encode finishes.
+      const encoded = runtime.originalBlob
+        ? { blob: runtime.originalBlob, type: runtime.originalBlob.type || "", name: snapshot.editor.photoName, ...size }
+        : previous.photo;
       const tabs = snapshot.tabs.slice();
       tabs[index] = {
-        ...snapshot.tabs[index], scene,
-        photo: snapshot.editor.chartScene ? null : {
-          blob: runtime.originalBlob, type: runtime.originalBlob?.type || "", name: snapshot.editor.photoName, ...size,
-        },
+        ...previous, scene,
+        photo: snapshot.editor.chartScene ? null : encoded,
         pendingScene: null, updatedAt: Date.now(),
       };
       snapshot = { ...snapshot, tabs };
@@ -226,6 +229,9 @@ export function createAppStore(): AppStore {
     start() {
       if (runtime.started) return () => {};
       runtime.started = true; runtime.disposed = false;
+      // Photos live in IndexedDB; ask the browser to keep them out of best-effort
+      // eviction so a revisit finds the images, not only their numbers.
+      try { void navigator.storage?.persist?.().catch(() => {}); } catch { /* Not supported. */ }
       const gen = ++startGeneration;
       if (!initialized) {
         initialized = true;
