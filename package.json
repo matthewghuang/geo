@@ -14,6 +14,7 @@
     "test:ai": "node test/ai-settings.test.js && node test/ai-extract.test.js",
     "test:undo": "node test/point-undo-ui.test.js",
     "test:compare": "node test/compare.test.js",
+    "test:bundle": "tsx test/bundle.test.ts && node test/bundle-ui.test.js",
     "test:acceptance": "tsx test/acceptance.js",
     "test:large": "tsx test/large-photo.test.js"
   },

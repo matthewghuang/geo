@@ -44,12 +44,16 @@ export function Toolbar(props: StoreProps & { photoInput: RefObject<HTMLInputEle
       <Button variant="ghost" id="btnDemo" hidden={chart} disabled={snapshot.compare.active}
         onClick={commands.runDemo}>Demo</Button>
       <Button id="btnPng" onClick={() => commands.exportPNG()}>PNG</Button>
+      <Button variant="outline" id="btnBundle" title="Export photo + measurements as one .esta file"
+        disabled={snapshot.compare.active}
+        onClick={() => void commands.exportBundle()}>Bundle</Button>
       <Button variant="outline" id="btnJson" disabled={snapshot.compare.active}
         onClick={() => commands.exportJSON()}>JSON</Button>
       <Button variant="outline" id="btnImport" disabled={snapshot.compare.active}
         onClick={() => importInput.current?.click()}>Import</Button>
-      <FileInput id="importInput" inputRef={importInput} accept=".json,application/json"
-        onFile={(file) => commands.importJSON(file)} />
+      <FileInput id="importInput" inputRef={importInput} accept=".json,.esta,application/json,application/x-esta"
+        onFile={(file) => file.name.toLowerCase().endsWith(".esta")
+          ? void commands.importBundle(file) : commands.importJSON(file)} />
     </div>
   );
 }

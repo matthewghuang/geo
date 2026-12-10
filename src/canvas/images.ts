@@ -136,7 +136,10 @@ export function installBitmap(store: AppStore, img: SceneBitmap, blob: Blob | nu
       }, "image/png");
     } catch { /* Numeric mirrors do not depend on a canvas blob. */ }
   }
-  fitView(store); store.scheduleSave();
+  fitView(store);
+  // A user-chosen photo is persisted at once, not after the debounce: closing or
+  // revisiting the page right after loading must still find the image.
+  if (user && blob) store.flushSave(); else store.scheduleSave();
 }
 export function loadPhotoFile(store: AppStore, file: File): void {
   const s = store.getSnapshot(), r = store.runtime;

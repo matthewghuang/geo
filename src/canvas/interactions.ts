@@ -156,7 +156,8 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     event.preventDefault();
     const file = event.dataTransfer?.files[0];
     if (!file) return;
-    if (/\.json$/i.test(file.name)) commands.importJSON(file);
+    if (/\.esta$/i.test(file.name)) void commands.importBundle(file);
+    else if (/\.json$/i.test(file.name)) commands.importJSON(file);
     else commands.loadPhoto(file);
   });
   return () => { controller.abort(); runtime.drag = null; runtime.spaceDown = false; };

@@ -143,6 +143,13 @@ export function createPersistence(): Persistence {
       tx.oncomplete = () => done(null);
     }, null, errorOf);
   }
+  // Last content written per tab: a save skips records whose scene, name and photo
+  // blob are unchanged, so editing points never rewrites multi-megabyte image blobs.
+  // Hydrated entries stay unverified, so the first save of a session always writes.
+  const lastSaved = new Map<string, { scene: string; photo: Blob | null; name: string; verified: boolean }>();
+  const contentKey = (tab: TabRecord, verified: boolean) => ({
+    scene: JSON.stringify(tab.scene ?? null), photo: tab.photo?.blob ?? null, name: tab.name, verified,
+  });
   return {
     get suppressed() { return suppressed; },
     mirror,
@@ -151,7 +158,14 @@ export function createPersistence(): Persistence {
       const opened = await open();
       if (!opened || suppressed) return { failures: [], available: false };
       const results = await Promise.all(tabs.filter((t) => t.scene || t.photo)
-        .map(async (tab) => ({ tab, error: await put(tab) })));
+        .map(async (tab) => {
+          const key = contentKey(tab, true), previous = lastSaved.get(tab.id);
+          if (previous && previous.verified && previous.scene === key.scene &&
+            previous.photo === key.photo && previous.name === key.name) return { tab, error: null };
+          const error = await put(tab);
+          if (!error) lastSaved.set(tab.id, key);
+          return { tab, error };
+        }));
       return { failures: results.filter((r): r is { tab: TabRecord; error: Error } => r.error !== null), available: true };
     },
     async hydrate() {
@@ -169,6 +183,7 @@ export function createPersistence(): Persistence {
               createdAt: Number(r.createdAt) || Date.now(), updatedAt: Number(r.updatedAt) || Date.now(),
               scene: storedScene(r.scene), photo: photoRecord(r.photo), pendingScene: null });
           }
+          for (const row of rows) lastSaved.set(row.id, contentKey(row, false));
           finish({ rows, available: true });
         };
         request.onerror = () => finish({ rows: [], available: false });
@@ -177,6 +192,7 @@ export function createPersistence(): Persistence {
     },
     remove(id) {
       if (suppressed) return;
+      lastSaved.delete(id);
       try { localStorage.removeItem(LS_SCENE + id); } catch { /* Storage unavailable. */ }
       void open().then((opened) => {
         if (!opened || suppressed) return;
@@ -193,6 +209,7 @@ export function createPersistence(): Persistence {
     wipe() {
       suppressed = true;
       closeDb();
+      lastSaved.clear();
       try {
         for (let i = localStorage.length - 1; i >= 0; i--) {
           const key = localStorage.key(i);

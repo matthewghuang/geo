@@ -2,7 +2,8 @@ import type { AppSnapshot, AppStore } from "./store";
 import { emptyPoints, compareSettings } from "./store";
 import { POINT_KEYS, type Point, type PointKey, type Points, type ScaleSource } from "../domain/types";
 import type { PointHistoryEntry } from "./runtime";
-import { importScene } from "../domain/scenes";
+import { importScene, stripExt } from "../domain/scenes";
+import { decodeBundle, type Bundle } from "../persistence/bundle";
 import { newTab } from "../persistence/tabs";
 import { bitmapSize } from "./runtime";
 import { applyPhotoScene, loadPhotoFile, rotateScene, levelScene, resetRotation } from "../canvas/images";
@@ -195,6 +196,44 @@ export function createEditorCommands(store: AppStore) {
       void file.text().then(
         (text) => { if (!stale()) importText(text); },
         () => { if (!stale()) store.update((s) => { s.warning = "Import failed: could not read file"; }); });
+    },
+    async importBundle(file: File) {
+      const first = store.getSnapshot();
+      if (first.compare.active || first.chartForm.open) return;
+      let decoded: Bundle | null = null;
+      try { decoded = decodeBundle(await file.arrayBuffer()); } catch { decoded = null; }
+      if (!decoded) {
+        store.update((d) => { d.warning = "Import failed: not an eSTA bundle (.esta) file"; });
+        return;
+      }
+      const { scene, photo } = decoded;
+      if (scene.version === 7) {
+        store.flushSave();
+        const tab = { ...newTab(decoded.tabName || scene.name || "Bike"), scene };
+        store.update((d) => {
+          d.tabs.push(tab); d.activeId = tab.id; d.compare.active = false;
+          if (d.compare.included !== null) d.compare.included.push(tab.id);
+        });
+        store.persistence.compare(compareSettings(store.getSnapshot()));
+        store.restoreTab(tab.id); store.flushSave();
+        return;
+      }
+      if (!photo) { importText(JSON.stringify(scene)); return; }
+      store.flushSave();
+      const name = decoded.tabName || stripExt(photo.name) || "Bike";
+      const tab = {
+        ...newTab(name), scene,
+        photo: { blob: new Blob([photo.data], { type: photo.type }), type: photo.type,
+          name: photo.name, width: photo.width, height: photo.height },
+      };
+      store.update((d) => {
+        d.tabs.push(tab); d.activeId = tab.id; d.compare.active = false;
+        if (d.compare.included !== null) d.compare.included.push(tab.id);
+      });
+      store.persistence.compare(compareSettings(store.getSnapshot()));
+      store.restoreTab(tab.id);
+      store.flushSave();
+      store.notice("tab", "Imported “" + name + "” — photo and measurements restored from bundle");
     },
   };
 }

@@ -2,6 +2,8 @@ import type { AppStore } from "./store";
 import { safeName } from "../domain/scenes";
 import { drawScene } from "../canvas/scene-renderer";
 import { paintCompare } from "../canvas/compare-renderer";
+import { encodeBundle, BUNDLE_MIME, type BundlePhoto } from "../persistence/bundle";
+import { bitmapSize } from "./runtime";
 interface ExportResources { active: boolean; downloads: Map<string, ReturnType<typeof setTimeout>> }
 const resources = new WeakMap<AppStore, ExportResources>();
 function exportResources(store: AppStore): ExportResources {
@@ -80,5 +82,45 @@ export function createExportCommands(store: AppStore) {
       store.notice("export", "PNG export failed: " + (error instanceof Error ? error.message : String(error)));
     }
   }
-  return { exportJSON, exportPNG };
+  async function exportBundle(id?: string): Promise<void> {
+    const snapshot0 = store.getSnapshot();
+    const activeId = id || snapshot0.activeId;
+    if (activeId === snapshot0.activeId) store.captureActiveTab();
+    const snapshot = store.getSnapshot();
+    const tab = snapshot.tabs.find((t) => t.id === activeId);
+    if (!tab?.scene) { store.notice("tab", tab ? "Nothing saved for “" + tab.name + "” yet" : "Load a photo first"); return; }
+    const owned = exportResources(store);
+    const runtime = store.runtime, isActive = tab.id === snapshot.activeId;
+    try {
+      let blob: Blob | null = tab.photo?.blob ?? (isActive ? runtime.originalBlob : null);
+      if (!blob && isActive && runtime.originalImg instanceof HTMLCanvasElement) {
+        const { promise, resolve } = Promise.withResolvers<Blob | null>();
+        runtime.originalImg.toBlob(resolve, "image/png");
+        blob = await promise;
+      }
+      let photo: BundlePhoto | null = null;
+      if (blob) {
+        const size = tab.photo?.width && tab.photo?.height
+          ? { width: tab.photo.width, height: tab.photo.height }
+          : isActive && runtime.originalImg ? bitmapSize(runtime.originalImg) : { width: 0, height: 0 };
+        const type = blob.type || tab.photo?.type || "application/octet-stream";
+        const bare = tab.photo?.name || (tab.scene.version === 6 ? tab.scene.photoName : tab.name) || tab.name;
+        const ext = type === "image/jpeg" ? ".jpg" : type === "image/png" ? ".png"
+          : type === "image/webp" ? ".webp" : "";
+        photo = {
+          name: /\.[^.]*$/.test(bare) || !ext ? bare : bare + ext,
+          type, width: size.width, height: size.height, data: await blob.arrayBuffer(),
+        };
+      } else if (tab.scene.version === 6) {
+        store.notice("export", "Photo for “" + tab.name + "” is not stored in this browser, so its .esta bundle cannot include the image — load the photo again first");
+        return;
+      }
+      const bytes = encodeBundle({ tabName: tab.name, scene: tab.scene, photo });
+      download(owned, new Blob([bytes], { type: BUNDLE_MIME }),
+        safeName(photo?.name || tab.name) + ".esta");
+    } catch (error) {
+      store.notice("export", "Bundle export failed: " + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+  return { exportJSON, exportPNG, exportBundle };
 }
