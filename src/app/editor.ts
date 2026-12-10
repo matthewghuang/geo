@@ -1,6 +1,6 @@
 import type { AppSnapshot, AppStore } from "./store";
 import { emptyPoints, compareSettings } from "./store";
-import { POINT_KEYS, type Point, type PointKey, type Points, type ScaleSource } from "../domain/types";
+import { POINT_KEYS, type BikeScene, type PhotoRecord, type Point, type PointKey, type Points, type ScaleSource } from "../domain/types";
 import type { PointHistoryEntry } from "./runtime";
 import { importScene, stripExt } from "../domain/scenes";
 import { decodeBundle, type Bundle } from "../persistence/bundle";
@@ -36,6 +36,29 @@ export function createEditorCommands(store: AppStore) {
   const recordHistory = (draft: AppSnapshot, entry: PointHistoryEntry) => { if (draft.activeId) pushPointHistory(draft, draft.activeId, entry); };
   const resetPointMenu = (d: AppSnapshot) => Object.assign(d.menu, { tool: false, point: null, tabId: null });
   const writePoint = (d: AppSnapshot, key: PointKey, point: Point | null) => { d.editor.points = { ...d.editor.points, [key]: point }; };
+  function installImportedTab(name: string, scene: BikeScene, photo: PhotoRecord | null): void {
+    store.flushSave();
+    let targetId = "";
+    store.update((d) => {
+      const idx = d.tabs.findIndex((t) => t.id === d.activeId);
+      const current = idx >= 0 ? d.tabs[idx] : null;
+      const empty = !!current && !current.scene && !current.photo && !current.pendingScene && !store.runtime.img;
+      if (empty && current) {
+        d.tabs[idx] = { ...current, name, scene, photo, pendingScene: null, updatedAt: Date.now() };
+        targetId = current.id;
+      } else {
+        const tab = { ...newTab(name), scene, photo };
+        d.tabs.push(tab);
+        targetId = tab.id;
+      }
+      d.activeId = targetId;
+      d.compare.active = false;
+      if (d.compare.included !== null && !d.compare.included.includes(targetId)) d.compare.included.push(targetId);
+    });
+    store.persistence.compare(compareSettings(store.getSnapshot()));
+    store.restoreTab(targetId);
+    store.flushSave();
+  }
   function importText(text: string): void {
     const s = store.getSnapshot();
     if (s.compare.active || s.chartForm.open) return;
@@ -52,15 +75,7 @@ export function createEditorCommands(store: AppStore) {
       return;
     }
     if (result.kind === "chart") {
-      store.flushSave();
-      const tab = { ...newTab(result.name), scene: result.scene };
-      store.update((d) => {
-        d.tabs.push(tab); d.activeId = tab.id; d.compare.active = false;
-        if (d.compare.included !== null) d.compare.included.push(tab.id);
-      });
-      store.persistence.compare(compareSettings(store.getSnapshot()));
-      store.restoreTab(tab.id);
-      store.flushSave();
+      installImportedTab(result.name, result.scene, null);
       return;
     }
     if (s.editor.chartScene) {
@@ -208,31 +223,15 @@ export function createEditorCommands(store: AppStore) {
       }
       const { scene, photo } = decoded;
       if (scene.version === 7) {
-        store.flushSave();
-        const tab = { ...newTab(decoded.tabName || scene.name || "Bike"), scene };
-        store.update((d) => {
-          d.tabs.push(tab); d.activeId = tab.id; d.compare.active = false;
-          if (d.compare.included !== null) d.compare.included.push(tab.id);
-        });
-        store.persistence.compare(compareSettings(store.getSnapshot()));
-        store.restoreTab(tab.id); store.flushSave();
+        installImportedTab(decoded.tabName || scene.name || "Bike", scene, null);
         return;
       }
       if (!photo) { importText(JSON.stringify(scene)); return; }
-      store.flushSave();
       const name = decoded.tabName || stripExt(photo.name) || "Bike";
-      const tab = {
-        ...newTab(name), scene,
-        photo: { blob: new Blob([photo.data], { type: photo.type }), type: photo.type,
-          name: photo.name, width: photo.width, height: photo.height },
-      };
-      store.update((d) => {
-        d.tabs.push(tab); d.activeId = tab.id; d.compare.active = false;
-        if (d.compare.included !== null) d.compare.included.push(tab.id);
+      installImportedTab(name, scene, {
+        blob: new Blob([photo.data], { type: photo.type }), type: photo.type,
+        name: photo.name, width: photo.width, height: photo.height,
       });
-      store.persistence.compare(compareSettings(store.getSnapshot()));
-      store.restoreTab(tab.id);
-      store.flushSave();
       store.notice("tab", "Imported “" + name + "” — photo and measurements restored from bundle");
     },
   };
