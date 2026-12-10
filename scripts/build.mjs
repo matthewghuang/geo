@@ -1,4 +1,5 @@
 import * as esbuild from "esbuild";
+import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import postcss from "postcss";
@@ -15,8 +16,18 @@ const assets = async () => {
   }
   await cp("vendor/fonts", "dist/vendor/fonts", { recursive: true });
   await cp("src/components/ui/LICENSE", "dist/shadcn-ui-LICENSE.txt");
+  const hash = async (file) =>
+    createHash("sha256").update(await readFile(file)).digest("hex").slice(0, 10);
+  const [cssHash, jsHash] = await Promise.all([
+    hash("dist/app.css"),
+    hash("dist/app.js"),
+  ]);
   const shell = await readFile("index.html", "utf8");
-  await writeFile("dist/index.html", shell.replaceAll("./dist/", "./"));
+  const html = shell
+    .replace("./dist/app.css", `./app.css?v=${cssHash}`)
+    .replace("./dist/app.js", `./app.js?v=${jsHash}`)
+    .replaceAll("./dist/", "./");
+  await writeFile("dist/index.html", html);
 };
 const options = {
   entryPoints: ["src/main.tsx"],
