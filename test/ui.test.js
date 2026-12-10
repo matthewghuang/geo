@@ -24,15 +24,18 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     assert.equal(await page.getByRole('tab', { selected: true }).innerText(), '📷 demo');
     await page.getByRole('button', { name: '+ New bike' }).click();
     await page.getByRole('button', { name: 'Enter measurements' }).click();
-    for (const field of ['seatTubeAngleDeg', 'headTubeAngleDeg']) {
+    const axleY = Number(await page.locator('.chart-datum line').first().getAttribute('y1'));
+    const assertOnAxlePlane = async (field) => {
       assert.equal(await page.locator(`[data-angle="${field}"] .chart-angle-wedge`).count(), 1, `${field} renders angle wedge`);
       assert.equal(await page.locator(`[data-angle="${field}"] .chart-measure-line`).count(), 1, `${field} renders angle arc`);
-    }
+      const refY = Number(await page.locator(`[data-angle="${field}"] .chart-angle-ref`).first().getAttribute('y1'));
+      assert.ok(Math.abs(refY - axleY) < 1e-6, `${field} reference axis lies on axle plane (${refY} vs ${axleY})`);
+    };
+    for (const field of ['seatTubeAngleDeg', 'headTubeAngleDeg']) await assertOnAxlePlane(field);
     await page.getByRole('button', { name: 'Bike fit' }).click();
-    for (const field of ['saddleAngleDeg', 'stemAngleDeg']) {
-      assert.equal(await page.locator(`[data-angle="${field}"] .chart-angle-wedge`).count(), 1, `${field} renders angle wedge`);
-      assert.equal(await page.locator(`[data-angle="${field}"] .chart-measure-line`).count(), 1, `${field} renders angle arc`);
-    }
+    await assertOnAxlePlane('saddleAngleDeg');
+    assert.equal(await page.locator('[data-angle="stemAngleDeg"] .chart-angle-wedge').count(), 1, 'stemAngleDeg renders angle wedge');
+    assert.equal(await page.locator('[data-angle="stemAngleDeg"] .chart-measure-line').count(), 1, 'stemAngleDeg renders angle arc');
     await page.getByRole('button', { name: 'Frame geometry' }).click();
     await page.getByLabel('Bike name / frame size').fill('Smoke frame');
     await page.locator('[name="stackMm"]').fill('560');

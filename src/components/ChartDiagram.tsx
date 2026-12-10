@@ -107,6 +107,10 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
   }
   const leader = (a: Point | null | undefined, b: Point) => a && <g className="chart-dimension-line">{line(a, b)}</g>;
   const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const axleIntersect = (p: Point, deg: number): Point => {
+    const rad = deg * RAD;
+    return { x: p.x - (p.y - axleY) * Math.cos(rad) / Math.sin(rad), y: axleY };
+  };
   const axleY = rear.y, wheelY = Math.max(bb.y, axleY) + 95, reachY = head.y - 60, stackX = 850;
   const fit = mode === "fit";
   return (
@@ -143,10 +147,20 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
           {leader(midpoint(bb, { x: bb.x, y: axleY }), { x: bb.x + 150, y: bb.y + 45 })}
           {leader(seat && midpoint(bb, seat), { x: 130, y: 320 })}
           {leader(lower && midpoint(head, lower), { x: 765, y: 250 })}
-          {source.geometry.seatTubeAngleDeg != null &&
-            angle("seatTubeAngleDeg", bb, 180, -source.geometry.seatTubeAngleDeg, 56, { x: 130, y: 175 }, !seat)}
-          {source.geometry.headTubeAngleDeg != null &&
-            angle("headTubeAngleDeg", head, 0, -source.geometry.headTubeAngleDeg, 46, { x: 800, y: 165 }, !lower)}
+          {source.geometry.seatTubeAngleDeg != null && (() => {
+            const v = axleIntersect(bb, source.geometry.seatTubeAngleDeg);
+            return <>
+              {(!seat || bb.y < axleY) && <g className="chart-dimension-line">{line(bb, v, "chart-angle-ref")}</g>}
+              {angle("seatTubeAngleDeg", v, 180, -source.geometry.seatTubeAngleDeg, 56, { x: 130, y: 175 }, !seat)}
+            </>;
+          })()}
+          {source.geometry.headTubeAngleDeg != null && (() => {
+            const v = axleIntersect(head, source.geometry.headTubeAngleDeg);
+            return <>
+              <g className="chart-dimension-line">{line(lower ?? head, v, "chart-angle-ref")}</g>
+              {angle("headTubeAngleDeg", v, 180, -source.geometry.headTubeAngleDeg, 56, { x: 800, y: 165 })}
+            </>;
+          })()}
           {control("effectiveTopTubeMm", 420, 55)}{control("reachMm", (bb.x + head.x) / 2, reachY)}
           {control("stackMm", 885, (head.y + bb.y) / 2)}{control("wheelbaseMm", (rear.x + front.x) / 2, wheelY + 28)}
           {control("chainstayMm", (rear.x + bb.x) / 2 - 25, (rear.y + bb.y) / 2 + 55)}
@@ -164,8 +178,13 @@ export function ChartDiagram({ scene, values, mode, activeField, onSelect }: Pro
           {leader(saddle && midpoint(bb, saddle), { x: 135, y: 330 })}
           {bar && dimension(bb, bar, { x: bb.x, y: 100 }, { x: bar.x, y: 100 })}
           {bar && dimension(bb, bar, { x: 780, y: bb.y }, { x: 780, y: bar.y })}
-          {saddle && source.geometry.saddleAngleDeg != null &&
-            angle("saddleAngleDeg", bb, 180, -source.geometry.saddleAngleDeg, 56, { x: 135, y: 170 })}
+          {saddle && source.geometry.saddleAngleDeg != null && (() => {
+            const v = axleIntersect(bb, source.geometry.saddleAngleDeg);
+            return <>
+              {bb.y < axleY && <g className="chart-dimension-line">{line(bb, v, "chart-angle-ref")}</g>}
+              {angle("saddleAngleDeg", v, 180, -source.geometry.saddleAngleDeg, 56, { x: 135, y: 170 })}
+            </>;
+          })()}
           {leader(stemClamp && stemEnd ? midpoint(stemClamp, stemEnd) : null, { x: 760, y: 58 })}
           {stemClamp && source.geometry.stemAngleDeg != null && source.geometry.headTubeAngleDeg != null &&
             angle("stemAngleDeg", stemClamp, 90 - source.geometry.headTubeAngleDeg, source.geometry.stemAngleDeg, 32, { x: 885, y: 130 })}
