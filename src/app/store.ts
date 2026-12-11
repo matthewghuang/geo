@@ -12,7 +12,7 @@ import { createCompareCommands } from "./compare";
 import { abortAiExtract, abortAiModels, abortAiTest, createAiCommands, initialAiState, type AiState } from "./ai";
 import type { AiProviderConfig, AiProviderId } from "../ai/providers";
 import { loadAiSettings } from "../persistence/ai";
-import { installBitmap, restoreTab, fitView } from "../canvas/images";
+import { installBitmap, restoreTab, fitView, refitIfFitBoundsChanged } from "../canvas/images";
 import { createExportCommands } from "./exports";
 import { runDemo } from "./demo";
 import { sceneCalibration, currentResults, tipResults, stackReachResults, photoGeometryResults, crossCheckData, ghostData, WHEEL_G_HEIGHT_MM } from "../domain/measurements";
@@ -99,7 +99,7 @@ export interface AppStore {
   update(mutator: (draft: AppSnapshot) => void, sceneChanged?: boolean): void;
   redraw(): void; captureActiveTab(): void; flushSave(): void; scheduleSave(): void; cancelSave(): void;
   notice(kind: string, message: string): void;
-  installBitmap(img: SceneBitmap, blob: Blob | null, name: string, user?: boolean): void;
+  installBitmap(img: SceneBitmap, blob: Blob | null, name: string, user?: boolean): Promise<void>;
   fitView(): void; restoreTab(id: string): void; buildScene(): BikeScene;
 }
 export function emptyPoints(): Points {
@@ -195,7 +195,7 @@ export function createAppStore(): AppStore {
       snapshot = draft;
       for (const listener of listeners) listener();
       if (sceneChanged) store.scheduleSave();
-      store.redraw();
+      if (!refitIfFitBoundsChanged(store)) store.redraw();
     },
     redraw() { if (!runtime.disposed) runtime.redraw(); },
     notice(kind, message) {
@@ -252,7 +252,7 @@ export function createAppStore(): AppStore {
           : "Could not save “" + blame.tab.name + "” locally (" + (blame.error.name || "write error") + ")");
       });
     },
-    installBitmap(img, blob, name, user = false) { installBitmap(store, img, blob, name, user); },
+    installBitmap(img, blob, name, user = false) { return installBitmap(store, img, blob, name, user); },
     fitView() { fitView(store); },
     restoreTab(id) { restoreTab(store, id); },
     start() {
@@ -325,7 +325,7 @@ export function createAppStore(): AppStore {
         runtime.overlays.clear();
         Object.assign(runtime, {
           overlayBusy: false, drag: null, pointDrag: null, spaceDown: false,
-          img: null, originalImg: null, originalBlob: null, levelSnap: null, pendingFit: false, rectified: null,
+          img: null, originalImg: null, originalBlob: null, levelSnap: null, pendingFit: false, rectified: null, fitKey: "",
         });
       };
     },

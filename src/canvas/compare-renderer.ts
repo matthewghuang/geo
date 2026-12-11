@@ -3,12 +3,13 @@ import * as Geom from "../domain/geometry";
 import { BB_SPINDLE_OFFSET_MM } from "../domain/measurements";
 import { worldToRectified } from "../domain/rectify";
 import { chartSegments } from "./chart-renderer";
-import type { AppStore } from "../app/store";
+import type { AppSnapshot, AppStore } from "../app/store";
 import { compareModel } from "../domain/comparison";
 import { publishCompare, publishGhost } from "../app/browser-hooks";
 import { syncComparePhotos } from "./images";
 import { fan, Label, line, paintLabels } from "./draw";
 const CMP_LINE_A = 0.75;
+const models = new WeakMap<AppSnapshot, CompareModel>();
 const cmpX = (m: CompareModel, x: number) => m.origin.x + x * m.PX;
 const cmpY = (m: CompareModel, y: number) => m.origin.y - y * m.PX;
 function drawCompareProtractor(ctx: CanvasRenderingContext2D, m: CompareModel, labels: Label[]) {
@@ -136,7 +137,11 @@ export function paintCompare(
   store: AppStore,
 ): void {
   const snapshot = store.getSnapshot(), runtime = store.runtime;
-  const model = compareModel(snapshot.tabs, { ...snapshot.compare, reference: snapshot.compare.refId }, width, height);
+  let model = models.get(snapshot);
+  if (!model || model.W !== width || model.H !== height) {
+    model = compareModel(snapshot.tabs, { ...snapshot.compare, reference: snapshot.compare.refId }, width, height);
+    models.set(snapshot, model);
+  }
   const labels: Label[] = [];
   if (snapshot.compare.overlay) syncComparePhotos(store, model);
   ctx.fillStyle = "#23262a"; ctx.fillRect(0, 0, width, height);

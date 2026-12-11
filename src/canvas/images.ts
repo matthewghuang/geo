@@ -9,12 +9,30 @@ import { getCal, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS } from "../domain/measurements
 import { build } from "../domain/chart-geometry";
 import { chartCanvas } from "./chart-renderer";
 import { publishPhotoSequence } from "../app/browser-hooks";
-import { buildRectifyTransform, homographyKey } from "../domain/rectify";
+import { buildRectifyTransform, homographyKey, type RectifyTransform } from "../domain/rectify";
 import { activeRectify, warpBitmap } from "./rectify";
 export { norm180 } from "../domain/scenes";
 const locked = (s: AppSnapshot) => s.compare.active || !!s.editor.chartScene || s.chartForm.open;
+const DEFAULT_WHEEL_PRESET = WHEEL_PRESETS[0];
+function resetCalibration(d: AppSnapshot): void {
+  d.editor.scaleSource = "wheel";
+  d.editor.diagonalMm = null;
+  d.editor.diagonalRaw = "";
+  d.editor.wheelPreset = DEFAULT_WHEEL_PRESET.id;
+  d.editor.wheelBsdMm = DEFAULT_WHEEL_PRESET.bsdMm;
+  d.editor.wheelBsdRaw = String(DEFAULT_WHEEL_PRESET.bsdMm);
+  d.editor.wheelGHeightMm = WHEEL_G_HEIGHT_MM;
+  d.editor.wheelGHeightRaw = String(WHEEL_G_HEIGHT_MM);
+  d.editor.parallaxGrid = false;
+  d.editor.wheelCircle = null;
+  d.editor.frontWheelCircle = null;
+  d.editor.wheelCalPoints = null;
+  d.editor.wheelCalTarget = null;
+  d.editor.wheelCalSelected = null;
+}
 function resetEditor(d: AppSnapshot, patch: Partial<AppSnapshot["editor"]>): void {
-  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, wheelCalSelected: null, imageSize: null, focalLength35mm: null, flattenImage: false, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
+  resetCalibration(d);
+  d.editor = { ...d.editor, points: emptyPoints(), selected: null, imageSize: null, focalLength35mm: null, flattenImage: false, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
   d.warning = ""; d.selfCheck = "";
 }
 function rotated(img: SceneBitmap, iw: number, ih: number, deg: number, scale: number,
@@ -68,7 +86,7 @@ function decodeBlob(store: AppStore, blob: Blob, dataURL: boolean,
 export function fitView(store: AppStore): void {
   if (store.getSnapshot().compare.active) return;
   const r = store.runtime;
-  if (!r.img) { r.pendingFit = false; r.view = { zoom: 1, x: 0, y: 0 }; store.redraw(); return; }
+  if (!r.img) { r.pendingFit = false; r.view = { zoom: 1, x: 0, y: 0 }; r.fitKey = ""; store.redraw(); return; }
   if (r.wrapper) {
     const bounds = r.wrapper.getBoundingClientRect();
     if (bounds.width <= 0 || bounds.height <= 0) { r.pendingFit = true; return; }
@@ -79,7 +97,22 @@ export function fitView(store: AppStore): void {
   const size = rect ? { width: rect.width, height: rect.height } : bitmapSize(r.img), width = r.logicalWidth, height = r.logicalHeight;
   const zoom = Math.max(0.05, Math.min(40, Math.min(width / size.width, height / size.height) * 0.98));
   r.view = { zoom, x: (width - size.width * zoom) / 2, y: (height - size.height * zoom) / 2 };
+  r.fitKey = viewFitKey(store.getSnapshot(), size, rect);
   store.redraw();
+}
+function viewFitKey(s: AppSnapshot, size: { width: number; height: number }, rect: RectifyTransform | null): string {
+  return (rect ? rect.key : "raw:" + size.width + "x" + size.height) + ":" + norm180(s.editor.rotationDeg);
+}
+// The rectified bitmap changes size when flattening becomes available or calibration,
+// rotation, or the homography fit changes. Refit so the image stays fully visible.
+export function refitIfFitBoundsChanged(store: AppStore): boolean {
+  const r = store.runtime, s = store.getSnapshot();
+  if (!r.img || r.disposed || s.compare.active) return false;
+  const rect = activeRectify(s, r.img);
+  const size = rect ? { width: rect.width, height: rect.height } : bitmapSize(r.img);
+  if (r.fitKey === viewFitKey(s, size, rect)) return false;
+  fitView(store);
+  return true;
 }
 export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = false): boolean {
   const s = store.getSnapshot(), r = store.runtime;
@@ -91,6 +124,7 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
   if (!result.ok) { store.update((d) => { d.warning = result.notice; }); return false; }
   const scene = result.scene;
   store.update((d) => {
+    resetCalibration(d);
     d.editor.points = scene.points;
     d.editor.scaleSource = scene.calibration.source;
     d.editor.diagonalMm = scene.calibration.diagonalMm;
@@ -110,18 +144,14 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
     d.editor.imageSize = r.img ? bitmapSize(r.img) : (scene.imageSize ?? null);
     if (scene.calibration.focalLength35mm != null) d.editor.focalLength35mm = scene.calibration.focalLength35mm;
     d.editor.flattenImage = !!scene.calibration.flattenImage;
-    d.editor.wheelCalPoints = null;
-    d.editor.wheelCalTarget = null;
-    d.editor.wheelCalSelected = null;
     d.editor.selected = null; d.menu.tool = false; d.menu.point = null; d.warning = result.notice;
   });
-  if (r.img && scene.calibration.flattenImage) fitView(store);
   return true;
 }
 export function installBitmap(store: AppStore, img: SceneBitmap, blob: Blob | null, name: string,
-  user = false, preserveHistory = false): void {
+  user = false, preserveHistory = false): Promise<void> {
   const r = store.runtime, before = store.getSnapshot();
-  if (r.disposed || locked(before)) return;
+  if (r.disposed || locked(before)) return Promise.resolve();
   const id = before.activeId;
   invalidateDecodes(r);
   const generation = r.generation;
@@ -148,11 +178,14 @@ export function installBitmap(store: AppStore, img: SceneBitmap, blob: Blob | nu
       s.warning = "Restored saved markers for “" + (tab?.name || photoName) + "”";
     });
   }
+  let exif = Promise.resolve();
   if (blob) {
-    void blob.arrayBuffer().then((buf) => {
+    exif = blob.arrayBuffer().then((buf) => {
       if (r.disposed || r.generation !== generation || store.getSnapshot().activeId !== id) return;
       const f35 = readExifFocalLength35mm(buf);
-      if (f35 != null) store.update((s) => { s.editor.focalLength35mm = f35; });
+      // A focal length restored from the saved scene wins over the freshly read EXIF value.
+      if (f35 == null || store.getSnapshot().editor.focalLength35mm != null) return;
+      store.update((s) => { s.editor.focalLength35mm = f35; }, true);
     }).catch(() => { /* EXIF metadata is optional. */ });
   }
   if (user) { r.photoSeq++; publishPhotoSequence(store, r.photoSeq); }
@@ -169,6 +202,7 @@ export function installBitmap(store: AppStore, img: SceneBitmap, blob: Blob | nu
   // A user-chosen photo is persisted at once, not after the debounce: closing or
   // revisiting the page right after loading must still find the image.
   if (user && blob) store.flushSave(); else store.scheduleSave();
+  return exif;
 }
 export function loadPhotoFile(store: AppStore, file: File): void {
   const s = store.getSnapshot(), r = store.runtime;
@@ -346,19 +380,20 @@ const overlayFailures = new WeakMap<AppStore, Map<string, Blob>>();
 export function syncComparePhotos(store: AppStore, model: CompareModel): void {
   const s = store.getSnapshot(), r = store.runtime;
   const bikeById = new Map(model.bikes.map((b) => [b.id, b]));
-  const wantedKeyFor = (id: string, tab: (typeof s.tabs)[number]): string | null => {
+  const wantedKeyFor = (id: string, tab: (typeof s.tabs)[number], cached: { sourceWidth: number; sourceHeight: number }): string | null => {
     const bike = bikeById.get(id);
     if (!tab.photo || !tab.scene || tab.scene.version !== 6 || !tab.scene.calibration.flattenImage || !bike?.cal?.homography) {
       return null;
     }
-    return homographyKey(bike.cal.homography, { width: tab.photo.width, height: tab.photo.height }, bike.cal.pxPerMm);
+    const size = { width: cached.sourceWidth, height: cached.sourceHeight };
+    return homographyKey(bike.cal.homography, size, bike.cal.pxPerMm);
   };
   for (const [id, cached] of r.overlays) {
     const tab = s.tabs.find((t) => t.id === id);
     if (
       !tab || tab.photo?.blob !== cached.blob ||
       norm180(tab.scene?.imageRotationDeg || 0) !== cached.rotationDeg ||
-      (cached.homographyKey ?? null) !== wantedKeyFor(id, tab)
+      (cached.homographyKey ?? null) !== wantedKeyFor(id, tab, cached)
     ) {
       r.overlays.delete(id);
     }
@@ -385,16 +420,18 @@ export function syncComparePhotos(store: AppStore, model: CompareModel): void {
     try {
       const cnv = rotated(image, iw, ih, rotationDeg, scale);
       if (!cnv) { failures?.set(id, blob); store.redraw(); return; }
+      let attemptedKey: string | null = null;
       if (shouldFlatten && bikeCal?.homography) {
         const rect = buildRectifyTransform(bikeCal, { width: iw, height: ih });
+        attemptedKey = rect?.key ?? homographyKey(bikeCal.homography, { width: iw, height: ih }, bikeCal.pxPerMm);
         const warped = rect ? warpBitmap(cnv, rect, 2048 * 2048, { width: iw, height: ih }) : null;
         if (rect && warped) {
-          r.overlays.set(id, { blob, cnv: warped, iw: rect.width, ih: rect.height, rotationDeg, rect, homographyKey: rect.key });
+          r.overlays.set(id, { blob, cnv: warped, iw: rect.width, ih: rect.height, sourceWidth: iw, sourceHeight: ih, rotationDeg, rect, homographyKey: rect.key });
           store.redraw();
           return;
         }
       }
-      r.overlays.set(id, { blob, cnv, iw, ih, rotationDeg, rect: null, homographyKey: null });
+      r.overlays.set(id, { blob, cnv, iw, ih, sourceWidth: iw, sourceHeight: ih, rotationDeg, rect: null, homographyKey: attemptedKey });
     } catch { failures?.set(id, blob); }
     store.redraw();
   });
