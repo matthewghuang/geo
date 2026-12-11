@@ -4,6 +4,7 @@ import { clearPointHistory } from "../app/editor";
 import { bitmapSize, invalidateDecodes, type SceneBitmap } from "../app/runtime";
 import type { CompareModel, Points } from "../domain/types";
 import { normalizePhotoScene, norm180, stripExt } from "../domain/scenes";
+import { readExifFocalLength35mm } from "../domain/exif";
 import { getCal, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS } from "../domain/measurements";
 import { build } from "../domain/chart-geometry";
 import { chartCanvas } from "./chart-renderer";
@@ -11,7 +12,7 @@ import { publishPhotoSequence } from "../app/browser-hooks";
 export { norm180 } from "../domain/scenes";
 const locked = (s: AppSnapshot) => s.compare.active || !!s.editor.chartScene || s.chartForm.open;
 function resetEditor(d: AppSnapshot, patch: Partial<AppSnapshot["editor"]>): void {
-  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, imageSize: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
+  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, imageSize: null, focalLength35mm: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
   d.warning = ""; d.selfCheck = "";
 }
 function rotated(img: SceneBitmap, iw: number, ih: number, deg: number, scale: number,
@@ -106,6 +107,7 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
     d.editor.wheelCircle = scene.calibration.wheelCircle ?? null;
     d.editor.frontWheelCircle = scene.calibration.frontWheelCircle ?? null;
     d.editor.imageSize = r.img ? bitmapSize(r.img) : (scene.imageSize ?? null);
+    if (scene.calibration.focalLength35mm != null) d.editor.focalLength35mm = scene.calibration.focalLength35mm;
     d.editor.wheelCalPoints = null;
     d.editor.wheelCalTarget = null;
     d.editor.selected = null; d.menu.tool = false; d.menu.point = null; d.warning = result.notice;
@@ -141,6 +143,13 @@ export function installBitmap(store: AppStore, img: SceneBitmap, blob: Blob | nu
       const tab = s.tabs.find((t) => t.id === id);
       s.warning = "Restored saved markers for “" + (tab?.name || photoName) + "”";
     });
+  }
+  if (blob) {
+    void blob.arrayBuffer().then((buf) => {
+      if (r.disposed || r.generation !== generation || store.getSnapshot().activeId !== id) return;
+      const f35 = readExifFocalLength35mm(buf);
+      if (f35 != null) store.update((s) => { s.editor.focalLength35mm = f35; });
+    }).catch(() => { /* EXIF metadata is optional. */ });
   }
   if (user) { r.photoSeq++; publishPhotoSequence(store, r.photoSeq); }
   if (!blob && img instanceof HTMLCanvasElement) {
@@ -223,7 +232,9 @@ export function levelScene(store: AppStore): void {
     ...(s.editor.imageSize ? { imageSize: s.editor.imageSize } : {}),
     calibration: {
       source: s.editor.scaleSource, diagonalMm: s.editor.diagonalMm,
-      wheelBsdMm: s.editor.wheelBsdMm, wheelGHeightMm: s.editor.wheelGHeightMm, wheelCircle: s.editor.wheelCircle, frontWheelCircle: s.editor.frontWheelCircle,
+      wheelBsdMm: s.editor.wheelBsdMm, wheelGHeightMm: s.editor.wheelGHeightMm,
+      ...(s.editor.focalLength35mm != null ? { focalLength35mm: s.editor.focalLength35mm } : {}),
+      wheelCircle: s.editor.wheelCircle, frontWheelCircle: s.editor.frontWheelCircle,
     },
   });
   if (!cal) return;

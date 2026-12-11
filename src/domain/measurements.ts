@@ -151,6 +151,7 @@ export function sceneCalibration(scene: SceneCalibrationInput): Calibration | nu
         ? fitDualWheelHomography(
             rear!.points, front!.points, rear!.center, front!.center,
             rear!.radiusPx, front!.radiusPx, diamMm, cal.forward, up,
+            { imageSize: scene.imageSize, focalLength35mm: scene.calibration.focalLength35mm },
           ) ?? undefined
         : undefined;
       return {

@@ -4,6 +4,7 @@ import * as G from '../src/domain/geometry';
 import * as M from '../src/domain/measurements';
 import { cmpValues } from '../src/domain/comparison';
 import { buildScene, normalizePhotoScene } from '../src/domain/scenes';
+import { readExifFocalLength35mm, focalLengthPxFrom35mm } from '../src/domain/exif';
 import type { Point, Points, SceneCalibrationInput } from '../src/domain/types';
 
 let passed = 0;
@@ -507,6 +508,86 @@ ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch'
   const q = G.project(pts.saddle, pts.bb, calH);
   approx(q.height, 650, 1.5);
   approx(q.setback, 140, 1.5);
+});
+ok('2D homography handles level camera at top-tube height without false pitch', () => {
+  const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  // Camera level (pitch = 0) at top-tube height (Y = 500 mm above axles), 1200x1000 image
+  const proj = (X: number, Y: number) => {
+    const x1 = (X - 500) * cy;
+    const y1 = Y - 500;
+    const z1 = -(X - 500) * sy + z0;
+    return { x: 600 + (f * x1) / z1, y: 500 - (f * y1) / z1 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 45, 90, 135, 180, 225, 270, 315];
+  const rearFit = M.fitWheelCircle(angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const frontFit = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const pts = photoPoints();
+  pts.rear = proj(0, 0);
+  pts.front = proj(1000, 0);
+  pts.bb = proj(400, -70);
+  pts.saddle = proj(260, 580);
+  const calH = M.sceneCalibration({
+    points: pts,
+    wheelbaseMm: 1000,
+    imageSize: { width: 1200, height: 1000 },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
+  })!;
+  assert.ok(calH.homography, 'expected 2D homography');
+  assert.ok(Math.abs(calH.homography!.pitchDeg) < 1.0, `expected near-zero pitch, got ${calH.homography!.pitchDeg}`);
+  const q = G.project(pts.saddle, pts.bb, calH);
+  approx(q.height, 650, 1.0);
+  approx(q.setback, 140, 1.0);
+});
+ok('2D homography rejects narrow-arc rim clicks (< 150 deg spread) and falls back to 1D parallax', () => {
+  const R = 316.5;
+  // 5 points clustered within an 80-degree arc on the top of each wheel
+  const narrow = [50, 70, 90, 110, 130];
+  const rearFit = M.fitWheelCircle(narrow.map((d) => ({ x: 100 + R * Math.cos(d * Math.PI / 180), y: 700 - R * Math.sin(d * Math.PI / 180) })))!;
+  const frontFit = M.fitWheelCircle(narrow.map((d) => ({ x: 1100 + R * 1.05 * Math.cos(d * Math.PI / 180), y: 700 - R * 1.05 * Math.sin(d * Math.PI / 180) })))!;
+  const cal = M.sceneCalibration({
+    points: photoPoints(),
+    wheelbaseMm: 1000,
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
+  })!;
+  assert.equal(cal.homography, undefined, 'narrow arc should not fit 2D homography');
+  assert.ok(cal.parallax, 'should fall back to 1D parallax');
+});
+ok('readExifFocalLength35mm extracts 35mm focal length from JPEG EXIF (LE & BE)', () => {
+  const buildJpegExif = (focal35: number, littleEndian: boolean) => {
+    // SOI(2) + APP1(2) + len(2) + "Exif\0\0"(6) + TIFF(8 + IFD0(18) + ExifIFD(18) = 44)
+    const buf = new ArrayBuffer(2 + 2 + 2 + 6 + 44);
+    const v = new DataView(buf);
+    v.setUint16(0, 0xffd8, false);
+    v.setUint16(2, 0xffe1, false);
+    v.setUint16(4, 2 + 6 + 44, false);
+    v.setUint32(6, 0x45786966, false); // "Exif"
+    v.setUint16(10, 0x0000, false);
+    const t = 12;
+    v.setUint16(t, littleEndian ? 0x4949 : 0x4d4d, false);
+    v.setUint16(t + 2, 42, littleEndian);
+    v.setUint32(t + 4, 8, littleEndian);
+    // IFD0 at t + 8: 1 entry (ExifIFD pointer = 0x8769 -> offset 26)
+    v.setUint16(t + 8, 1, littleEndian);
+    v.setUint16(t + 10, 0x8769, littleEndian);
+    v.setUint16(t + 12, 4, littleEndian);
+    v.setUint32(t + 14, 1, littleEndian);
+    v.setUint32(t + 18, 26, littleEndian);
+    v.setUint32(t + 22, 0, littleEndian);
+    // ExifIFD at t + 26: 1 entry (FocalLengthIn35mmFilm = 0xA405)
+    v.setUint16(t + 26, 1, littleEndian);
+    v.setUint16(t + 28, 0xa405, littleEndian);
+    v.setUint16(t + 30, 3, littleEndian);
+    v.setUint32(t + 32, 1, littleEndian);
+    v.setUint16(t + 36, focal35, littleEndian);
+    v.setUint32(t + 40, 0, littleEndian);
+    return buf;
+  };
+  assert.equal(readExifFocalLength35mm(buildJpegExif(26, true)), 26);
+  assert.equal(readExifFocalLength35mm(buildJpegExif(50, false)), 50);
+  assert.equal(readExifFocalLength35mm(new ArrayBuffer(16)), null);
+  approx(focalLengthPxFrom35mm(Math.hypot(36, 24), { width: 1200, height: 900 }), 1500, 1e-6);
 });
 ok('worldToImage round-trips with project for homography and 1D parallax', () => {
   // 1D parallax round-trip

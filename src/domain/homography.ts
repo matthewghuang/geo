@@ -1,6 +1,28 @@
+import { focalLengthPxFrom35mm } from "./exif";
 import type { HomographyCalibration, Point } from "./types";
 
 const DEG = 180 / Math.PI;
+export const MIN_HOMOGRAPHY_SPREAD_DEG = 150;
+
+export interface HomographyOptions {
+  imageSize?: { width: number; height: number } | null;
+  focalLength35mm?: number | null;
+}
+
+export function rimAngularSpreadDeg(points: Point[], center: Point): number {
+  if (points.length < 2) return 0;
+  const angles = points
+    .map((p) => Math.atan2(p.y - center.y, p.x - center.x))
+    .sort((a, b) => a - b);
+  let maxGap = 0;
+  for (let i = 1; i < angles.length; i++) {
+    const gap = angles[i] - angles[i - 1];
+    if (gap > maxGap) maxGap = gap;
+  }
+  const wrapGap = 2 * Math.PI - (angles[angles.length - 1] - angles[0]);
+  if (wrapGap > maxGap) maxGap = wrapGap;
+  return Math.max(0, (2 * Math.PI - maxGap) * DEG);
+}
 
 function invert3x3(m: number[]): number[] | null {
   const [a, b, c, d, e, f, g, h, i] = m;
@@ -35,17 +57,13 @@ function solveLinear(A: number[][], b: number[]): number[] | null {
 }
 
 function buildH(p: number[]): number[] {
-  // p = [u0, v0, s, W, alpha, psi, phi, kappa]
-  const [u0, v0, s, , alpha, psi, phi, kappa] = p;
+  // p = [u0, v0, s, W, alpha, psi, phi, logK, cu, cv]
+  const [u0, v0, s, , alpha, psi, phi, logK, cu, cv] = p;
+  const kappa = Math.exp(logK);
   const ca = Math.cos(alpha), sa = Math.sin(alpha);
   const cy = Math.cos(psi), sy = Math.sin(psi);
   const cp = Math.cos(phi), sp = Math.sin(phi);
   // R = Rz(alpha) * Rx(phi) * Ry(psi)
-  // Ry(psi): col1 = [cy, 0, -sy], col2 = [0, 1, 0]
-  // Rx(phi) * Ry(psi):
-  //   col1 = [cy, sp*sy, -cp*sy]
-  //   col2 = [0,  cp,     sp   ]
-  // Rz(alpha) * (Rx(phi) * Ry(psi)):
   const r11 = ca * cy - sa * sp * sy;
   const r21 = sa * cy + ca * sp * sy;
   const r31 = -cp * sy;
@@ -54,8 +72,8 @@ function buildH(p: number[]): number[] {
   const r32 = sp;
   const sk = s * kappa;
   return [
-    s * r11, s * r12, u0,
-    s * r21, s * r22, v0,
+    s * r11 + cu * sk * r31, s * r12 + cu * sk * r32, u0,
+    s * r21 + cv * sk * r31, s * r22 + cv * sk * r32, v0,
     sk * r31, sk * r32, 1,
   ];
 }
@@ -70,11 +88,20 @@ export function fitDualWheelHomography(
   diamMm: number,
   forward: Point,
   up: Point,
+  options?: HomographyOptions,
 ): HomographyCalibration | null {
   if (rearPts.length < 5 || frontPts.length < 5 || !(diamMm > 0)) return null;
+  if (
+    rimAngularSpreadDeg(rearPts, rearCenter) < MIN_HOMOGRAPHY_SPREAD_DEG ||
+    rimAngularSpreadDeg(frontPts, frontCenter) < MIN_HOMOGRAPHY_SPREAD_DEG
+  ) {
+    return null;
+  }
   const Rmm = diamMm / 2;
-  const cx = (rearCenter.x + frontCenter.x) / 2;
-  const cy = (rearCenter.y + frontCenter.y) / 2;
+  const imgSize = options?.imageSize && options.imageSize.width > 0 && options.imageSize.height > 0
+    ? options.imageSize : null;
+  const cx = imgSize ? imgSize.width / 2 : (rearCenter.x + frontCenter.x) / 2;
+  const cy = imgSize ? imgSize.height / 2 : (rearCenter.y + frontCenter.y) / 2;
   const toUV = (pt: Point): [number, number] => {
     const dx = pt.x - cx, dy = pt.y - cy;
     return [dx * forward.x + dy * forward.y, dx * up.x + dy * up.y];
@@ -86,40 +113,68 @@ export function fitDualWheelHomography(
   const axlePx = Math.hypot(fu0 - ru0, fv0 - rv0);
   if (!(axlePx > 1)) return null;
 
-  const s0 = (rearRadiusPx + frontRadiusPx) / diamMm;
+  const sRear = (rearRadiusPx * 2) / diamMm;
+  const sFront = (frontRadiusPx * 2) / diamMm;
+  const s0 = (sRear + sFront) / 2;
   const W0 = axlePx / s0;
-  const kappa0 = 1 / Math.max(axlePx * 1.5, rearRadiusPx * 4);
-  // p = [u0, v0, s, W, alpha, psi, phi, kappa]
-  let params = [ru0, rv0, s0, W0, 0, 0, 0, kappa0];
+  const refDiag = imgSize
+    ? Math.hypot(imgSize.width, imgSize.height)
+    : Math.max(axlePx * 2.2, Math.max(rearRadiusPx, frontRadiusPx) * 6);
+  const hasExif = !!(imgSize && options?.focalLength35mm && options.focalLength35mm >= 8 && options.focalLength35mm <= 2000);
+  const f0 = hasExif ? focalLengthPxFrom35mm(options!.focalLength35mm!, imgSize!) : refDiag * 0.9;
+  const logK0 = Math.log(1 / f0);
+  const logKMin = Math.log(1 / (refDiag * 15));
+  const logKMax = Math.log(1 / (refDiag * 0.25));
+  const sinPsi0 = Math.max(-0.55, Math.min(0.55, (1 - sRear / sFront) / (axlePx / f0)));
+  const psi0 = Math.asin(sinPsi0);
+  const wK = hasExif ? 2.0 : 0.15;
+  const wC = 1.5 / refDiag;
+
+  // p = [u0, v0, s, W, alpha, psi, phi, logK, cu, cv]
+  let params = [ru0, rv0, s0, W0, 0, psi0, 0, logK0, 0, 0];
 
   const nRim = rUV.length + fUV.length;
   const evalResiduals = (p: number[]): number[] | null => {
-    const [, , s, W, , psi, phi, kappa] = p;
-    if (!(s > 1e-6 && W > 10 && kappa >= 0 && kappa < 0.05 && Math.abs(psi) < 1.1 && Math.abs(phi) < 1.1)) return null;
-    const invH = invert3x3(buildH(p));
+    const [, , s, W, , psi, phi, logK, cu, cv] = p;
+    if (!(
+      s > 1e-6 &&
+      W > 10 &&
+      logK >= logKMin &&
+      logK <= logKMax &&
+      Math.abs(psi) < 1.1 &&
+      Math.abs(phi) < 1.1 &&
+      Math.hypot(cu, cv) < refDiag * 1.5
+    )) return null;
+    const H = buildH(p);
+    const invH = invert3x3(H);
     if (!invH) return null;
-    const res = new Array<number>(nRim + 3);
+    const res = new Array<number>(nRim * 2 + 5);
     let idx = 0;
-    for (let i = 0; i < rUV.length; i++) {
-      const [u, v] = rUV[i];
-      const w = invH[6] * u + invH[7] * v + invH[8];
-      if (!(w > 1e-6)) return null;
-      const X = (invH[0] * u + invH[1] * v + invH[2]) / w;
-      const Y = (invH[3] * u + invH[4] * v + invH[5]) / w;
-      res[idx++] = (Math.hypot(X, Y) - Rmm) * s;
-    }
-    for (let i = 0; i < fUV.length; i++) {
-      const [u, v] = fUV[i];
-      const w = invH[6] * u + invH[7] * v + invH[8];
-      if (!(w > 1e-6)) return null;
-      const X = (invH[0] * u + invH[1] * v + invH[2]) / w;
-      const Y = (invH[3] * u + invH[4] * v + invH[5]) / w;
-      res[idx++] = (Math.hypot(X - W, Y) - Rmm) * s;
-    }
-    // Gentle regularization so 0-tilt scenes stay well-conditioned
-    res[idx++] = psi * 1e-2;
-    res[idx++] = phi * 1e-2;
-    res[idx++] = (kappa - kappa0) * axlePx * 1e-2;
+    const addWheel = (pts: [number, number][], cxW: number): boolean => {
+      for (let i = 0; i < pts.length; i++) {
+        const [u, v] = pts[i];
+        const w = invH[6] * u + invH[7] * v + invH[8];
+        if (!(w > 1e-6)) return false;
+        const X = (invH[0] * u + invH[1] * v + invH[2]) / w;
+        const Y = (invH[3] * u + invH[4] * v + invH[5]) / w;
+        const dx = X - cxW, r = Math.hypot(dx, Y);
+        if (!(r > 1e-6)) return false;
+        const Xt = cxW + (Rmm * dx) / r;
+        const Yt = (Rmm * Y) / r;
+        const wp = H[6] * Xt + H[7] * Yt + H[8];
+        if (!(wp > 1e-6)) return false;
+        res[idx++] = u - (H[0] * Xt + H[1] * Yt + H[2]) / wp;
+        res[idx++] = v - (H[3] * Xt + H[4] * Yt + H[5]) / wp;
+      }
+      return true;
+    };
+    if (!addWheel(rUV, 0) || !addWheel(fUV, W)) return null;
+    // Regularization for 0-tilt conditioning, focal length prior, and principal point prior
+    res[idx++] = psi * 0.02;
+    res[idx++] = phi * 0.02;
+    res[idx++] = (logK - logK0) * wK;
+    res[idx++] = cu * wC;
+    res[idx++] = cv * wC;
     return res;
   };
 
@@ -127,11 +182,11 @@ export function fitDualWheelHomography(
   if (!r) return null;
   let cost = r.reduce((acc, v) => acc + v * v, 0);
   let lambda = 1e-2;
-  const eps = [1e-3, 1e-3, 1e-5, 1e-2, 1e-5, 1e-5, 1e-5, 1e-7];
+  const eps = [1e-3, 1e-3, 1e-5, 1e-2, 1e-5, 1e-5, 1e-5, 1e-5, 1e-2, 1e-2];
 
-  for (let iter = 0; iter < 50; iter++) {
+  for (let iter = 0; iter < 60; iter++) {
     const m = r.length, n = params.length;
-    const JtJ = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+    const cols: number[][] = new Array(n);
     const Jtr = new Array<number>(n).fill(0);
     let ok = true;
     for (let j = 0; j < n; j++) {
@@ -144,15 +199,10 @@ export function fitDualWheelHomography(
         col[i] = (r2[i] - r[i]) / eps[j];
         Jtr[j] -= col[i] * r[i];
       }
-      for (let k = 0; k <= j; k++) {
-        // Recompute or store? Store columns for speed
-      }
-      // Actually store J columns
-      (JtJ as unknown as { _cols?: number[][] })._cols ??= [];
-      (JtJ as unknown as { _cols: number[][] })._cols[j] = col;
+      cols[j] = col;
     }
     if (!ok) break;
-    const cols = (JtJ as unknown as { _cols: number[][] })._cols;
+    const JtJ = Array.from({ length: n }, () => new Array<number>(n).fill(0));
     for (let j = 0; j < n; j++) {
       for (let k = 0; k <= j; k++) {
         let sum = 0;
@@ -172,7 +222,7 @@ export function fitDualWheelHomography(
         const rel = (cost - costCand) / (cost + 1e-12);
         params = cand; r = rCand; cost = costCand;
         lambda = Math.max(1e-6, lambda * 0.3);
-        if (rel < 1e-9) break;
+        if (rel < 1e-10) break;
         continue;
       }
     }
@@ -183,17 +233,23 @@ export function fitDualWheelHomography(
   const invH = invert3x3(buildH(params));
   if (!invH) return null;
   let rimSq = 0;
-  for (let i = 0; i < nRim; i++) rimSq += r[i] * r[i];
+  for (let i = 0; i < nRim * 2; i++) rimSq += r[i] * r[i];
   const rmsPx = Math.sqrt(rimSq / nRim);
   if (!Number.isFinite(rmsPx)) return null;
-  const [, , s, W, alpha, psi, phi, kappa] = params;
+  const [, , s, W, alpha, psi, phi, logK, cu, cv] = params;
+  const kappa = Math.exp(logK);
   const ca = Math.cos(alpha), sa = Math.sin(alpha);
   const cy2 = Math.cos(psi), sy2 = Math.sin(psi);
   const cp2 = Math.cos(phi), sp2 = Math.sin(phi);
   const r13 = ca * sy2 + sa * sp2 * cy2;
   const r23 = sa * sy2 - ca * sp2 * cy2;
   const r33 = cp2 * cy2;
-  const h3: [number, number, number] = [s * r13, s * r23, s * kappa * r33];
+  const sk = s * kappa;
+  const h3: [number, number, number] = [
+    s * r13 + cu * sk * r33,
+    s * r23 + cv * sk * r33,
+    sk * r33,
+  ];
   return {
     invH,
     h3,

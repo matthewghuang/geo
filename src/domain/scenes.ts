@@ -48,6 +48,8 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
         ? { wheelBsdMm: input.calibration.wheelBsdMm } : {}),
       ...(input.calibration.wheelGHeightMm != null && Number.isFinite(input.calibration.wheelGHeightMm) && input.calibration.wheelGHeightMm >= 0
         ? { wheelGHeightMm: input.calibration.wheelGHeightMm } : {}),
+      ...(input.calibration.focalLength35mm != null && Number.isFinite(input.calibration.focalLength35mm) && input.calibration.focalLength35mm >= 8
+        ? { focalLength35mm: input.calibration.focalLength35mm } : {}),
       ...(input.calibration.wheelCircle && input.calibration.wheelCircle.radiusPx > 0
         ? {
             wheelCircle: {
@@ -106,6 +108,7 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
   const wb = Number(src.wheelbaseMm), cal = record(src.calibration), dm = Number(cal.diagonalMm);
   const wbsd = Number(cal.wheelBsdMm);
   const wg = cal.wheelGHeightMm == null ? undefined : Number(cal.wheelGHeightMm);
+  const f35 = cal.focalLength35mm == null ? undefined : Number(cal.focalLength35mm);
   const parseWheelCircle = (rawVal: unknown): PhotoSceneV6["calibration"]["wheelCircle"] => {
     const rawCircle = record(rawVal), rawCenter = record(rawCircle.center);
     const cx = Number(rawCenter.x), cy = Number(rawCenter.y), cr = Number(rawCircle.radiusPx);
@@ -143,6 +146,7 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
       diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null,
       wheelBsdMm: Number.isFinite(wbsd) && wbsd > 0 ? wbsd : null,
       ...(wg !== undefined && Number.isFinite(wg) && wg >= 0 ? { wheelGHeightMm: wg } : {}),
+      ...(f35 !== undefined && Number.isFinite(f35) && f35 >= 8 && f35 <= 2000 ? { focalLength35mm: f35 } : {}),
       wheelCircle,
       frontWheelCircle,
     },

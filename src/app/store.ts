@@ -23,7 +23,7 @@ export interface EditorState {
   wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
   wheelGHeightMm: number | null; wheelGHeightRaw: string;
   wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null; wheelCalTarget: WheelTarget | null;
-  imageSize: { width: number; height: number } | null;
+  imageSize: { width: number; height: number } | null; focalLength35mm: number | null;
   parallaxGrid: boolean; rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
 }
 export interface MeasurementCache {
@@ -44,7 +44,7 @@ function measurements(editor: EditorState, theta: number): MeasurementCache {
 function sameScene(a: EditorState, b: EditorState): boolean {
   return a.wheelbaseMm === b.wheelbaseMm && a.scaleSource === b.scaleSource && a.diagonalMm === b.diagonalMm
     && a.wheelBsdMm === b.wheelBsdMm && a.wheelGHeightMm === b.wheelGHeightMm && a.wheelCircle === b.wheelCircle && a.frontWheelCircle === b.frontWheelCircle
-    && a.imageSize?.width === b.imageSize?.width && a.imageSize?.height === b.imageSize?.height
+    && a.imageSize?.width === b.imageSize?.width && a.imageSize?.height === b.imageSize?.height && a.focalLength35mm === b.focalLength35mm
     && Object.keys(a.points).every((key) => a.points[key as PointKey] === b.points[key as PointKey]);
 }
 function sameEditor(a: EditorState, b: EditorState): boolean {
@@ -108,7 +108,9 @@ export function calibrationInput(editor: EditorState) {
     ...(editor.imageSize ? { imageSize: editor.imageSize } : {}),
     calibration: {
       source: editor.scaleSource, diagonalMm: editor.diagonalMm,
-      wheelBsdMm: editor.wheelBsdMm, wheelGHeightMm: editor.wheelGHeightMm, wheelCircle: editor.wheelCircle, frontWheelCircle: editor.frontWheelCircle,
+      wheelBsdMm: editor.wheelBsdMm, wheelGHeightMm: editor.wheelGHeightMm,
+      ...(editor.focalLength35mm != null ? { focalLength35mm: editor.focalLength35mm } : {}),
+      wheelCircle: editor.wheelCircle, frontWheelCircle: editor.frontWheelCircle,
     },
   };
 }
@@ -159,7 +161,7 @@ function initialState(): AppSnapshot {
     diagonalMm: null, diagonalRaw: "",
     wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelGHeightMm: WHEEL_G_HEIGHT_MM, wheelGHeightRaw: String(WHEEL_G_HEIGHT_MM),
     wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null,
-    imageSize: null, parallaxGrid: false, rotationDeg: 0, photoName: "", chartScene: null,
+    imageSize: null, focalLength35mm: null, parallaxGrid: false, rotationDeg: 0, photoName: "", chartScene: null,
   };
   return {
     measurements: measurements(editor, 76), tabs: [], activeId: null, editor, protractor: { on: false, theta: 76 },
