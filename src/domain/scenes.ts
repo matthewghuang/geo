@@ -170,7 +170,14 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
   const notice = src.photoName && context.photoName && stripExt(src.photoName) !== context.photoName
     ? `Imported points are for "${stripExt(src.photoName)}" but the loaded photo is "${context.photoName}"`
     : "Imported " + stripExt(src.photoName || "session");
-  return { ok: true, scene, notice };
+  const needsCalibration = scene.calibration.source === "wheel" && !wheelCircle && !frontWheelCircle &&
+    (cal.source === "wheelbase" || (cal.source == null && Number(src.wheelbaseMm) > 0));
+  return {
+    ok: true, scene,
+    notice: needsCalibration
+      ? `${notice}. Wheelbase calibration is no longer supported. Calibrate from a rim or enter the saddle diagonal.`
+      : notice,
+  };
 }
 
 export function importScene(text: string, context: PhotoApplyContext): ImportSceneResult {

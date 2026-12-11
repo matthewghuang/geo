@@ -1081,7 +1081,10 @@ ok('wheel calibration cross-checks saddle diagonal when provided and ignores leg
     { hasPhoto: true, photoName: 'legacy', rotationDeg: 0 },
   );
   assert.equal(legacyWheel.ok, true);
-  if (legacyWheel.ok) assert.equal(legacyWheel.scene.calibration.source, 'wheel');
+  if (legacyWheel.ok) {
+    assert.equal(legacyWheel.scene.calibration.source, 'wheel');
+    assert.match(legacyWheel.notice, /Wheelbase calibration is no longer supported/);
+  }
   const legacyDiag = normalizePhotoScene(
     { version: 6, tool: 'esta-photo-tool', photoName: 'legacy', imageRotationDeg: 0, points: photoPoints(), calibration: { source: 'wheelbase', diagonalMm: 650 } },
     { hasPhoto: true, photoName: 'legacy', rotationDeg: 0 },
