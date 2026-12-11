@@ -284,8 +284,8 @@ async function heapMB(page, cdp) {
       check('json-export: version===6 && tool===esta-photo-tool + v6 JSON contract',
         j.version === 6 && j.tool === 'esta-photo-tool' &&
         Number.isFinite(j.imageRotationDeg) && j.imageRotationDeg === 0 &&   // §15.4 (v6): unrotated photo
-        typeof j.photoName === 'string' && Number.isFinite(j.wheelbaseMm) && j.wheelbaseMm > 0 &&
-        !!j.calibration && (j.calibration.source === 'wheelbase' || j.calibration.source === 'diagonal') &&
+        typeof j.photoName === 'string' &&
+        !!j.calibration && (j.calibration.source === 'wheel' || j.calibration.source === 'diagonal') &&
         (j.calibration.diagonalMm === null || Number.isFinite(j.calibration.diagonalMm)) &&
         ['rear', 'front', 'bb', 'saddle'].every(k => j.points && j.points[k] &&
           Number.isFinite(j.points[k].x) && Number.isFinite(j.points[k].y)) &&
@@ -305,14 +305,14 @@ async function heapMB(page, cdp) {
         !('photo' in j) && !('photoData' in j) && !('image' in j) && !('dataUrl' in j),
         JSON.stringify({ version: j.version, tool: j.tool, photoName: j.photoName,
           imageRotationDeg: j.imageRotationDeg,
-          wheelbaseMm: j.wheelbaseMm, calibration: j.calibration }));
+          calibration: j.calibration }));
       check('json-export: four numeric points',
         ['rear', 'front', 'bb', 'saddle'].every(k => j.points && j.points[k] &&
           Number.isFinite(j.points[k].x) && Number.isFinite(j.points[k].y)),
         JSON.stringify(j.points));
       let recomputed = null;
       try {
-        const cal = G.calibration(j.points.rear, j.points.front, j.wheelbaseMm);
+        const cal = G.calibration(j.points.rear, j.points.front, 1000);
         recomputed = G.eSTA(j.points.saddle, j.points.bb, cal);
       } catch (e2) { /* reported below */ }
       check('json-export: results.eSTA matches Node geometry recompute (tol .15)',

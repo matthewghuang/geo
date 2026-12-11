@@ -4,7 +4,7 @@ export const POINT_KEYS = [
 ] as const;
 export type PointKey = (typeof POINT_KEYS)[number];
 export type Points = Record<PointKey, Point | null>;
-export type ScaleSource = "wheelbase" | "diagonal" | "wheel";
+export type ScaleSource = "diagonal" | "wheel";
 export type WheelPreset = "700c" | "650b" | "26" | "custom";
 export type WheelTarget = "rear" | "front";
 export interface WheelEllipse { rx: number; ry: number; angleRad: number }
@@ -23,7 +23,7 @@ export interface Calibration {
 }
 export interface Projection { h: number; v: number; setback: number; height: number }
 export interface SceneCalibrationInput {
-  points: Points; wheelbaseMm: number; imageSize?: { width: number; height: number } | null; calibration: {
+  points: Points; imageSize?: { width: number; height: number } | null; calibration: {
     source: ScaleSource; diagonalMm: number | null;
     wheelBsdMm?: number | null; wheelGHeightMm?: number | null; focalLength35mm?: number | null;
     wheelCircle?: WheelCircle | null; frontWheelCircle?: WheelCircle | null; flattenImage?: boolean;
@@ -53,9 +53,11 @@ export type FitField =
   | "headsetTopStackMm" | "headsetSpacerStackMm" | "stemStackMm" | "stemAngleDeg" | "stemLengthMm"
   | "saddleDiagonalMm" | "saddleAngleDeg" | "barStackMm" | "barReachMm";
 export type GeometryInputs = Record<GeometryField, number | null>;
-export interface ChartSceneV7 extends SceneCalibrationInput {
+export interface ChartSceneV7 {
   version: 7; tool: "esta-photo-tool"; source: "geometry-chart"; name?: string;
-  photoName: string; imageRotationDeg: number; geometry: GeometryInputs;
+  photoName: string; imageRotationDeg: number; wheelbaseMm: number;
+  points: Points; calibration: { source: "chart"; diagonalMm: null };
+  geometry: GeometryInputs;
   frame: {
     seatTop: Point | null; headBottom: Point | null; headsetTop?: Point | null; spacerTop?: Point | null;
     stemClamp?: Point | null; steererTop?: Point | null; stemEnd?: Point | null;

@@ -4,7 +4,7 @@ import { currentResults, tipResults, stackReachResults, photoGeometryResults } f
 import { build } from "./chart-geometry";
 export interface PhotoSceneInput extends SceneCalibrationInput { photoName: string; rotationDeg: number }
 export interface PhotoApplyContext {
-  hasPhoto: boolean; allowNoPhoto?: boolean; photoName: string; rotationDeg: number; width?: number; height?: number; wheelbaseMm: number;
+  hasPhoto: boolean; allowNoPhoto?: boolean; photoName: string; rotationDeg: number; width?: number; height?: number;
 }
 export type PhotoApplyResult =
   | { ok: false; notice: string }
@@ -25,6 +25,9 @@ export const stripExt = (name: unknown): string => String(name || "").replace(/\
 export const safeName = (name: unknown): string => String(name || "").replace(/[\\/:*?"<>|]+/g, "-") || "photo";
 const isChartScene = (data: unknown) => record(data).source === "geometry-chart";
 
+export function buildScene(input: PhotoSceneInput, chart?: null, name?: string): PhotoSceneV6;
+export function buildScene(input: PhotoSceneInput, chart: ChartSceneV7, name?: string): ChartSceneV7;
+export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, name?: string): BikeScene;
 export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, name?: string): BikeScene {
   if (chart) return name === undefined ? chart : { ...chart, name };
   const res = currentResults(input), tq = tipResults(input);
@@ -37,12 +40,11 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
   return {
     version: 6, tool: "esta-photo-tool", photoName: input.photoName,
     // Net bitmap rotation vs the loaded photo is stored at full precision.
-    imageRotationDeg: norm180(input.rotationDeg), wheelbaseMm: input.wheelbaseMm,
+    imageRotationDeg: norm180(input.rotationDeg),
     ...(input.imageSize && input.imageSize.width > 0 && input.imageSize.height > 0
       ? { imageSize: { width: input.imageSize.width, height: input.imageSize.height } } : {}),
     calibration: {
-      source: input.calibration.source === "diagonal" ? "diagonal"
-        : input.calibration.source === "wheel" ? "wheel" : "wheelbase",
+      source: input.calibration.source === "diagonal" ? "diagonal" : "wheel",
       diagonalMm: input.calibration.diagonalMm != null && input.calibration.diagonalMm > 0 ? input.calibration.diagonalMm : null,
       ...(input.calibration.wheelBsdMm != null && input.calibration.wheelBsdMm > 0
         ? { wheelBsdMm: input.calibration.wheelBsdMm } : {}),
@@ -110,7 +112,7 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
     const dx = x - width / 2, dy = y - height / 2;
     return [key, { x: width / 2 + dx * cs - dy * sn, y: height / 2 + dx * sn + dy * cs }];
   })) as PhotoSceneV6["points"];
-  const wb = Number(src.wheelbaseMm), cal = record(src.calibration), dm = Number(cal.diagonalMm);
+  const cal = record(src.calibration), dm = Number(cal.diagonalMm);
   const wbsd = Number(cal.wheelBsdMm);
   const wg = cal.wheelGHeightMm == null ? undefined : Number(cal.wheelGHeightMm);
   const f35 = cal.focalLength35mm == null ? undefined : Number(cal.focalLength35mm);
@@ -150,10 +152,10 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
   const imageSize = width > 0 && height > 0 ? { width, height }
     : (Number.isFinite(sw) && sw > 0 && Number.isFinite(sh) && sh > 0 ? { width: sw, height: sh } : undefined);
   const scene = buildScene({
-    points, wheelbaseMm: Number.isFinite(wb) && wb > 0 ? wb : context.wheelbaseMm,
+    points,
     ...(imageSize ? { imageSize } : {}),
     calibration: {
-      source: cal.source === "diagonal" ? "diagonal" : cal.source === "wheel" ? "wheel" : "wheelbase",
+      source: cal.source === "diagonal" || (cal.source === "wheelbase" && Number.isFinite(dm) && dm > 0) ? "diagonal" : "wheel",
       diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null,
       wheelBsdMm: Number.isFinite(wbsd) && wbsd > 0 ? wbsd : null,
       ...(wg !== undefined && Number.isFinite(wg) && wg >= 0 ? { wheelGHeightMm: wg } : {}),

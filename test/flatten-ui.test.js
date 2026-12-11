@@ -84,7 +84,6 @@ async function launchBrowser() {
         tool: 'esta-photo-tool',
         photoName: 'oblique-bike',
         imageRotationDeg: 0,
-        wheelbaseMm: 1000,
         imageSize: { width: W, height: H },
         calibration: {
           source: 'wheel',
@@ -120,6 +119,8 @@ async function launchBrowser() {
     await page.waitForFunction(() => window.__estaPhotoSeq >= 1);
     await page.locator('#importInput').setInputFiles(jsonPath);
     await page.locator('#btnParallaxFlatten').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#btnScaleWheelbase').count(), 0, 'wheelbase scale toggle removed');
+    assert.equal(await page.locator('#wheelbaseInput').count(), 0, 'wheelbase input removed');
 
     const measureCanvasRims = () => page.locator('#canvas').evaluate((canvas) => {
       const ctx = canvas.getContext('2d');

@@ -52,24 +52,24 @@ export function runDemo(store: AppStore): void {
       bar: { x: 970, y: 90 }, headbottom: null, seattop: null, toprear: null, topfront: null,
     };
     Object.assign(draft.editor, {
-      wheelbaseMm: 1000, wheelbaseRaw: "1000", scaleSource: "wheelbase" as const,
-      diagonalMm: null, diagonalRaw: "", selected: null,
+      scaleSource: "diagonal" as const,
+      diagonalMm: EXPECTED_DIAGONAL, diagonalRaw: EXPECTED_DIAGONAL.toFixed(1), selected: null,
     });
     Object.assign(draft.menu, { tool: false, point: null });
     Object.assign(draft.protractor, { on: true, theta: 77.845 });
   }, true);
   const editor = store.getSnapshot().editor;
   const scene = {
-    points: editor.points, wheelbaseMm: editor.wheelbaseMm,
+    points: editor.points,
     calibration: { source: editor.scaleSource, diagonalMm: editor.diagonalMm },
   };
   const result = currentResults(scene), tip = tipResults(scene);
-  const cross = crossCheckData({ ...scene, calibration: { source: "diagonal", diagonalMm: 664.9 } });
+  const cross = crossCheckData(scene);
   const lines = ["Demo check failed"];
   if (result) {
     lines[0] = "Demo check — eSTA " + result.e.toFixed(2) + "° vs expected 77.845° " + mark(Math.abs(result.e - EXPECTED_ANGLE) < 0.1);
     lines.push("diagonal " + result.d.toFixed(1) + " vs 664.91 mm " + mark(Math.abs(result.d - EXPECTED_DIAGONAL) < 0.5));
-    lines.push("diagonal mode @ 664.9 mm — wheelbase reads " + (cross ? cross.reads.toFixed(1) : "—")
+    lines.push("wheelbase reads " + (cross ? cross.reads.toFixed(1) : "—")
       + " mm " + mark(!!cross && Math.abs(cross.reads - 1000) < 0.1));
     lines.push("tip setback " + (tip ? tip.setback.toFixed(1) : "—") + " / height " + (tip ? tip.dist.toFixed(1) : "—")
       + " mm " + mark(!!tip && Math.abs(tip.setback - 90) < 0.1 && Math.abs(tip.dist - 646.3) < 0.1));

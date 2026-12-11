@@ -1,6 +1,6 @@
 import * as Geom from "./geometry";
 import { fitDualWheelHomography, MIN_HOMOGRAPHY_SPREAD_DEG, rimAngularSpreadDeg } from "./homography";
-import type { Calibration, SceneCalibrationInput, Projection, Point, PointKey, PhotoGeometryResults, WheelCircle, WheelEllipse } from "./types";
+import type { Calibration, ChartSceneV7, SceneCalibrationInput, Projection, Point, PointKey, PhotoGeometryResults, WheelCircle, WheelEllipse } from "./types";
 const DEG = 180 / Math.PI;
 export const WHEEL_G_HEIGHT_MM = 5.5;
 export const WHEEL_PRESETS = [
@@ -208,10 +208,15 @@ export interface GhostData {
 
 const foldRoll = (r: number) => r > 90 ? r - 180 : r <= -90 ? r + 180 : r;
 
-export function sceneCalibration(scene: SceneCalibrationInput): Calibration | null {
+export function sceneCalibration(scene: SceneCalibrationInput | ChartSceneV7): Calibration | null {
   const p = scene.points;
   if (!p.rear || !p.front) return null;
-  const cal = Geom.calibration(p.rear, p.front, scene.wheelbaseMm);
+  if ("source" in scene && scene.source === "geometry-chart") {
+    const cal = Geom.calibration(p.rear, p.front, scene.wheelbaseMm);
+    const up = cal.up.y > 0 ? { x: -cal.up.x, y: -cal.up.y } : cal.up;
+    return { mmPerPx: cal.mmPerPx, pxPerMm: cal.pxPerMm, forward: cal.forward, up, rollDeg: foldRoll(cal.rollDeg) };
+  }
+  const cal = Geom.calibration(p.rear, p.front, 1);
   const up = cal.up.y > 0 ? { x: -cal.up.x, y: -cal.up.y } : cal.up;
   const rollDeg = foldRoll(cal.rollDeg);
   if (scene.calibration.source === "diagonal") {
@@ -272,10 +277,10 @@ export function sceneCalibration(scene: SceneCalibrationInput): Calibration | nu
     const diamPx = single.radiusPx * 2;
     return { mmPerPx: diamMm / diamPx, pxPerMm: diamPx / diamMm, forward: cal.forward, up, rollDeg };
   }
-  return { mmPerPx: cal.mmPerPx, pxPerMm: cal.pxPerMm, forward: cal.forward, up, rollDeg };
+  return null;
 }
 
-export function getCal(scene: SceneCalibrationInput): Calibration | null {
+export function getCal(scene: SceneCalibrationInput | ChartSceneV7): Calibration | null {
   try { return sceneCalibration(scene); } catch { return null; }
 }
 
@@ -286,17 +291,18 @@ export function crossCheckData(scene: SceneCalibrationInput): CrossCheck | null 
   if (!cal) return null;
   const axlePx = Geom.len(Geom.sub(p.front, p.rear)), sBB = Geom.len(Geom.sub(p.saddle, p.bb));
   if (!(axlePx > 0 && sBB > 0)) return null;
-  if (scene.calibration.source === "diagonal" || scene.calibration.source === "wheel") {
-    const reads = (cal.homography || cal.parallax)
-      ? Geom.distanceMm(p.front, p.rear, cal, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM)
-      : axlePx * cal.mmPerPx;
-    const delta = reads - scene.wheelbaseMm;
-    return { label: "wheelbase", reads, ref: scene.wheelbaseMm, delta, pct: scene.wheelbaseMm ? delta / scene.wheelbaseMm * 100 : null };
+  if (scene.calibration.source === "wheel") {
+    const ref = scene.calibration.diagonalMm;
+    if (ref != null && ref > 0) {
+      const reads = Geom.distanceMm(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+      const delta = reads - ref;
+      return { label: "diagonal", reads, ref, delta, pct: (delta / ref) * 100 };
+    }
   }
-  const reads = sBB * cal.mmPerPx, ref = scene.calibration.diagonalMm;
-  if (!(ref != null && ref > 0)) return { label: "diagonal", reads, ref: null };
-  const delta = reads - ref;
-  return { label: "diagonal", reads, ref, delta, pct: delta / ref * 100 };
+  const reads = (cal.homography || cal.parallax)
+    ? Geom.distanceMm(p.front, p.rear, cal, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM)
+    : axlePx * cal.mmPerPx;
+  return { label: "wheelbase", reads, ref: null };
 }
 
 export function currentResults(scene: SceneCalibrationInput): { e: number; d: number; q: Projection; roll: number; cal: Calibration } | null {

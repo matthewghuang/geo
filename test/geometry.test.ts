@@ -29,9 +29,11 @@ const photoPoints = (): Points => ({
   seattop: { x: 350, y: 100 }, toprear: { x: 350, y: 100 },
   topfront: { x: 800, y: 100 },
 });
-const photoScene = (points = photoPoints(), source: 'wheelbase' | 'diagonal' = 'wheelbase'): SceneCalibrationInput => ({
-  points, wheelbaseMm: 1000,
-  calibration: { source, diagonalMm: source === 'diagonal' ? 1000 : null },
+const photoScene = (points = photoPoints(), source: 'wheel' | 'diagonal' = 'wheel'): SceneCalibrationInput => ({
+  points,
+  calibration: source === 'diagonal'
+    ? { source: 'diagonal', diagonalMm: 1000 }
+    : { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: { center: points.rear ?? rear, radiusPx: 316.5 } },
 });
 
 ok('derived photo dimensions use the axle datum and tube endpoints', () => {
@@ -48,7 +50,7 @@ ok('derived photo dimensions use the axle datum and tube endpoints', () => {
   for (const facing of [1, -1]) {
     const transformed = Object.fromEntries(Object.entries(points).map(([key, p]) =>
       [key, p && rotate({ x: facing * p.x, y: p.y }, 7)])) as Points;
-    for (const source of ['wheelbase', 'diagonal'] as const) {
+    for (const source of ['wheel', 'diagonal'] as const) {
       const scene = photoScene(transformed, source);
       const scale = source === 'diagonal'
         ? 1000 / Math.hypot(140, 720) : 1;
@@ -154,7 +156,7 @@ ok('photo build/import persists new points and recomputes measurements', () => {
   assert.deepEqual(built.points.seattop, scene.points.seattop);
   const imported = normalizePhotoScene(built, {
     hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
-    rotationDeg: 0, wheelbaseMm: 1000,
+    rotationDeg: 0,
   });
   assert.equal(imported.ok, true);
   if (imported.ok) {
@@ -199,7 +201,7 @@ ok('old photo import fills new point markers with null', () => {
   };
   const imported = normalizePhotoScene(old, {
     hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
-    rotationDeg: 0, wheelbaseMm: 1000,
+    rotationDeg: 0,
   });
   assert.equal(imported.ok, true);
   if (imported.ok) {
@@ -289,7 +291,7 @@ ok('wheel calibration round-trips through buildScene and normalizePhotoScene', (
   assert.deepEqual(built.calibration.wheelCircle, { center: { x: 1100, y: 700 }, radiusPx: 297.5 });
   const imported = normalizePhotoScene(built, {
     hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
-    rotationDeg: 0, wheelbaseMm: 1000,
+    rotationDeg: 0,
   });
   assert.equal(imported.ok, true);
   if (imported.ok) {
@@ -416,7 +418,6 @@ ok('dual-wheel calibration corrects perspective parallax in measurements', () =>
   pts.saddle = proj(260, 580); // 140 mm behind BB, 650 mm above BB
   const scene: SceneCalibrationInput = {
     points: pts,
-    wheelbaseMm: 1000,
     imageSize: { width: 400, height: 1400 },
     calibration: {
       source: 'wheel',
@@ -439,7 +440,7 @@ ok('dual-wheel calibration corrects perspective parallax in measurements', () =>
   approx(built.calibration.frontWheelCircle!.radiusPx, rFrontPx, 1e-6);
   const imported = normalizePhotoScene(built, {
     hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
-    rotationDeg: 0, wheelbaseMm: 1000,
+    rotationDeg: 0,
   });
   assert.equal(imported.ok, true);
   if (imported.ok) {
@@ -464,7 +465,6 @@ ok('1D parallax anchors horizontal projection at image center to avoid first-ord
   pts.saddle = proj(260, 580);
   const scene: SceneCalibrationInput = {
     points: pts,
-    wheelbaseMm: 1000,
     imageSize: { width: 1200, height: 1000 },
     calibration: {
       source: 'wheel',
@@ -523,7 +523,6 @@ ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch'
   pts.saddle = proj(260, 580); // true setback = 140 mm, true height = 650 mm
   const scene: SceneCalibrationInput = {
     points: pts,
-    wheelbaseMm: 1000,
     calibration: {
       source: 'wheel',
       diagonalMm: null,
@@ -547,7 +546,6 @@ ok('2D homography rejects narrow-arc rim clicks (< 150 deg spread) and falls bac
   const frontFit = M.fitWheelCircle(narrow.map((d) => ({ x: 1100 + R * 1.05 * Math.cos(d * Math.PI / 180), y: 700 - R * 1.05 * Math.sin(d * Math.PI / 180) })))!;
   const cal = M.sceneCalibration({
     points: photoPoints(),
-    wheelbaseMm: 1000,
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
   })!;
   assert.equal(cal.homography, undefined, 'narrow arc should not fit 2D homography');
@@ -593,7 +591,6 @@ ok('worldToImage round-trips with project for homography and 1D parallax', () =>
   const pts = photoPoints();
   const scene1d: SceneCalibrationInput = {
     points: pts,
-    wheelbaseMm: 1000,
     calibration: {
       source: 'wheel',
       diagonalMm: null,
@@ -623,7 +620,6 @@ ok('worldToImage round-trips with project for homography and 1D parallax', () =>
   const frontFit = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const cal2d = M.sceneCalibration({
     points: { ...pts, rear: proj(0, 0), front: proj(1000, 0) },
-    wheelbaseMm: 1000,
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
   })!;
   const origin2d = G.worldToImage(0, 0, cal2d)!;
@@ -637,7 +633,6 @@ ok('wheelAxleCheck reports offset between placed axle markers and rim centers', 
   // rear is at (100, 700), front is at (1100, 700), scale = 1 px/mm
   const scene: SceneCalibrationInput = {
     points: pts,
-    wheelbaseMm: 1000,
     calibration: {
       source: 'wheel',
       diagonalMm: null,
@@ -684,7 +679,6 @@ ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (52mm) hub of
   pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
   const scene: SceneCalibrationInput = {
     points: pts,
-    wheelbaseMm: 1000,
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
   };
   const calH = M.sceneCalibration(scene)!;
@@ -717,7 +711,6 @@ ok('2D homography corrects out-of-plane Z offsets for BB (75mm), rear (75mm), an
   pts.headtube = proj3d(820, 530, 0); // reach = 420, stack = 600
   const scene: SceneCalibrationInput = {
     points: pts,
-    wheelbaseMm: 1000,
     imageSize: { width: 1200, height: 1000 },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
   };
@@ -758,7 +751,6 @@ ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and
   pts.tip = proj3d(380, 590, 0);
   const scene: SceneCalibrationInput = {
     points: pts,
-    wheelbaseMm: 1000,
     imageSize: { width: 1200, height: 1000 },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
   };
@@ -777,7 +769,6 @@ ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and
   // 1D parallax check
   const scene1d: SceneCalibrationInput = {
     points: { ...photoPoints(), tip: { x: 480, y: 60 } },
-    wheelbaseMm: 1000,
     imageSize: { width: 1200, height: 1000 },
     calibration: {
       source: 'wheel', diagonalMm: null, wheelBsdMm: 622,
@@ -810,7 +801,7 @@ ok('suggested axle position stays invariant when dragging axle markers and stabl
   const trueF52 = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
   const basePts = { ...photoPoints(), rear: trueR75, front: trueF52 };
   const baseCal = M.sceneCalibration({
-    points: basePts, wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+    points: basePts, imageSize: { width: imgW, height: imgH },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
   })!;
   const baseEstR = M.estimatedAxlePoint('rear', rearWc, baseCal);
@@ -822,7 +813,7 @@ ok('suggested axle position stays invariant when dragging axle markers and stabl
   // Moving rear/front axle markers must not move suggested axle positions at all
   const movedCal = M.sceneCalibration({
     points: { ...basePts, rear: { x: trueR75.x + 80, y: trueR75.y + 80 }, front: { x: trueF52.x - 40, y: trueF52.y + 50 } },
-    wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+    imageSize: { width: imgW, height: imgH },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
   })!;
   const movedEstR = M.estimatedAxlePoint('rear', rearWc, movedCal);
@@ -864,7 +855,7 @@ ok('2D homography focal prior scales with image resolution to prevent axles drop
   for (const passExif of [false, true]) {
     const cal = M.sceneCalibration({
       points: { ...photoPoints(), rear: trueR, front: trueF },
-      wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+      imageSize: { width: imgW, height: imgH },
       calibration: {
         source: 'wheel', diagonalMm: null, wheelBsdMm: 622,
         ...(passExif ? { focalLength35mm: f35 } : {}),
@@ -901,7 +892,7 @@ ok('2D homography is crop-invariant and does not drop axles when bike is in lowe
     pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM, cropDy);
     pts.saddle = proj3d(260, 580, 0, cropDy);
     return {
-      points: pts, wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+      points: pts, imageSize: { width: imgW, height: imgH },
       calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, focalLength35mm: f35, wheelCircle: rearFit, frontWheelCircle: frontFit },
     };
   };
@@ -944,7 +935,7 @@ ok('2D rectification un-ovalizes both wheels, auto-levels axles, and round-trips
   const pts = photoPoints();
   pts.rear = proj(0, 0); pts.front = proj(1000, 0); pts.bb = proj(400, -70); pts.saddle = proj(260, 580);
   const cal2d = M.sceneCalibration({
-    points: pts, wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+    points: pts, imageSize: { width: imgW, height: imgH },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
   })!;
   assert.ok(cal2d.homography, 'expected 2D homography');
@@ -995,7 +986,7 @@ ok('2D rectification preserves left-facing bike orientation without mirroring', 
   const pts = photoPoints();
   pts.rear = projLeft(0, 0); pts.front = projLeft(1000, 0);
   const cal2d = M.sceneCalibration({
-    points: pts, wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+    points: pts, imageSize: { width: imgW, height: imgH },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
   })!;
   const rect = buildRectifyTransform(cal2d, { width: imgW, height: imgH })!;
@@ -1021,7 +1012,7 @@ ok('warpRGBA un-ovalizes painted perspective rim pixels into round equal-sized c
   const frontWc = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const pts = photoPoints(); pts.rear = proj(0, 0); pts.front = proj(1000, 0);
   const cal2d = M.sceneCalibration({
-    points: pts, wheelbaseMm: 1000, imageSize: { width: sw, height: sh },
+    points: pts, imageSize: { width: sw, height: sh },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
   })!;
   const rect = buildRectifyTransform(cal2d, { width: sw, height: sh })!;
@@ -1060,15 +1051,43 @@ ok('warpRGBA un-ovalizes painted perspective rim pixels into round equal-sized c
 
 ok('scene serialization preserves flattenImage flag', () => {
   const scene = buildScene({
-    points: photoPoints(), wheelbaseMm: 1000, imageSize: { width: 1600, height: 1000 },
+    points: photoPoints(), imageSize: { width: 1600, height: 1000 },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, flattenImage: true },
     photoName: 'bike', rotationDeg: 0,
   });
   assert.strictEqual(scene.version, 6);
   assert.strictEqual(scene.calibration.flattenImage, true);
-  const norm = normalizePhotoScene(scene, { hasPhoto: true, photoName: 'bike', rotationDeg: 0, width: 1600, height: 1000, wheelbaseMm: 1000 });
+  const norm = normalizePhotoScene(scene, { hasPhoto: true, photoName: 'bike', rotationDeg: 0, width: 1600, height: 1000 });
   assert.strictEqual(norm.ok, true);
   if (norm.ok) assert.strictEqual(norm.scene.calibration.flattenImage, true);
+});
+ok('wheel calibration cross-checks saddle diagonal when provided and ignores legacy wheelbase source', () => {
+  const scene: SceneCalibrationInput = {
+    ...photoScene(),
+    calibration: {
+      source: 'wheel',
+      diagonalMm: DIAG,
+      wheelBsdMm: 622,
+      wheelCircle: { center: rear, radiusPx: 316.5 },
+    },
+  };
+  const cc = M.crossCheckData(scene)!;
+  assert.equal(cc.label, 'diagonal');
+  approx(cc.reads, DIAG, 1e-6);
+  approx(cc.delta!, 0, 1e-6);
+  // Legacy wheelbase source normalizes to wheel (or diagonal when diagonalMm is set)
+  const legacyWheel = normalizePhotoScene(
+    { version: 6, tool: 'esta-photo-tool', photoName: 'legacy', imageRotationDeg: 0, points: photoPoints(), calibration: { source: 'wheelbase', diagonalMm: null } },
+    { hasPhoto: true, photoName: 'legacy', rotationDeg: 0 },
+  );
+  assert.equal(legacyWheel.ok, true);
+  if (legacyWheel.ok) assert.equal(legacyWheel.scene.calibration.source, 'wheel');
+  const legacyDiag = normalizePhotoScene(
+    { version: 6, tool: 'esta-photo-tool', photoName: 'legacy', imageRotationDeg: 0, points: photoPoints(), calibration: { source: 'wheelbase', diagonalMm: 650 } },
+    { hasPhoto: true, photoName: 'legacy', rotationDeg: 0 },
+  );
+  assert.equal(legacyDiag.ok, true);
+  if (legacyDiag.ok) assert.equal(legacyDiag.scene.calibration.source, 'diagonal');
 });
 
 console.log('\n' + passed + ' tests passed');

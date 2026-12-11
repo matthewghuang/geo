@@ -116,8 +116,8 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.45);
     await page.getByRole('menuitemcheckbox', { name: 'Head tube bottom' }).click();
     assert.notEqual((await page.locator('#outForkLength .val').innerText()).trim(), '—');
-    const wbInput = page.getByRole('spinbutton', { name: 'wheelbase (mm)', exact: true });
-    await wbInput.focus();
+    const diagInput = page.getByRole('spinbutton', { name: 'saddle diagonal (mm)', exact: true });
+    await diagInput.focus();
     await page.keyboard.press(`${modKey}+z`);
     assert.notEqual((await page.locator('#outForkLength .val').innerText()).trim(), '—', 'Ctrl/Cmd+Z inside an input leaves points intact');
 

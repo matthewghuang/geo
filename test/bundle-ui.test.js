@@ -18,7 +18,7 @@ const launch = { headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
 
 const sceneJSON = {
   version: 6, tool: 'esta-photo-tool', photoName: 'cached-bike', imageRotationDeg: 0,
-  wheelbaseMm: 1000, calibration: { source: 'wheelbase', diagonalMm: null },
+  calibration: { source: 'diagonal', diagonalMm: 664.9 },
   points: { rear: { x: 100, y: 300 }, front: { x: 500, y: 300 }, bb: { x: 300, y: 300 },
     saddle: { x: 240, y: 120 }, tip: null, headtube: null, bar: null, headbottom: null,
     seattop: null, toprear: null, topfront: null },

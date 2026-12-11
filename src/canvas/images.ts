@@ -85,15 +85,13 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
   const s = store.getSnapshot(), r = store.runtime;
   const result = normalizePhotoScene(data, {
     hasPhoto: !!r.img, allowNoPhoto, photoName: s.editor.photoName,
-    rotationDeg: s.editor.rotationDeg, wheelbaseMm: s.editor.wheelbaseMm,
+    rotationDeg: s.editor.rotationDeg,
     ...(r.img ? bitmapSize(r.img) : {}),
   });
   if (!result.ok) { store.update((d) => { d.warning = result.notice; }); return false; }
   const scene = result.scene;
   store.update((d) => {
     d.editor.points = scene.points;
-    d.editor.wheelbaseMm = scene.wheelbaseMm;
-    d.editor.wheelbaseRaw = String(scene.wheelbaseMm);
     d.editor.scaleSource = scene.calibration.source;
     d.editor.diagonalMm = scene.calibration.diagonalMm;
     d.editor.diagonalRaw = scene.calibration.diagonalMm == null ? "" : String(scene.calibration.diagonalMm);
@@ -236,7 +234,7 @@ export function levelScene(store: AppStore): void {
   const s = store.getSnapshot(), r = store.runtime;
   if (!r.img || locked(s)) return;
   const cal = getCal({
-    points: s.editor.points, wheelbaseMm: s.editor.wheelbaseMm,
+    points: s.editor.points,
     ...(s.editor.imageSize ? { imageSize: s.editor.imageSize } : {}),
     calibration: {
       source: s.editor.scaleSource, diagonalMm: s.editor.diagonalMm,
@@ -309,8 +307,7 @@ export function restoreTab(store: AppStore, id: string): void {
       r.img = chartCanvas(scene);
       store.update((s) => {
         s.editor = {
-          ...s.editor, points: scene.points, wheelbaseMm: scene.wheelbaseMm,
-          wheelbaseRaw: String(scene.wheelbaseMm), scaleSource: "wheelbase",
+          ...s.editor, points: scene.points,
           diagonalMm: null, diagonalRaw: "", rotationDeg: 0, selected: null,
           chartScene: scene, photoName: tab.name,
         };

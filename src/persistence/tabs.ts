@@ -30,7 +30,7 @@ export function storedScene(value: unknown): BikeScene | null {
     }
     const result = normalizePhotoScene(value, { hasPhoto: false, allowNoPhoto: true,
       photoName: typeof data.photoName === "string" ? data.photoName : "",
-      rotationDeg: Number(data.imageRotationDeg) || 0, wheelbaseMm: 1000 });
+      rotationDeg: Number(data.imageRotationDeg) || 0 });
     return result.ok ? result.scene : null;
   } catch { return null; }
 }

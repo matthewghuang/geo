@@ -67,7 +67,7 @@ export function createEditorCommands(store: AppStore) {
     if (s.compare.active || s.chartForm.open) return;
     const result = importScene(text, {
       hasPhoto: !!store.runtime.img && !s.editor.chartScene, photoName: s.editor.photoName,
-      rotationDeg: s.editor.rotationDeg, wheelbaseMm: s.editor.wheelbaseMm,
+      rotationDeg: s.editor.rotationDeg,
       ...(store.runtime.img ? bitmapSize(store.runtime.img) : {}),
     });
     if (!result.ok) {
@@ -188,14 +188,6 @@ export function createEditorCommands(store: AppStore) {
       if (!stack?.length) return;
       const entry = stack[stack.length - 1];
       store.update((d) => { if (d.activeId) d.pointHistory[d.activeId] = stack.slice(0, -1); restore(d, entry); }, true);
-    },
-    setWheelbase(raw: string) {
-      if (!editable()) return;
-      const value = Number(raw), valid = Number.isFinite(value) && value > 0;
-      store.update((s) => {
-        s.editor.wheelbaseRaw = raw;
-        if (valid) { s.editor.wheelbaseMm = value; s.warning = ""; } else s.warning = "wheelbase must be a number > 0";
-      }, valid);
     },
     setDiagonal(raw: string) {
       if (!editable()) return;

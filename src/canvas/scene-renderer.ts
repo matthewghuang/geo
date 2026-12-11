@@ -87,7 +87,10 @@ function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cali
   const bb0 = Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM);
   const bb0D = mapPt(bb0, rect);
   const Rmm = s.measurements.result?.d ?? null;
-  const rayMm = Math.max(s.editor.wheelbaseMm * 0.55, Rmm ? Rmm * 1.1 : 0);
+  const axleSpanMm = s.editor.points.rear && s.editor.points.front
+    ? Geom.distanceMm(s.editor.points.front, s.editor.points.rear, cal, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM)
+    : 1000;
+  const rayMm = Math.max(axleSpanMm * 0.55, Rmm ? Rmm * 1.1 : 0);
   const at = (a: number, r: number) => mapPt(Geom.pointAtAngle(bb, cal, a, r, BB_SPINDLE_OFFSET_MM), rect);
   fan(ctx, labels, bb0D, at, {
     from: 60, to: 90, rayR: rayMm, rayW: (1 * L) / z, extW: (1.2 * L) / z, labelR: rayMm * 1.17,

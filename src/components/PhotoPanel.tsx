@@ -29,11 +29,9 @@ export function PhotoPanel(props: StoreProps) {
   const calText = cal && p.rear && p.front
     ? (editor.scaleSource === "diagonal"
         ? `${editor.diagonalMm} mm (saddle diagonal) = ${p.saddle && p.bb ? fmt(len(sub(p.saddle, p.bb))) : "—"} px`
-        : editor.scaleSource === "wheel"
-          ? (editor.wheelCircle && editor.frontWheelCircle
-              ? `${wheelDiamMm} mm (rear Ø ${fmt(editor.wheelCircle.radiusPx * 2)} / front Ø ${fmt(editor.frontWheelCircle.radiusPx * 2)} px)`
-              : `${wheelDiamMm} mm (rim outer Ø) = ${editor.wheelCircle ? fmt(editor.wheelCircle.radiusPx * 2) : editor.frontWheelCircle ? fmt(editor.frontWheelCircle.radiusPx * 2) : "—"} px`)
-          : `${editor.wheelbaseMm} mm = ${fmt(len(sub(p.front, p.rear)))} px`) +
+        : (editor.wheelCircle && editor.frontWheelCircle
+            ? `${wheelDiamMm} mm (rear Ø ${fmt(editor.wheelCircle.radiusPx * 2)} / front Ø ${fmt(editor.frontWheelCircle.radiusPx * 2)} px)`
+            : `${wheelDiamMm} mm (rim outer Ø) = ${editor.wheelCircle ? fmt(editor.wheelCircle.radiusPx * 2) : editor.frontWheelCircle ? fmt(editor.frontWheelCircle.radiusPx * 2) : "—"} px`)) +
       ` → ${cal.pxPerMm.toFixed(3)} px/mm · roll ${fmt(cal.rollDeg)}°`
     : "—";
   const warns = [
@@ -46,7 +44,6 @@ export function PhotoPanel(props: StoreProps) {
         : !hasAnyWheel ? "calibrate at least one wheel rim" : ""),
     result && (result.e < 60 || result.e > 90) ? "check points" : "",
     result && result.q.setback < 20 ? "saddle forward of BB?" : "",
-    !Number.isFinite(Number(editor.wheelbaseRaw)) || !(Number(editor.wheelbaseRaw) > 0) ? "enter a valid wheelbase" : "",
     editor.diagonalRaw && (!Number.isFinite(Number(editor.diagonalRaw)) || !(Number(editor.diagonalRaw) > 0))
       ? "enter a valid saddle diagonal" : "",
     editor.scaleSource === "wheel" && (!Number.isFinite(Number(editor.wheelBsdRaw)) || !(Number(editor.wheelBsdRaw) > 0))
@@ -78,23 +75,16 @@ export function PhotoPanel(props: StoreProps) {
       <h3>Calibration</h3>
       <div id="scaleFrom">
         <span className="lbl">Scale from</span>
-        <Toggle id="btnScaleWheelbase" pressed={editor.scaleSource === "wheelbase"} disabled={locked}
-          onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("wheelbase"); }}>Wheelbase</Toggle>
-        <Toggle id="btnScaleDiagonal" pressed={editor.scaleSource === "diagonal"} disabled={locked}
-          onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("diagonal"); }}>
-          Saddle diagonal (BB→80 mm point)
-        </Toggle>
         <Toggle id="btnScaleWheel" pressed={editor.scaleSource === "wheel"} disabled={locked}
           onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("wheel"); }}>
           Wheel diameter
         </Toggle>
+        <Toggle id="btnScaleDiagonal" pressed={editor.scaleSource === "diagonal"} disabled={locked}
+          onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("diagonal"); }}>
+          Saddle diagonal (BB→80 mm point)
+        </Toggle>
       </div>
       <div id="calFields">
-        <div>
-          <Label htmlFor="wheelbaseInput">wheelbase (mm)</Label>
-          <Input id="wheelbaseInput" type="number" value={editor.wheelbaseRaw} min="100" step="1"
-            disabled={locked} onChange={(event) => commands.setWheelbase(event.currentTarget.value)} />
-        </div>
         <div>
           <Label htmlFor="diagonalInput">saddle diagonal (mm)</Label>
           <Input id="diagonalInput" type="number" placeholder="e.g. 650" min="1" step="0.1"

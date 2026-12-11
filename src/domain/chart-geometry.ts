@@ -121,7 +121,7 @@ export function build(input: unknown): ChartSceneV7 {
   return {
     version: 7, tool: "esta-photo-tool", source: "geometry-chart", geometry: g,
     photoName: "", imageRotationDeg: 0, wheelbaseMm: g.wheelbaseMm!,
-    calibration: { source: "wheelbase", diagonalMm: null }, points, frame,
+    calibration: { source: "chart", diagonalMm: null }, points, frame,
     imageSize: { width, height },
     results: {
       eSTA: g.saddleAngleDeg!, diagonalMm: g.saddleDiagonalMm!,

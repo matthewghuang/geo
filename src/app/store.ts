@@ -18,7 +18,7 @@ import { runDemo } from "./demo";
 import { sceneCalibration, currentResults, tipResults, stackReachResults, photoGeometryResults, crossCheckData, ghostData, WHEEL_G_HEIGHT_MM } from "../domain/measurements";
 import { installBrowserHooks } from "./browser-hooks";
 export interface EditorState {
-  points: Points; selected: PointKey | null; wheelbaseMm: number; wheelbaseRaw: string; scaleSource: ScaleSource;
+  points: Points; selected: PointKey | null; scaleSource: ScaleSource;
   diagonalMm: number | null; diagonalRaw: string;
   wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
   wheelGHeightMm: number | null; wheelGHeightRaw: string;
@@ -42,7 +42,7 @@ function measurements(editor: EditorState, theta: number): MeasurementCache {
   };
 }
 function sameScene(a: EditorState, b: EditorState): boolean {
-  return a.wheelbaseMm === b.wheelbaseMm && a.scaleSource === b.scaleSource && a.diagonalMm === b.diagonalMm
+  return a.scaleSource === b.scaleSource && a.diagonalMm === b.diagonalMm
     && a.wheelBsdMm === b.wheelBsdMm && a.wheelGHeightMm === b.wheelGHeightMm && a.wheelCircle === b.wheelCircle && a.frontWheelCircle === b.frontWheelCircle
     && a.imageSize?.width === b.imageSize?.width && a.imageSize?.height === b.imageSize?.height && a.focalLength35mm === b.focalLength35mm
     && Object.keys(a.points).every((key) => a.points[key as PointKey] === b.points[key as PointKey]);
@@ -73,7 +73,7 @@ export interface AppCommands {
   setTheta(value: number): void; setProtractor(on: boolean): void; selectPoint(key: PointKey | null): void;
   placePoint(key: PointKey, point: Point): void; movePoint(key: PointKey, point: Point): void;
   beginPointDrag(): void; endPointDrag(): void; nudgeSelected(dx: number, dy: number): void;
-  deleteSelected(): void; clearPoints(): void; undoPoint(): void; setWheelbase(raw: string): void;
+  deleteSelected(): void; clearPoints(): void; undoPoint(): void;
   setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void;
   setWheelPreset(preset: WheelPreset): void; setWheelBsd(raw: string): void; setWheelGHeight(raw: string): void;
   startWheelCalibration(target: WheelTarget): void; cancelWheelCalibration(): void;
@@ -107,7 +107,7 @@ export function emptyPoints(): Points {
 }
 export function calibrationInput(editor: EditorState) {
   return {
-    points: editor.points, wheelbaseMm: editor.wheelbaseMm,
+    points: editor.points,
     ...(editor.imageSize ? { imageSize: editor.imageSize } : {}),
     calibration: {
       source: editor.scaleSource, diagonalMm: editor.diagonalMm,
@@ -161,7 +161,7 @@ function clone(snapshot: AppSnapshot): AppSnapshot {
 }
 function initialState(): AppSnapshot {
   const editor: EditorState = {
-    points: emptyPoints(), selected: null, wheelbaseMm: 1000, wheelbaseRaw: "1000", scaleSource: "wheelbase",
+    points: emptyPoints(), selected: null, scaleSource: "wheel",
     diagonalMm: null, diagonalRaw: "",
     wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelGHeightMm: WHEEL_G_HEIGHT_MM, wheelGHeightRaw: String(WHEEL_G_HEIGHT_MM),
     wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, wheelCalSelected: null,
