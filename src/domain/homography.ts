@@ -107,8 +107,10 @@ export function fitDualWheelHomography(
   const Rmm = diamMm / 2;
   const imgSize = options?.imageSize && options.imageSize.width > 0 && options.imageSize.height > 0
     ? options.imageSize : null;
-  const cx = imgSize ? imgSize.width / 2 : (rearCenter.x + frontCenter.x) / 2;
-  const cy = imgSize ? imgSize.height / 2 : (rearCenter.y + frontCenter.y) / 2;
+  // Center (u, v) at the axle midpoint rather than (imageWidth/2, imageHeight/2) so cropped photos
+  // or bikes framed in the lower third do not inject unverified v0/f vertical drop into Z-parallax.
+  const cx = (rearCenter.x + frontCenter.x) / 2;
+  const cy = (rearCenter.y + frontCenter.y) / 2;
   const toUV = (pt: Point): [number, number] => {
     const dx = pt.x - cx, dy = pt.y - cy;
     return [dx * forward.x + dy * forward.y, dx * up.x + dy * up.y];

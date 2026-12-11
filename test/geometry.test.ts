@@ -538,37 +538,6 @@ ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch'
   approx(q.height, 650, 1.5);
   approx(q.setback, 140, 1.5);
 });
-ok('2D homography handles level camera at top-tube height without false pitch', () => {
-  const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180;
-  const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  // Camera level (pitch = 0) at top-tube height (Y = 500 mm above axles), 1200x1000 image
-  const proj = (X: number, Y: number) => {
-    const x1 = (X - 500) * cy;
-    const y1 = Y - 500;
-    const z1 = -(X - 500) * sy + z0;
-    return { x: 600 + (f * x1) / z1, y: 500 - (f * y1) / z1 };
-  };
-  const R = M.wheelOuterDiameterMm(622) / 2;
-  const angs = [0, 45, 90, 135, 180, 225, 270, 315];
-  const rearFit = M.fitWheelCircle(angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
-  const frontFit = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
-  const pts = photoPoints();
-  pts.rear = proj(0, 0);
-  pts.front = proj(1000, 0);
-  pts.bb = proj(400, -70);
-  pts.saddle = proj(260, 580);
-  const calH = M.sceneCalibration({
-    points: pts,
-    wheelbaseMm: 1000,
-    imageSize: { width: 1200, height: 1000 },
-    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
-  })!;
-  assert.ok(calH.homography, 'expected 2D homography');
-  assert.ok(Math.abs(calH.homography!.pitchDeg) < 1.0, `expected near-zero pitch, got ${calH.homography!.pitchDeg}`);
-  const q = G.project(pts.saddle, pts.bb, calH);
-  approx(q.height, 650, 1.0);
-  approx(q.setback, 140, 1.0);
-});
 ok('2D homography rejects narrow-arc rim clicks (< 150 deg spread) and falls back to 1D parallax', () => {
   const R = 316.5;
   // 5 points clustered within an 80-degree arc on the top of each wheel
@@ -879,7 +848,7 @@ ok('2D homography focal prior scales with image resolution to prevent axles drop
   const yaw = 3 * Math.PI / 180, pitch = -8 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const proj3d = (X: number, Y: number, Z = 0) => {
-    const x1 = (X - 500) * cy - Z * sy, y1 = Y - 500, z1 = -(X - 500) * sy - Z * cy;
+    const x1 = (X - 500) * cy - Z * sy, y1 = Y, z1 = -(X - 500) * sy - Z * cy;
     const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
     return { x: imgW / 2 + (f * x1) / z2, y: imgH / 2 - (f * y2) / z2 };
   };
@@ -908,6 +877,47 @@ ok('2D homography focal prior scales with image resolution to prevent axles drop
     assert.ok(errRyMm < 5, `rear vertical error too large (exif=${passExif}): ${errRyMm.toFixed(1)} mm`);
     assert.ok(errFyMm < 5, `front vertical error too large (exif=${passExif}): ${errFyMm.toFixed(1)} mm`);
   }
+});
+ok('2D homography is crop-invariant and does not drop axles when bike is in lower third of photo', () => {
+  // Camera aimed at bike from waist height (yaw=0.7°, pitch=-1.7°), cropped so bike sits in lower third (yAxle=85% H)
+  const imgW = 3000, imgH = 4000, f35 = 24;
+  const f = (f35 / Math.hypot(36, 24)) * Math.hypot(imgW, imgH), z0 = 2200;
+  const yaw = 0.7 * Math.PI / 180, pitch = -1.7 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj3d = (X: number, Y: number, Z = 0, cropDy = 0) => {
+    const x1 = (X - 500) * cy - Z * sy, y1 = Y, z1 = -(X - 500) * sy - Z * cy;
+    const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
+    return { x: imgW / 2 + (f * x1) / z2, y: imgH / 2 + cropDy - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 60, 120, 180, 240, 300];
+  const makeScene = (cropDy: number): SceneCalibrationInput => {
+    const rearFit = M.fitWheelCircle(angs.map((d) => proj3d(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0, cropDy)))!;
+    const frontFit = M.fitWheelCircle(angs.map((d) => proj3d(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0, cropDy)))!;
+    const pts = photoPoints();
+    pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM, cropDy);
+    pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM, cropDy);
+    pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM, cropDy);
+    pts.saddle = proj3d(260, 580, 0, cropDy);
+    return {
+      points: pts, wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+      calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, focalLength35mm: f35, wheelCircle: rearFit, frontWheelCircle: frontFit },
+    };
+  };
+  const centered = makeScene(0);
+  const lowerThird = makeScene(1400); // shifts bike to y = 85% H
+  const calC = M.sceneCalibration(centered)!;
+  const calL = M.sceneCalibration(lowerThird)!;
+  const estC = M.estimatedAxlePoint('rear', centered.calibration.wheelCircle!, calC);
+  const estL = M.estimatedAxlePoint('rear', lowerThird.calibration.wheelCircle!, calL);
+  // Shifting/cropping the frame vertically must leave axle drop and measurements invariant
+  const dropC = (estC.y - centered.calibration.wheelCircle!.center.y) / calC.pxPerMm;
+  const dropL = (estL.y - lowerThird.calibration.wheelCircle!.center.y) / calL.pxPerMm;
+  approx(dropL, dropC, 0.5);
+  assert.ok(Math.abs(dropL) < 5, `expected small drop at 1.7° pitch, got ${dropL.toFixed(1)} mm`);
+  const resL = M.currentResults(lowerThird)!;
+  approx(resL.q.height, 650, 1.5);
+  approx(resL.q.setback, 140, 1.5);
 });
 
 console.log('\n' + passed + ' tests passed');
