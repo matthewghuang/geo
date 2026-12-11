@@ -14,7 +14,7 @@ export interface ParallaxCalibration {
 }
 export interface HomographyCalibration {
   invH: number[]; h3: [number, number, number]; W: number;
-  cx: number; cy: number; yawDeg: number; pitchDeg: number; rmsPx: number;
+  cx: number; cy: number; forward: Point; up: Point; yawDeg: number; pitchDeg: number; rmsPx: number;
 }
 export interface Calibration {
   mmPerPx: number; pxPerMm: number; forward: Point; up: Point; rollDeg: number;

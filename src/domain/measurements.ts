@@ -37,7 +37,7 @@ function solveLinear5(A: number[][], b: number[]): number[] | null {
   return M.map((row) => row[n]);
 }
 function fitEllipse(points: Point[], refCenter: Point, scale: number): { center: Point; ellipse: WheelEllipse } | null {
-  if (points.length < 5 || !(scale > 1e-6)) return null;
+  if (points.length < 6 || !(scale > 1e-6)) return null;
   const AtA = Array.from({ length: 5 }, () => new Array<number>(5).fill(0));
   const Atb = new Array<number>(5).fill(0);
   for (const p of points) {
@@ -56,7 +56,7 @@ function fitEllipse(points: Point[], refCenter: Point, scale: number): { center:
   if (!(disc > 1e-6 && A > 0 && C > 0)) return null;
   const u0 = (B * E - 2 * C * D) / disc;
   const v0 = (B * D - 2 * A * E) / disc;
-  if (!(Math.hypot(u0, v0) < 0.5)) return null;
+  if (!(Math.hypot(u0, v0) < 0.35)) return null;
   const rhs = 1 + A * u0 * u0 + B * u0 * v0 + C * v0 * v0;
   if (!(rhs > 1e-6)) return null;
   const tr = A + C, diff = Math.hypot(A - C, B);
@@ -64,16 +64,26 @@ function fitEllipse(points: Point[], refCenter: Point, scale: number): { center:
   if (!(lam1 > 1e-6 && lam2 > 1e-6)) return null;
   const rx = Math.sqrt(rhs / lam1) * scale;
   const ry = Math.sqrt(rhs / lam2) * scale;
-  if (!(Number.isFinite(rx) && Number.isFinite(ry) && rx > 0 && ry > 0 && rx / ry <= 1.8)) return null;
+  if (!(Number.isFinite(rx) && Number.isFinite(ry) && rx > 0 && ry > 0 && rx / ry <= 1.4)) return null;
   const angleRad = Math.abs(B) < 1e-12 ? (A <= C ? 0 : Math.PI / 2) : Math.atan2(lam1 - A, B / 2);
   const center = { x: refCenter.x + u0 * scale, y: refCenter.y + v0 * scale };
   const ca = Math.cos(angleRad), sa = Math.sin(angleRad);
+  let elSq = 0, ciSq = 0;
   for (const p of points) {
     const dx = p.x - center.x, dy = p.y - center.y;
     const lx = (dx * ca + dy * sa) / rx;
     const ly = (-dx * sa + dy * ca) / ry;
-    if (Math.abs(Math.hypot(lx, ly) - 1) > 0.25) return null;
+    const normErr = Math.abs(Math.hypot(lx, ly) - 1);
+    if (normErr > 0.25) return null;
+    const errEl = normErr * ((rx + ry) / 2);
+    elSq += errEl * errEl;
+    const errCi = Math.hypot(p.x - refCenter.x, p.y - refCenter.y) - scale;
+    ciSq += errCi * errCi;
   }
+  const elRms = Math.sqrt(elSq / points.length);
+  const ciRms = Math.sqrt(ciSq / points.length);
+  // Only switch from circle to ellipse when points genuinely deviate from a circle and the ellipse substantially improves fit.
+  if (!(ciRms > scale * 0.008 && elRms < ciRms * 0.6)) return null;
   return { center, ellipse: { rx, ry, angleRad } };
 }
 export function fitWheelCircle(points: Point[]): WheelCircle | null {
@@ -105,7 +115,7 @@ export function fitWheelCircle(points: Point[]): WheelCircle | null {
   const radiusPx = rSum / n;
   if (!(Number.isFinite(radiusPx) && radiusPx > 0)) return null;
   const copyPts = points.map((p) => ({ x: p.x, y: p.y }));
-  if (n >= 5 && rimAngularSpreadDeg(points, center) >= MIN_HOMOGRAPHY_SPREAD_DEG) {
+  if (n >= 6 && rimAngularSpreadDeg(points, center) >= MIN_HOMOGRAPHY_SPREAD_DEG) {
     const el = fitEllipse(points, center, radiusPx);
     if (el) {
       const { rx, ry } = el.ellipse;
@@ -248,7 +258,7 @@ export function sceneCalibration(scene: SceneCalibrationInput): Calibration | nu
       const homography = rear!.points && rear!.points.length >= 5 && front!.points && front!.points.length >= 5
         ? fitDualWheelHomography(
             rear!.points, front!.points, rear!.center, front!.center,
-            rear!.radiusPx, front!.radiusPx, diamMm, cal.forward, up,
+            rear!.radiusPx, front!.radiusPx, diamMm,
             { imageSize: scene.imageSize, focalLength35mm: scene.calibration.focalLength35mm },
           ) ?? undefined
         : undefined;

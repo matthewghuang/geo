@@ -31,8 +31,8 @@ function pointMm(p: Point, cal: Calibration): { x: number; y: number } {
 function unprojectHomography(p: Point, cal: Calibration, zMm = 0): { x: number; y: number } {
   const h = cal.homography!;
   const dx = p.x - h.cx, dy = p.y - h.cy;
-  const u = dx * cal.forward.x + dy * cal.forward.y;
-  const v = dx * cal.up.x + dy * cal.up.y;
+  const u = dx * h.forward.x + dy * h.forward.y;
+  const v = dx * h.up.x + dy * h.up.y;
   let m = h.invH;
   if (zMm !== 0) {
     const H = invert3x3(h.invH);
@@ -109,8 +109,8 @@ export function worldToImage(X: number, Y: number, cal: Calibration, Z = 0): Poi
     const u = (H[0] * X + H[1] * Y + H[2] - h3[0] * Z) / w;
     const v = (H[3] * X + H[4] * Y + H[5] - h3[1] * Z) / w;
     return {
-      x: cal.homography.cx + u * cal.forward.x + v * cal.up.x,
-      y: cal.homography.cy + u * cal.forward.y + v * cal.up.y,
+      x: cal.homography.cx + u * cal.homography.forward.x + v * cal.homography.up.x,
+      y: cal.homography.cy + u * cal.homography.forward.y + v * cal.homography.up.y,
     };
   }
   if (cal.parallax) {

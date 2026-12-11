@@ -386,7 +386,7 @@ ok('wheelOvalizationWarning flags moderate and strong fisheye distortion', () =>
 ok('wheelCalibrationWarning uses homography RMS instead of 2D ovalization when 2D homography is active', () => {
   const fakeCal = (rmsPx: number) => ({
     ...cal,
-    homography: { invH: [1, 0, 0, 0, 1, 0, 0, 0, 1], h3: [0, 0, 0] as [number, number, number], W: 1000, cx: 0, cy: 0, yawDeg: 18, pitchDeg: 0, rmsPx },
+    homography: { invH: [1, 0, 0, 0, 1, 0, 0, 0, 1], h3: [0, 0, 0] as [number, number, number], W: 1000, cx: 0, cy: 0, forward: { x: 1, y: 0 }, up: { x: 0, y: -1 }, yawDeg: 18, pitchDeg: 0, rmsPx },
   });
   // High 2D ovalization (6.5%) from perspective should NOT warn when 2D homography fits cleanly
   assert.equal(M.wheelCalibrationWarning(fakeCal(0.4), 6.5), null);
@@ -821,6 +821,57 @@ ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and
   approx(ghost1d.g80.y, scene1d.points.saddle!.y, 0.2);
   approx(ghost1d.d80, 0, 0.2);
   approx(ghost1d.dTip, 0, 0.2);
+});
+ok('suggested axle position stays invariant when dragging axle markers and stable under rim click noise', () => {
+  const imgW = 4000, imgH = 3000, f = (26 / Math.hypot(36, 24)) * Math.hypot(imgW, imgH), z0 = 2600;
+  const proj3d = (X: number, Y: number, Z = 0) => {
+    const z = z0 - Z;
+    return { x: imgW / 2 + (f * (X - 500)) / z, y: imgH / 2 - (f * (Y - 250)) / z };
+  };
+  let seed = 12345;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed / 4294967296) * 2 - 1; };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [-20, 35, 90, 145, 200];
+  const rearRim = angs.map((d) => { const p = proj3d(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180)); return { x: p.x + rand() * 3, y: p.y + rand() * 3 }; });
+  const frontRim = angs.map((d) => { const p = proj3d(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180)); return { x: p.x + rand() * 3, y: p.y + rand() * 3 }; });
+  const rearWc = M.fitWheelCircle(rearRim)!;
+  const frontWc = M.fitWheelCircle(frontRim)!;
+  const trueR75 = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
+  const trueF52 = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
+  const basePts = { ...photoPoints(), rear: trueR75, front: trueF52 };
+  const baseCal = M.sceneCalibration({
+    points: basePts, wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
+  })!;
+  const baseEstR = M.estimatedAxlePoint('rear', rearWc, baseCal);
+  const baseEstF = M.estimatedAxlePoint('front', frontWc, baseCal);
+  // Stable under 3px rim click noise on a 4000x3000 straight-on photo (no 30px cu/cv drift)
+  assert.ok(Math.hypot(baseEstR.x - trueR75.x, baseEstR.y - trueR75.y) < 10, `rear axle drift too large: ${Math.hypot(baseEstR.x - trueR75.x, baseEstR.y - trueR75.y)}`);
+  assert.ok(Math.hypot(baseEstF.x - trueF52.x, baseEstF.y - trueF52.y) < 10, `front axle drift too large: ${Math.hypot(baseEstF.x - trueF52.x, baseEstF.y - trueF52.y)}`);
+
+  // Moving rear/front axle markers must not move suggested axle positions at all
+  const movedCal = M.sceneCalibration({
+    points: { ...basePts, rear: { x: trueR75.x + 80, y: trueR75.y + 80 }, front: { x: trueF52.x - 40, y: trueF52.y + 50 } },
+    wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
+  })!;
+  const movedEstR = M.estimatedAxlePoint('rear', rearWc, movedCal);
+  const movedEstF = M.estimatedAxlePoint('front', frontWc, movedCal);
+  approx(movedEstR.x, baseEstR.x, 1e-9);
+  approx(movedEstR.y, baseEstR.y, 1e-9);
+  approx(movedEstF.x, baseEstF.x, 1e-9);
+  approx(movedEstF.y, baseEstF.y, 1e-9);
+
+  // 5-point noisy partial-arc circle fit must not jump via unconstrained 5-pt ellipse interpolation
+  const arcAngles = [170, 135, 95, 50, 10];
+  for (let trial = 0; trial < 20; trial++) {
+    const p5 = arcAngles.map((d) => ({
+      x: 500 + 300 * Math.cos(d * Math.PI / 180) + rand() * 3,
+      y: 500 - 300 * Math.sin(d * Math.PI / 180) + rand() * 3,
+    }));
+    const fit5 = M.fitWheelCircle(p5)!;
+    assert.ok(Math.hypot(fit5.center.x - 500, fit5.center.y - 500) < 12, `5-pt rim center jumped: ${Math.hypot(fit5.center.x - 500, fit5.center.y - 500)}`);
+  }
 });
 
 console.log('\n' + passed + ' tests passed');
