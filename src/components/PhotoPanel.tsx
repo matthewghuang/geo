@@ -196,6 +196,12 @@ export function PhotoPanel(props: StoreProps) {
                   onPressedChange={commands.setParallaxGrid}>
                   Parallax debug grid
                 </Toggle>
+                {cal?.homography && (
+                  <Toggle id="btnParallaxFlatten" pressed={editor.flattenImage} disabled={locked}
+                    onPressedChange={commands.setFlattenImage}>
+                    Flatten perspective
+                  </Toggle>
+                )}
               </div>
             )}
             {wheelOvalWarn && (
@@ -217,16 +223,18 @@ export function PhotoPanel(props: StoreProps) {
       <div id="calOut">{calText}</div>
       <div id="levelRow">
         <Button id="btnLevel" variant="ghost"
-          disabled={locked || !(store.runtime.img && cal && Math.abs(cal.rollDeg) > 0.05)}
+          disabled={locked || !(store.runtime.img && cal && Math.abs(cal.rollDeg) > 0.05) || (editor.flattenImage && !!cal?.homography)}
           onClick={commands.levelScene}>Level image</Button>
         <Button id="btnResetRot" variant="ghost" disabled={locked || !store.runtime.levelSnap}
           onClick={commands.resetRotation}>Reset rotation</Button>
       </div>
       <div id="crossCheck" className={crossCheckWarning(cross) ? "amber" : ""}>{crossText}</div>
       <div id="calCaption">
-        {cal?.homography || cal?.parallax
-          ? "Perspective correction active — eSTA and frame geometry are rectified to the bike centerplane."
-          : "eSTA is scale-independent — calibration only sets the mm readouts (diagonal, setback, height)."}
+        {editor.flattenImage && cal?.homography
+          ? "Perspective flattened — image is rectified and auto-leveled to the bike centerplane."
+          : cal?.homography || cal?.parallax
+            ? "Perspective correction active — eSTA and frame geometry are rectified to the bike centerplane."
+            : "eSTA is scale-independent — calibration only sets the mm readouts (diagonal, setback, height)."}
       </div>
       <h3>Saddle vs BB</h3>
       <div>eSTA: <span className="val" id="outE">{result ? fmt(result.e) + "°" : "—"}</span></div>

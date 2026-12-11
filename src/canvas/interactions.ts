@@ -1,5 +1,7 @@
 import type { AppStore } from "../app/store";
 import { POINT_KEYS, type Point, type PointKey } from "../domain/types";
+import { rawToRectified, rectifiedToRaw, type RectifyTransform } from "../domain/rectify";
+import { activeRectify } from "./rectify";
 const HIT_ORDER = [...POINT_KEYS].reverse();
 const CONTROL = "input, textarea, select, button, summary, [role=button], [role=slider], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=checkbox], [role=switch]";
 const DIRS: Record<string, [number, number]> = {
@@ -20,6 +22,12 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     const view = runtime.view;
     return { x: (point.x - view.x) / view.zoom, y: (point.y - view.y) / view.zoom };
   };
+  const displayedPoint = (raw: Point, rect: RectifyTransform | null): Point | null =>
+    rect ? rawToRectified(raw, rect) : raw;
+  const rawImagePosition = (point: Point, rect: RectifyTransform | null): Point | null => {
+    const disp = imagePosition(point);
+    return rect ? rectifiedToRaw(disp, rect) : disp;
+  };
   const focusIn = (selector: string) => {
     const element = document.activeElement;
     return element instanceof HTMLElement && (element.isContentEditable || !!element.closest(selector));
@@ -29,7 +37,7 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     draft.menu.x = point.x; draft.menu.y = point.y; draft.menu.point = image;
   });
   let candidate: {
-    pointerId: number; start: Point; image: Point; hit: PointKey | null; wheelHit: number | null;
+    pointerId: number; start: Point; image: Point | null; hit: PointKey | null; wheelHit: number | null;
     viewX: number; viewY: number; spacePan: boolean;
   } | null = null;
   on(canvas, "pointerdown", (event) => {
@@ -42,20 +50,22 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     }
     const locked = snapshot.compare.active || !!snapshot.editor.chartScene;
     const wheelCal = !locked && !runtime.spaceDown && snapshot.editor.wheelCalPoints !== null;
+    const rect = activeRectify(snapshot, runtime.img);
     let hit: PointKey | null = null;
     let wheelHit: number | null = null;
     if (wheelCal) {
       const pts = snapshot.editor.wheelCalPoints!;
       for (let i = pts.length - 1; i >= 0; i--) {
-        const pt = pts[i];
-        if (Math.hypot(pt.x * runtime.view.zoom + runtime.view.x - point.x, pt.y * runtime.view.zoom + runtime.view.y - point.y) <= 8) {
+        const pt = displayedPoint(pts[i], rect);
+        if (pt && Math.hypot(pt.x * runtime.view.zoom + runtime.view.x - point.x, pt.y * runtime.view.zoom + runtime.view.y - point.y) <= 8) {
           wheelHit = i; break;
         }
       }
       if (wheelHit !== null) commands.selectWheelCalPoint(wheelHit);
     } else if (!locked && !runtime.spaceDown) {
       for (const key of HIT_ORDER) {
-        const marker = snapshot.editor.points[key];
+        const rawMarker = snapshot.editor.points[key];
+        const marker = rawMarker ? displayedPoint(rawMarker, rect) : null;
         if (marker && Math.hypot(marker.x * runtime.view.zoom + runtime.view.x - point.x, marker.y * runtime.view.zoom + runtime.view.y - point.y) <= 8) {
           hit = key; break;
         }
@@ -63,7 +73,7 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
       if (hit) commands.selectPoint(hit);
     }
     candidate = {
-      pointerId: event.pointerId, start: point, image: imagePosition(point),
+      pointerId: event.pointerId, start: point, image: rawImagePosition(point, rect),
       hit: locked || runtime.spaceDown ? null : hit,
       wheelHit: locked || runtime.spaceDown ? null : wheelHit,
       viewX: runtime.view.x, viewY: runtime.view.y, spacePan: runtime.spaceDown,
@@ -89,11 +99,13 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
           x: pending.start.x, y: pending.start.y, startX: pending.viewX, startY: pending.viewY,
         };
       }
-      if (runtime.drag?.mode === "wheelPoint" && runtime.drag.wheelIdx != null)
-        commands.moveWheelCalPoint(runtime.drag.wheelIdx, imagePosition(point));
-      else if (runtime.drag?.mode === "marker" && runtime.drag.key)
-        commands.movePoint(runtime.drag.key, imagePosition(point));
-      else if (runtime.drag?.mode === "pan") {
+      if (runtime.drag?.mode === "wheelPoint" && runtime.drag.wheelIdx != null) {
+        const raw = rawImagePosition(point, activeRectify(store.getSnapshot(), runtime.img));
+        if (raw) commands.moveWheelCalPoint(runtime.drag.wheelIdx, raw);
+      } else if (runtime.drag?.mode === "marker" && runtime.drag.key) {
+        const raw = rawImagePosition(point, activeRectify(store.getSnapshot(), runtime.img));
+        if (raw) commands.movePoint(runtime.drag.key, raw);
+      } else if (runtime.drag?.mode === "pan") {
         runtime.view.x = pending.viewX + point.x - pending.start.x;
         runtime.view.y = pending.viewY + point.y - pending.start.y;
       }
@@ -108,7 +120,7 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     runtime.drag = null;
     if (dragMode === "marker") commands.endPointDrag();
     const snapshot = store.getSnapshot();
-    if (!cancelled && !dragged && !pending.spacePan && !snapshot.compare.active && !snapshot.editor.chartScene && runtime.img) {
+    if (!cancelled && !dragged && !pending.spacePan && !snapshot.compare.active && !snapshot.editor.chartScene && runtime.img && pending.image) {
       if (snapshot.editor.wheelCalPoints !== null) {
         if (pending.wheelHit === null) commands.addWheelCalPoint(pending.image);
       } else {
@@ -134,7 +146,8 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     const snapshot = store.getSnapshot();
     if (snapshot.compare.active || snapshot.editor.chartScene || !runtime.img) return;
     const point = position(event);
-    openMenu(point, imagePosition(point));
+    const raw = rawImagePosition(point, activeRectify(snapshot, runtime.img));
+    if (raw) openMenu(point, raw);
   });
   on(window, "keydown", (event) => {
     if (event.defaultPrevented) return;

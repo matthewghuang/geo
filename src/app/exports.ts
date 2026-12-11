@@ -2,6 +2,7 @@ import type { AppStore } from "./store";
 import { safeName } from "../domain/scenes";
 import { drawScene } from "../canvas/scene-renderer";
 import { paintCompare } from "../canvas/compare-renderer";
+import { activeRectify } from "../canvas/rectify";
 import { encodeBundle, BUNDLE_MIME, type BundlePhoto } from "../persistence/bundle";
 import { bitmapSize } from "./runtime";
 interface ExportResources { active: boolean; downloads: Map<string, ReturnType<typeof setTimeout>> }
@@ -57,8 +58,9 @@ export function createExportCommands(store: AppStore) {
         canvas.height = Math.max(1, Math.round(height * runtime.dpr));
       } else {
         const image = runtime.img!;
-        const iw = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
-        const ih = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
+        const rect = activeRectify(snapshot, image);
+        const iw = rect ? rect.width : (image instanceof HTMLImageElement ? image.naturalWidth : image.width);
+        const ih = rect ? rect.height : (image instanceof HTMLImageElement ? image.naturalHeight : image.height);
         if (!(iw > 0 && ih > 0)) throw new Error("Photo has no size");
         scale = Math.min(1, Math.sqrt(3e7 / (iw * ih)));
         width = Math.max(1, Math.round(iw * scale)); height = Math.max(1, Math.round(ih * scale));
@@ -71,7 +73,7 @@ export function createExportCommands(store: AppStore) {
         paintCompare(context, width, height, store);
       } else {
         context.fillStyle = "#23262a"; context.fillRect(0, 0, width, height);
-        drawScene(context, { tx: 0, ty: 0, zoom: scale, w: width, h: height, image: runtime.img!, legend: true, loupe: false, L: Math.max(1, height / 900) }, store);
+        drawScene(context, { tx: 0, ty: 0, zoom: scale, w: width, h: height, image: runtime.img!, legend: true, loupe: false, L: Math.max(1, height / 900), forExport: true }, store);
       }
       canvas.toBlob((blob) => {
         if (!owned.active) return;

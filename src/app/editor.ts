@@ -7,7 +7,9 @@ import { importScene, stripExt } from "../domain/scenes";
 import { decodeBundle, type Bundle } from "../persistence/bundle";
 import { newTab } from "../persistence/tabs";
 import { bitmapSize } from "./runtime";
-import { applyPhotoScene, loadPhotoFile, rotateScene, levelScene, resetRotation } from "../canvas/images";
+import { applyPhotoScene, fitView, loadPhotoFile, rotateScene, levelScene, resetRotation } from "../canvas/images";
+import { activeRectify } from "../canvas/rectify";
+import { rawToRectified, rectifiedToRaw } from "../domain/rectify";
 const MAX_POINT_HISTORY = 100;
 export function clonePoints(points: Points): Points {
   const copy = emptyPoints();
@@ -134,8 +136,14 @@ export function createEditorCommands(store: AppStore) {
     nudgeSelected(dx: number, dy: number) {
       const s = store.getSnapshot(), key = s.editor.selected, point = key && s.editor.points[key];
       if (!editable() || !key || !point || (dx === 0 && dy === 0)) return;
+      const rect = activeRectify(s, store.runtime.img);
+      const shifted = rect ? (() => {
+        const rp = rawToRectified(point, rect);
+        return rp ? rectifiedToRaw({ x: rp.x + dx, y: rp.y + dy }, rect) : null;
+      })() : null;
+      const nextPt = shifted ?? { x: point.x + dx, y: point.y + dy };
       const entry = snapshotPoints(s);
-      store.update((d) => { recordHistory(d, entry); writePoint(d, key, { x: point.x + dx, y: point.y + dy }); d.warning = ""; }, true);
+      store.update((d) => { recordHistory(d, entry); writePoint(d, key, nextPt); d.warning = ""; }, true);
     },
     deleteSelected() {
       const s = store.getSnapshot(), key = s.editor.selected;
@@ -282,12 +290,18 @@ export function createEditorCommands(store: AppStore) {
     },
     nudgeWheelCalPoint(dx: number, dy: number) {
       if (!editable() || (dx === 0 && dy === 0)) return;
+      const snap = store.getSnapshot();
+      const rect = activeRectify(snap, store.runtime.img);
       store.update((s) => {
         const pts = s.editor.wheelCalPoints, idx = s.editor.wheelCalSelected;
         if (!pts || idx == null || idx < 0 || idx >= pts.length) return;
         const cur = pts[idx];
+        const shifted = rect ? (() => {
+          const rp = rawToRectified(cur, rect);
+          return rp ? rectifiedToRaw({ x: rp.x + dx, y: rp.y + dy }, rect) : null;
+        })() : null;
         const next = pts.slice();
-        next[idx] = { x: cur.x + dx, y: cur.y + dy };
+        next[idx] = shifted ?? { x: cur.x + dx, y: cur.y + dy };
         s.editor.wheelCalPoints = next;
       });
     },
@@ -340,6 +354,11 @@ export function createEditorCommands(store: AppStore) {
     },
     setParallaxGrid(on: boolean) {
       store.update((s) => { s.editor.parallaxGrid = on; });
+    },
+    setFlattenImage(on: boolean) {
+      if (!editable()) return;
+      store.update((s) => { s.editor.flattenImage = on; }, true);
+      fitView(store);
     },
     loadPhoto(file: File) { loadPhotoFile(store, file); },
     rotateScene(deg: number) { rotateScene(store, deg); },

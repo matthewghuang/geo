@@ -24,7 +24,7 @@ export interface EditorState {
   wheelGHeightMm: number | null; wheelGHeightRaw: string;
   wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null; wheelCalTarget: WheelTarget | null; wheelCalSelected: number | null;
   imageSize: { width: number; height: number } | null; focalLength35mm: number | null;
-  parallaxGrid: boolean; rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
+  parallaxGrid: boolean; flattenImage: boolean; rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
 }
 export interface MeasurementCache {
   cal: ReturnType<typeof sceneCalibration>; error: string; result: ReturnType<typeof currentResults>;
@@ -81,7 +81,7 @@ export interface AppCommands {
   moveWheelCalPoint(index: number, point: Point): void; nudgeWheelCalPoint(dx: number, dy: number): void;
   deleteWheelCalPoint(index?: number): void; clearWheelCalPoints(): void;
   undoWheelCalPoint(): void; finishWheelCalibration(): void;
-  setParallaxGrid(on: boolean): void;
+  setParallaxGrid(on: boolean): void; setFlattenImage(on: boolean): void;
   loadPhoto(file: File): void;
   rotateScene(deg: number): void; levelScene(): void; resetRotation(): void; importJSON(file: File | string): void;
   importBundle(file: File): Promise<void>;
@@ -114,6 +114,7 @@ export function calibrationInput(editor: EditorState) {
       wheelBsdMm: editor.wheelBsdMm, wheelGHeightMm: editor.wheelGHeightMm,
       ...(editor.focalLength35mm != null ? { focalLength35mm: editor.focalLength35mm } : {}),
       wheelCircle: editor.wheelCircle, frontWheelCircle: editor.frontWheelCircle,
+      ...(editor.flattenImage ? { flattenImage: true } : {}),
     },
   };
 }
@@ -164,7 +165,7 @@ function initialState(): AppSnapshot {
     diagonalMm: null, diagonalRaw: "",
     wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelGHeightMm: WHEEL_G_HEIGHT_MM, wheelGHeightRaw: String(WHEEL_G_HEIGHT_MM),
     wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, wheelCalSelected: null,
-    imageSize: null, focalLength35mm: null, parallaxGrid: false, rotationDeg: 0, photoName: "", chartScene: null,
+    imageSize: null, focalLength35mm: null, parallaxGrid: false, flattenImage: false, rotationDeg: 0, photoName: "", chartScene: null,
   };
   return {
     measurements: measurements(editor, 76), tabs: [], activeId: null, editor, protractor: { on: false, theta: 76 },

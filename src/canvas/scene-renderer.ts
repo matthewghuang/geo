@@ -4,12 +4,14 @@ import type { AppStore, AppSnapshot } from "../app/store";
 import * as Geom from "../domain/geometry";
 import { BB_SPINDLE_OFFSET_MM, estimatedAxlePoint, fitWheelCircle, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM, wheelOuterDiameterMm } from "../domain/measurements";
 import { publishGhost } from "../app/browser-hooks";
+import { rawToRectified, worldToRectified, type RectifyTransform } from "../domain/rectify";
+import { activeRectify, getRectifiedImage } from "./rectify";
 import { circle, fan, fmt1, fmtTheta, FONT, Label, line, paintLabels, shape, stroke } from "./draw";
 export type { Label } from "./draw";
 export interface DrawOptions {
   tx: number; ty: number; zoom: number; w: number; h: number;
   image: HTMLImageElement | HTMLCanvasElement;
-  legend: boolean; loupe: boolean; L: number;
+  legend: boolean; loupe: boolean; L: number; forExport?: boolean;
 }
 const KEYS: PointKey[] = [...POINT_KEYS];
 const COLORS: Record<PointKey, string> = {
@@ -32,24 +34,33 @@ const GHOST_PROFILE = [
   [250, 6], [230, 5], [180, 2.5], [140, 1], [80, 0], [40, 0],
 ];
 const LOUPE_PX = 120, LOUPE_ZOOM = 4;
+const mapPt = (pt: Point, rect: RectifyTransform | null): Point => (rect ? rawToRectified(pt, rect) ?? pt : pt);
 export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: AppStore): void {
   const s = store.getSnapshot(), labels: Label[] = [], cal = s.measurements.cal, pts = s.editor.points;
+  const rect = activeRectify(s, o.image);
+  const warped = rect ? getRectifiedImage(store.runtime, o.image, rect, !!o.forExport) : null;
+  const activeRect = warped ? rect : null;
   ctx.save();
-  ctx.translate(o.tx, o.ty); ctx.scale(o.zoom, o.zoom); ctx.drawImage(o.image, 0, 0);
+  ctx.translate(o.tx, o.ty); ctx.scale(o.zoom, o.zoom);
+  if (activeRect && warped) {
+    ctx.drawImage(warped, 0, 0, warped.width, warped.height, 0, 0, activeRect.width, activeRect.height);
+  } else {
+    ctx.drawImage(o.image, 0, 0);
+  }
   publishGhost(store, null);
-  if (s.editor.parallaxGrid && cal && (cal.homography || cal.parallax)) drawParallaxGrid(ctx, o, cal, labels);
-  if (cal && pts.bb) drawBBVertical(ctx, o, cal, s, labels);
-  drawFrameGuides(ctx, o, cal, s, labels);
-  if (s.protractor.on && cal && pts.bb) drawProtractor(ctx, o, cal, s, labels);
-  if (s.protractor.on && cal && pts.bb && pts.saddle && pts.tip) drawGhostSaddle(ctx, o, cal, s, labels, store);
-  drawWheelCircle(ctx, o, s, cal, labels);
-  drawMarkers(ctx, o, labels, s);
+  if (s.editor.parallaxGrid && cal && (cal.homography || cal.parallax)) drawParallaxGrid(ctx, o, cal, labels, activeRect);
+  if (cal && pts.bb) drawBBVertical(ctx, o, cal, s, labels, activeRect);
+  drawFrameGuides(ctx, o, cal, s, labels, activeRect);
+  if (s.protractor.on && cal && pts.bb) drawProtractor(ctx, o, cal, s, labels, activeRect);
+  if (s.protractor.on && cal && pts.bb && pts.saddle && pts.tip) drawGhostSaddle(ctx, o, cal, s, labels, store, activeRect);
+  drawWheelCircle(ctx, o, s, cal, labels, o.zoom, activeRect);
+  drawMarkers(ctx, o, labels, s, o.zoom, activeRect);
   ctx.restore();
   paintLabels(ctx, labels, o.tx, o.ty, o.zoom, o.L, "rgba(0,0,0,0.75)");
   if (o.legend) drawLegend(ctx, o, s);
-  if (o.loupe) drawLoupe(ctx, o, s, store);
+  if (o.loupe) drawLoupe(ctx, o, s, store, activeRect, warped);
 }
-function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[]) {
+function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
   const bb = s.editor.points.bb!, ppm = cal.pxPerMm;
   const bb0 = Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM);
   const top = Math.max(60, (s.measurements.result?.q.height ?? 0) + 60, (s.measurements.tip?.height ?? 0) + 60);
@@ -57,33 +68,39 @@ function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cali
   if (cal.homography || cal.parallax) {
     const bbW = Geom.unprojectPoint(bb, cal, BB_SPINDLE_OFFSET_MM);
     if (bbW) {
-      a = Geom.worldToImage(bbW.x, bbW.y - 350, cal, 0);
-      b = Geom.worldToImage(bbW.x, bbW.y + top, cal, 0);
+      a = rect ? worldToRectified(bbW.x, bbW.y - 350, rect) : Geom.worldToImage(bbW.x, bbW.y - 350, cal, 0);
+      b = rect ? worldToRectified(bbW.x, bbW.y + top, rect) : Geom.worldToImage(bbW.x, bbW.y + top, cal, 0);
     }
   }
-  a ??= { x: bb0.x - cal.up.x * 350 * ppm, y: bb0.y - cal.up.y * 350 * ppm };
-  b ??= { x: bb0.x + cal.up.x * top * ppm, y: bb0.y + cal.up.y * top * ppm };
+  a ??= mapPt({ x: bb0.x - cal.up.x * 350 * ppm, y: bb0.y - cal.up.y * 350 * ppm }, rect);
+  b ??= mapPt({ x: bb0.x + cal.up.x * top * ppm, y: bb0.y + cal.up.y * top * ppm }, rect);
   line(ctx, a, b, { color: BBV_COLOR, width: (1.2 * o.L) / o.zoom, dash: [(6 * o.L) / o.zoom, (5 * o.L) / o.zoom] });
   if (cal.homography && Geom.len(Geom.sub(bb, bb0)) >= 2) {
-    line(ctx, bb, bb0, { color: BBV_COLOR, width: (1.2 * o.L) / o.zoom, dash: [(3 * o.L) / o.zoom, (3 * o.L) / o.zoom] });
-    circle(ctx, bb0, (2.5 * o.L) / o.zoom, { fill: BBV_COLOR });
+    const bbD = mapPt(bb, rect), bb0D = mapPt(bb0, rect);
+    line(ctx, bbD, bb0D, { color: BBV_COLOR, width: (1.2 * o.L) / o.zoom, dash: [(3 * o.L) / o.zoom, (3 * o.L) / o.zoom] });
+    circle(ctx, bb0D, (2.5 * o.L) / o.zoom, { fill: BBV_COLOR });
   }
   labels.push({ x: b.x, y: b.y, text: "BB vertical", color: "#cfe1f0", outline: "#274055", size: 10, dx: 6, dy: 10 });
 }
-function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[]) {
+function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
   const bb = s.editor.points.bb!, L = o.L, z = o.zoom;
   const bb0 = Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM);
+  const bb0D = mapPt(bb0, rect);
   const Rmm = s.measurements.result?.d ?? null;
   const rayMm = Math.max(s.editor.wheelbaseMm * 0.55, Rmm ? Rmm * 1.1 : 0);
-  const at = (a: number, r: number) => Geom.pointAtAngle(bb, cal, a, r, BB_SPINDLE_OFFSET_MM);
-  fan(ctx, labels, bb0, at, {
+  const at = (a: number, r: number) => mapPt(Geom.pointAtAngle(bb, cal, a, r, BB_SPINDLE_OFFSET_MM), rect);
+  fan(ctx, labels, bb0D, at, {
     from: 60, to: 90, rayR: rayMm, rayW: (1 * L) / z, extW: (1.2 * L) / z, labelR: rayMm * 1.17,
   });
   if (Rmm == null) return;
   const e = s.measurements.result!.e;
-  line(ctx, bb0, at(e, rayMm * 1.1), { color: "#cf7018", width: (2.5 * L) / z });
-  labels.push({ ...s.editor.points.saddle!, text: "eSTA " + e.toFixed(1) + "\u00b0", color: "#ffd9a8", outline: "#5b3608", dx: 10, dy: -10 });
-  if (cal.homography || cal.parallax) {
+  line(ctx, bb0D, at(e, rayMm * 1.1), { color: "#cf7018", width: (2.5 * L) / z });
+  labels.push({ ...mapPt(s.editor.points.saddle!, rect), text: "eSTA " + e.toFixed(1) + "\u00b0", color: "#ffd9a8", outline: "#5b3608", dx: 10, dy: -10 });
+  if (rect) {
+    circle(ctx, bb0D, Rmm * rect.scale, {
+      stroke: "rgba(207,112,24,0.85)", width: (1.5 * L) / z, dash: [(6 * L) / z, (5 * L) / z],
+    });
+  } else if (cal.homography || cal.parallax) {
     ctx.save();
     ctx.strokeStyle = "rgba(207,112,24,0.85)";
     ctx.lineWidth = (1.5 * L) / z;
@@ -98,7 +115,7 @@ function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cali
     ctx.stroke();
     ctx.restore();
   } else {
-    circle(ctx, bb0, Rmm * cal.pxPerMm, {
+    circle(ctx, bb0D, Rmm * cal.pxPerMm, {
       stroke: "rgba(207,112,24,0.85)", width: (1.5 * L) / z, dash: [(6 * L) / z, (5 * L) / z],
     });
   }
@@ -107,11 +124,11 @@ function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cali
     labels.push({ ...at(preset, Rmm * 1.055), text: String(preset), color: "#eef0f1", outline: "#2b3238", size: 10 });
   }
   const theta = s.protractor.theta, preview = at(theta, Rmm);
-  line(ctx, bb0, preview, { color: "rgba(224,123,0,0.95)", width: (1.6 * L) / z, dash: [(4 * L) / z, (4 * L) / z] });
+  line(ctx, bb0D, preview, { color: "rgba(224,123,0,0.95)", width: (1.6 * L) / z, dash: [(4 * L) / z, (4 * L) / z] });
   circle(ctx, preview, (5 * L) / z, { fill: "#e07b00" });
   labels.push({ ...at(theta, Rmm * 1.05), text: fmtTheta(theta) + "\u00b0", color: "#ffd08a", outline: "#5b3608" });
 }
-function drawGhostSaddle(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], store: AppStore) {
+function drawGhostSaddle(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], store: AppStore, rect: RectifyTransform | null) {
   const g = s.measurements.ghost;
   if (!g) return;
   const L = o.L, z = o.zoom, ppm = cal.pxPerMm;
@@ -125,9 +142,10 @@ function drawGhostSaddle(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
         const axW = { x: dx / alenW, y: dy / alenW };
         let perpW = { x: -axW.y, y: axW.x };
         if (perpW.y < 0) perpW = { x: -perpW.x, y: -perpW.y };
-        const mapped = GHOST_PROFILE.map(([t, d]) =>
-          Geom.worldToImage(wTip.x + axW.x * t + perpW.x * d, wTip.y + axW.y * t + perpW.y * d, cal, 0),
-        );
+        const mapped = GHOST_PROFILE.map(([t, d]) => {
+          const wx = wTip.x + axW.x * t + perpW.x * d, wy = wTip.y + axW.y * t + perpW.y * d;
+          return rect ? worldToRectified(wx, wy, rect) : Geom.worldToImage(wx, wy, cal, 0);
+        });
         if (mapped.every((pt): pt is Point => pt !== null)) points = mapped;
       }
     }
@@ -137,26 +155,28 @@ function drawGhostSaddle(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
     if (!(alen > 0)) return;
     const ax = { x: axis.x / alen, y: axis.y / alen }, perp = { x: -ax.y, y: ax.x };
     if (perp.x * cal.up.x + perp.y * cal.up.y < 0) { perp.x = -perp.x; perp.y = -perp.y; }
-    points = GHOST_PROFILE.map(([t, d]) => ({
+    points = GHOST_PROFILE.map(([t, d]) => mapPt({
       x: g.gtip.x + ax.x * t * ppm + perp.x * d * ppm,
       y: g.gtip.y + ax.y * t * ppm + perp.y * d * ppm,
-    }));
+    }, rect));
   }
+  const gtipD = mapPt(g.gtip, rect), g80D = mapPt(g.g80, rect);
   shape(ctx, points, { fill: GHOST_FILL, color: GHOST_COLOR, width: (1.5 * L) / z, dash: [(6 * L) / z, (5 * L) / z] });
-  circle(ctx, g.gtip, (3.5 * L) / z, { fill: GHOST_COLOR });
-  circle(ctx, g.g80, (6.5 * L) / z, { stroke: GHOST_COLOR, width: (1.5 * L) / z });
-  labels.push({ ...g.gtip, text: "tip @ " + fmtTheta(g.theta) + "\u00b0", color: "#ecd9fb", outline: "#452065", dx: 10, dy: -16 });
-  labels.push({ ...g.g80, text: "80 mm @ " + fmtTheta(g.theta) + "\u00b0", color: "#ecd9fb", outline: "#452065", dx: 9, dy: 14 });
-  publishGhost(store, { tip: { x: g.gtip.x, y: g.gtip.y }, point80: { x: g.g80.x, y: g.g80.y }, theta: g.theta });
+  circle(ctx, gtipD, (3.5 * L) / z, { fill: GHOST_COLOR });
+  circle(ctx, g80D, (6.5 * L) / z, { stroke: GHOST_COLOR, width: (1.5 * L) / z });
+  labels.push({ ...gtipD, text: "tip @ " + fmtTheta(g.theta) + "\u00b0", color: "#ecd9fb", outline: "#452065", dx: 10, dy: -16 });
+  labels.push({ ...g80D, text: "80 mm @ " + fmtTheta(g.theta) + "\u00b0", color: "#ecd9fb", outline: "#452065", dx: 9, dy: 14 });
+  publishGhost(store, { tip: { x: gtipD.x, y: gtipD.y }, point80: { x: g80D.x, y: g80D.y }, theta: g.theta });
 }
-function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration | null, s: AppSnapshot, labels: Label[]) {
+function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration | null, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
   if (!cal) return;
   const p = s.editor.points;
   const bb0 = p.bb ? Geom.centerplanePoint(p.bb, cal, BB_SPINDLE_OFFSET_MM) : null;
   const guide = (a: Point | null, b: Point | null, color: string, label: string) => {
     if (!a || !b) return;
-    line(ctx, a, b, { color, width: 1.5 / o.zoom, dash: [6 / o.zoom, 4 / o.zoom] });
-    labels.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, text: label, color });
+    const aD = mapPt(a, rect), bD = mapPt(b, rect);
+    line(ctx, aD, bD, { color, width: 1.5 / o.zoom, dash: [6 / o.zoom, 4 / o.zoom] });
+    labels.push({ x: (aD.x + bD.x) / 2, y: (aD.y + bD.y) / 2, text: label, color });
   };
   guide(p.headtube, p.headbottom, "#0f766e", "Head axis");
   guide(bb0, p.seattop, "#65a30d", "Seat axis");
@@ -170,7 +190,9 @@ function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
     const headQ = Geom.project(top, bb, cal, 0, BB_SPINDLE_OFFSET_MM);
     if (bbW && Math.abs(seatQ.height) > 1e-8) {
       const ix = bbW.x + (seatQ.h * headQ.height) / seatQ.height;
-      if (Number.isFinite(ix)) end = Geom.worldToImage(ix, bbW.y + headQ.height, cal, 0);
+      if (Number.isFinite(ix)) {
+        end = rect ? worldToRectified(ix, bbW.y + headQ.height, rect) : Geom.worldToImage(ix, bbW.y + headQ.height, cal, 0);
+      }
     }
   }
   if (!end) {
@@ -182,10 +204,11 @@ function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
     const hit = { x: bb.x + k * (seat.x - bb.x), y: bb.y + k * (seat.y - bb.y) };
     const delta = (hit.x - top.x) * cal.forward.x + (hit.y - top.y) * cal.forward.y;
     if (!Number.isFinite(delta)) return;
-    end = { x: top.x + cal.forward.x * delta, y: top.y + cal.forward.y * delta };
+    end = mapPt({ x: top.x + cal.forward.x * delta, y: top.y + cal.forward.y * delta }, rect);
   }
-  line(ctx, top, end, { color: "#84cc16", width: 1.5 / o.zoom, dash: [3 / o.zoom, 4 / o.zoom] });
-  labels.push({ x: (top.x + end.x) / 2, y: (top.y + end.y) / 2, text: "Effective TT", color: "#84cc16" });
+  const topD = mapPt(top, rect);
+  line(ctx, topD, end, { color: "#84cc16", width: 1.5 / o.zoom, dash: [3 / o.zoom, 4 / o.zoom] });
+  labels.push({ x: (topD.x + end.x) / 2, y: (topD.y + end.y) / 2, text: "Effective TT", color: "#84cc16" });
 }
 function drawOneWheel(
   ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null,
@@ -200,22 +223,25 @@ function drawOneWheel(
   diamMm: number | null,
   selectedIdx: number | null = null,
   z = o.zoom,
+  rect: RectifyTransform | null = null,
 ) {
   if (!wc && !rimPts?.length) return;
   const L = o.L, arm = (8 * L) / z;
   if (wc) {
     const { center, radiusPx } = wc;
     const estAxle = !active ? estimatedAxlePoint(prefix === "Front" ? "front" : "rear", wc, cal) : center;
+    const estAxleD = mapPt(estAxle, rect);
+    const centerD = mapPt(center, rect);
     // Estimated visible axle position circle + crosshair (accounts for hub offset when 2D homography is active)
-    circle(ctx, estAxle, (12 * L) / z, {
+    circle(ctx, estAxleD, (12 * L) / z, {
       fill: `rgba(${fillRgb}, 0.14)`,
       stroke: color,
       width: (1.5 * L) / z,
       dash: [(3 * L) / z, (3 * L) / z],
     });
-    line(ctx, { x: estAxle.x - arm, y: estAxle.y }, { x: estAxle.x + arm, y: estAxle.y }, { color, width: (1.5 * L) / z });
-    line(ctx, { x: estAxle.x, y: estAxle.y - arm }, { x: estAxle.x, y: estAxle.y + arm }, { color, width: (1.5 * L) / z });
-    circle(ctx, estAxle, (2.5 * L) / z, { fill: color });
+    line(ctx, { x: estAxleD.x - arm, y: estAxleD.y }, { x: estAxleD.x + arm, y: estAxleD.y }, { color, width: (1.5 * L) / z });
+    line(ctx, { x: estAxleD.x, y: estAxleD.y - arm }, { x: estAxleD.x, y: estAxleD.y + arm }, { color, width: (1.5 * L) / z });
+    circle(ctx, estAxleD, (2.5 * L) / z, { fill: color });
     if (!active && axleMarker) {
       const offsetPx = Geom.len(Geom.sub(axleMarker, estAxle));
       if (offsetPx >= 2) {
@@ -223,9 +249,10 @@ function drawOneWheel(
         const offsetMm = cal ? Geom.distanceMm(axleMarker, estAxle, cal, hubZ, hubZ) : null;
         const warn = offsetMm != null ? offsetMm > 5 : offsetPx > 8;
         const lineColor = warn ? "#f59e0b" : color;
-        line(ctx, axleMarker, estAxle, { color: lineColor, width: (1.5 * L) / z, dash: [(4 * L) / z, (3 * L) / z] });
+        const axleD = mapPt(axleMarker, rect);
+        line(ctx, axleD, estAxleD, { color: lineColor, width: (1.5 * L) / z, dash: [(4 * L) / z, (3 * L) / z] });
         const deltaText = offsetMm != null ? `Δ ${fmt1(offsetMm)} mm` : `Δ ${fmt1(offsetPx)} px`;
-        labels?.push({ x: (axleMarker.x + estAxle.x) / 2, y: (axleMarker.y + estAxle.y) / 2, text: deltaText, color: lineColor, dx: 0, dy: -8, size: 10 });
+        labels?.push({ x: (axleD.x + estAxleD.x) / 2, y: (axleD.y + estAxleD.y) / 2, text: deltaText, color: lineColor, dx: 0, dy: -8, size: 10 });
       }
     }
     if (radiusPx > 0) {
@@ -233,16 +260,49 @@ function drawOneWheel(
       const width = (active ? 2 : 1.5) * L / z;
       const dash = active ? undefined : [(6 * L) / z, (4 * L) / z];
       let drewProjected = false;
+      let labelCenter = centerD;
+      let labelR = radiusPx;
       if (!active && cal?.homography && diamMm && diamMm > 0) {
         const cxW = prefix === "Front" ? cal.homography.W : 0;
         const rMm = diamMm / 2;
+        if (rect) {
+          const rc = worldToRectified(cxW, 0, rect);
+          const rr = rMm * rect.scale;
+          circle(ctx, rc, rr, { fill, stroke: color, width, dash });
+          labelCenter = rc;
+          labelR = rr;
+          drewProjected = true;
+        } else {
+          const poly: Point[] = [];
+          let allOk = true;
+          for (let i = 0; i < 72; i++) {
+            const a = (i / 72) * Math.PI * 2;
+            const pt = Geom.worldToImage(cxW + rMm * Math.cos(a), rMm * Math.sin(a), cal, 0);
+            if (!pt) { allOk = false; break; }
+            poly.push(pt);
+          }
+          if (allOk && poly.length === 72) {
+            shape(ctx, poly, { fill, color, width, dash });
+            drewProjected = true;
+          }
+        }
+      }
+      if (!drewProjected && rect) {
         const poly: Point[] = [];
         let allOk = true;
+        const el = wc.ellipse;
+        const ca = el ? Math.cos(el.angleRad) : 1, sa = el ? Math.sin(el.angleRad) : 0;
         for (let i = 0; i < 72; i++) {
           const a = (i / 72) * Math.PI * 2;
-          const pt = Geom.worldToImage(cxW + rMm * Math.cos(a), rMm * Math.sin(a), cal, 0);
-          if (!pt) { allOk = false; break; }
-          poly.push(pt);
+          const rawPt = el
+            ? {
+                x: center.x + el.rx * Math.cos(a) * ca - el.ry * Math.sin(a) * sa,
+                y: center.y + el.rx * Math.cos(a) * sa + el.ry * Math.sin(a) * ca,
+              }
+            : { x: center.x + radiusPx * Math.cos(a), y: center.y + radiusPx * Math.sin(a) };
+          const mapped = rawToRectified(rawPt, rect);
+          if (!mapped) { allOk = false; break; }
+          poly.push(mapped);
         }
         if (allOk && poly.length === 72) {
           shape(ctx, poly, { fill, color, width, dash });
@@ -260,24 +320,28 @@ function drawOneWheel(
         drewProjected = true;
       }
       if (!drewProjected) {
-        circle(ctx, center, radiusPx, { fill, stroke: color, width, dash });
+        circle(ctx, centerD, radiusPx, { fill, stroke: color, width, dash });
       }
       const ovalText = !cal?.homography && wc.ovalizationPct != null ? ` · oval ${fmt1(wc.ovalizationPct)}%` : "";
       const labelText = `${prefix} Ø ${fmt1(radiusPx * 2)} px` + (diamMm ? ` (${diamMm} mm)` : "") + ovalText;
-      labels?.push({ x: center.x, y: center.y - radiusPx, text: labelText, color, dx: 0, dy: -10 });
+      labels?.push({ x: labelCenter.x, y: labelCenter.y - labelR, text: labelText, color, dx: 0, dy: -10 });
     }
   }
   if (rimPts?.length) {
     rimPts.forEach((pt, i) => {
-      circle(ctx, pt, (3.5 * L) / z, { fill: active ? color : `rgba(${fillRgb}, 0.7)`, stroke: "#ffffff", width: (1 * L) / z });
+      const ptD = mapPt(pt, rect);
+      circle(ctx, ptD, (3.5 * L) / z, { fill: active ? color : `rgba(${fillRgb}, 0.7)`, stroke: "#ffffff", width: (1 * L) / z });
       if (active && selectedIdx === i) {
-        circle(ctx, pt, (8 * L) / z, { stroke: color, width: (1.2 * L) / z, dash: [(3 * L) / z, (3 * L) / z] });
+        circle(ctx, ptD, (8 * L) / z, { stroke: color, width: (1.2 * L) / z, dash: [(3 * L) / z, (3 * L) / z] });
       }
-      if (active) labels?.push({ x: pt.x, y: pt.y, text: String(i + 1), color, dx: 7, dy: -7, size: 10 });
+      if (active) labels?.push({ x: ptD.x, y: ptD.y, text: String(i + 1), color, dx: 7, dy: -7, size: 10 });
     });
   }
 }
-function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, cal: Calibration | null, labels: Label[] | null, z = o.zoom) {
+function drawWheelCircle(
+  ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, cal: Calibration | null,
+  labels: Label[] | null, z = o.zoom, rect: RectifyTransform | null = null,
+) {
   const activePts = s.editor.wheelCalPoints;
   const activeTarget = activePts !== null ? (s.editor.wheelCalTarget ?? "rear") : null;
   const diamMm = s.editor.wheelBsdMm && s.editor.wheelBsdMm > 0 && s.editor.wheelGHeightMm != null && s.editor.wheelGHeightMm >= 0
@@ -291,7 +355,7 @@ function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSn
     rearActive ? activePts : (showCommitted ? s.editor.wheelCircle?.points ?? null : null),
     s.editor.points.rear, cal,
     rearActive, "#2563eb", "37, 99, 235", "Rear", diamMm,
-    rearActive ? s.editor.wheelCalSelected : null, z,
+    rearActive ? s.editor.wheelCalSelected : null, z, rect,
   );
   drawOneWheel(
     ctx, o, labels,
@@ -299,29 +363,36 @@ function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSn
     frontActive ? activePts : (showCommitted ? s.editor.frontWheelCircle?.points ?? null : null),
     s.editor.points.front, cal,
     frontActive, "#0891b2", "8, 145, 178", "Front", diamMm,
-    frontActive ? s.editor.wheelCalSelected : null, z,
+    frontActive ? s.editor.wheelCalSelected : null, z, rect,
   );
 }
-function drawParallaxGrid(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, labels: Label[]) {
+function drawParallaxGrid(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, labels: Label[], rect: RectifyTransform | null) {
   const step = 100;
   const xMin = -300, xMax = 1400, yMin = -400, yMax = 900;
   const cols = (xMax - xMin) / step, rows = (yMax - yMin) / step;
-  const grid: (Point | null)[][] = [];
+  const rawGrid: (Point | null)[][] = [];
+  const drawGrid: (Point | null)[][] = [];
   for (let r = 0; r <= rows; r++) {
-    const row: (Point | null)[] = [];
+    const rawRow: (Point | null)[] = [];
+    const drawRow: (Point | null)[] = [];
     const Y = yMin + r * step;
     for (let c = 0; c <= cols; c++) {
-      row.push(Geom.worldToImage(xMin + c * step, Y, cal));
+      const X = xMin + c * step;
+      const raw = Geom.worldToImage(X, Y, cal);
+      rawRow.push(raw);
+      drawRow.push(rect ? worldToRectified(X, Y, rect) : raw);
     }
-    grid.push(row);
+    rawGrid.push(rawRow);
+    drawGrid.push(drawRow);
   }
   const lw = (0.9 * o.L) / o.zoom;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const p00 = grid[r][c], p10 = grid[r][c + 1], p11 = grid[r + 1][c + 1], p01 = grid[r + 1][c];
-      if (!p00 || !p10 || !p11 || !p01) continue;
-      const hx = (Math.hypot(p10.x - p00.x, p10.y - p00.y) + Math.hypot(p11.x - p01.x, p11.y - p01.y)) / 2;
-      const hy = (Math.hypot(p01.x - p00.x, p01.y - p00.y) + Math.hypot(p11.x - p10.x, p11.y - p10.y)) / 2;
+      const r00 = rawGrid[r][c], r10 = rawGrid[r][c + 1], r11 = rawGrid[r + 1][c + 1], r01 = rawGrid[r + 1][c];
+      const p00 = drawGrid[r][c], p10 = drawGrid[r][c + 1], p11 = drawGrid[r + 1][c + 1], p01 = drawGrid[r + 1][c];
+      if (!r00 || !r10 || !r11 || !r01 || !p00 || !p10 || !p11 || !p01) continue;
+      const hx = (Math.hypot(r10.x - r00.x, r10.y - r00.y) + Math.hypot(r11.x - r01.x, r11.y - r01.y)) / 2;
+      const hy = (Math.hypot(r01.x - r00.x, r01.y - r00.y) + Math.hypot(r11.x - r10.x, r11.y - r10.y)) / 2;
       const localPxPerMm = (hx + hy) / (2 * step);
       const devPct = ((localPxPerMm / cal.pxPerMm) - 1) * 100;
       const absDev = Math.abs(devPct);
@@ -349,11 +420,12 @@ function drawParallaxGrid(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Ca
     }
   }
 }
-function drawMarkers(ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null, s: AppSnapshot, z = o.zoom) {
+function drawMarkers(ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null, s: AppSnapshot, z = o.zoom, rect: RectifyTransform | null = null) {
   const L = o.L;
   for (const key of KEYS) {
-    const p = s.editor.points[key];
-    if (!p) continue;
+    const raw = s.editor.points[key];
+    if (!raw) continue;
+    const p = mapPt(raw, rect);
     const color = COLORS[key], arm = (7 * L) / z;
     line(ctx, { x: p.x - arm, y: p.y }, { x: p.x + arm, y: p.y }, { color, width: (1.5 * L) / z });
     line(ctx, { x: p.x, y: p.y - arm }, { x: p.x, y: p.y + arm }, { color, width: (1.5 * L) / z });
@@ -363,7 +435,10 @@ function drawMarkers(ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Labe
     labels?.push({ x: p.x, y: p.y, text: LBL2[key], color, dx: 9, dy: -8 });
   }
 }
-function drawLoupe(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, store: AppStore) {
+function drawLoupe(
+  ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, store: AppStore,
+  rect: RectifyTransform | null, warped: HTMLCanvasElement | null,
+) {
   const runtime = store.runtime;
   if (!runtime.img || !runtime.pointer.inside || runtime.spaceDown || s.compare.active || s.editor.chartScene) return;
   const L = o.L, size = LOUPE_PX * L, x0 = o.w - size - 10 * L, y0 = 10 * L;
@@ -376,9 +451,13 @@ function drawLoupe(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot
   ctx.fillStyle = "#1b1d1f"; ctx.fillRect(x0, y0, size, size);
   const lz = o.zoom * LOUPE_ZOOM;
   ctx.translate(cx, cy); ctx.scale(lz, lz); ctx.translate(-imgPt.x, -imgPt.y);
-  ctx.drawImage(runtime.img, 0, 0);
-  drawWheelCircle(ctx, o, s, s.measurements.cal, null, lz);
-  drawMarkers(ctx, o, null, s, lz);
+  if (rect && warped) {
+    ctx.drawImage(warped, 0, 0, warped.width, warped.height, 0, 0, rect.width, rect.height);
+  } else {
+    ctx.drawImage(runtime.img, 0, 0);
+  }
+  drawWheelCircle(ctx, o, s, s.measurements.cal, null, lz, rect);
+  drawMarkers(ctx, o, null, s, lz, rect);
   ctx.restore();
   ctx.save();
   const ca = 8 * L;

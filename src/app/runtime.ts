@@ -1,7 +1,11 @@
 import type { PointKey, Points, WheelCircle } from "../domain/types";
+import type { RectifyTransform } from "../domain/rectify";
 export type SceneBitmap = HTMLImageElement | HTMLCanvasElement;
 export interface PointHistoryEntry { points: Points; selected: PointKey | null }
-export interface OverlayPhoto { blob: Blob; cnv: HTMLCanvasElement; iw: number; ih: number; rotationDeg: number }
+export interface OverlayPhoto {
+  blob: Blob; cnv: HTMLCanvasElement; iw: number; ih: number; rotationDeg: number;
+  rect?: RectifyTransform | null; homographyKey?: string | null;
+}
 export interface AppRuntime {
   img: SceneBitmap | null; originalImg: SceneBitmap | null; originalBlob: Blob | null;
   restoringPhoto: boolean; levelSnap: { img: SceneBitmap; points: Points; rotationDeg: number; wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null } | null;
@@ -12,6 +16,7 @@ export interface AppRuntime {
   generation: number; started: boolean; disposed: boolean; overlays: Map<string, OverlayPhoto>;
   overlayBusy: boolean; logicalWidth: number; logicalHeight: number; dpr: number; photoSeq: number;
   decodeCleanups: Set<() => void>; timers: Set<ReturnType<typeof setTimeout>>;
+  rectified: { img: SceneBitmap; key: string; maxPixels: number; canvas: HTMLCanvasElement } | null;
 }
 export function createRuntime(): AppRuntime {
   return {
@@ -20,6 +25,7 @@ export function createRuntime(): AppRuntime {
     drag: null, spaceDown: false, pointDrag: null, redraw: () => {}, generation: 0, started: false, disposed: false,
     overlays: new Map(), overlayBusy: false, logicalWidth: 800, logicalHeight: 600, dpr: 1, photoSeq: 0,
     decodeCleanups: new Set(), timers: new Set(),
+    rectified: null,
   };
 }
 export function invalidateDecodes(runtime: AppRuntime): void {
