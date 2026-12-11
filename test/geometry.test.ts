@@ -1138,16 +1138,26 @@ ok('unprojectPoint returns null past the homography vanishing line and project a
   const frontFit = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const pts = photoPoints();
   pts.rear = proj(0, 0); pts.front = proj(1000, 0); pts.bb = proj(400, -70);
-  const calH = M.sceneCalibration({
+  const input: SceneCalibrationInput = {
     points: pts, imageSize: { width: 1200, height: 1000 },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
-  })!;
+  };
+  const calH = M.sceneCalibration(input)!;
   assert.ok(calH.homography);
   // Point far past the vanishing line (w < 0)
   const behind = { x: 600, y: -1e6 };
   assert.strictEqual(G.unprojectPoint(behind, calH, 0), null);
   const q = G.project(behind, pts.bb, calH, 0, M.BB_SPINDLE_OFFSET_MM);
   assert.ok(!Number.isFinite(q.height) && !Number.isFinite(q.setback));
+  pts.saddle = behind;
+  assert.equal(M.currentResults(input, calH), null);
+  const scene = buildScene({ ...input, photoName: 'beyond-horizon', rotationDeg: 0 });
+  const model = compareModel(
+    [{ id: 'b1', name: 'Bike', createdAt: 0, updatedAt: 0, scene, photo: null }],
+    { included: null, reference: null, overlay: false, opacity: 0.5, alignMode: 'axle' },
+  );
+  assert.equal(model.bikes[0].pts?.saddle, null);
+  assert.ok(Number.isFinite(model.PX));
 });
 
 ok('normalizePhotoScene does not coerce null/empty ovalizationPct or empty wheelGHeightMm to 0 and bounds focalLength35mm', () => {

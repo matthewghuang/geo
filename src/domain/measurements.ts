@@ -276,6 +276,7 @@ export function crossCheckData(scene: SceneCalibrationInput, preCal?: Calibratio
     const ref = scene.calibration.diagonalMm;
     if (ref != null && ref > 0) {
       const reads = Geom.distanceMm(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+      if (!Number.isFinite(reads)) return null;
       const delta = reads - ref;
       return { label: "diagonal", reads, ref, delta, pct: (delta / ref) * 100 };
     }
@@ -283,33 +284,30 @@ export function crossCheckData(scene: SceneCalibrationInput, preCal?: Calibratio
   const reads = (cal.homography || cal.parallax)
     ? Geom.distanceMm(p.front, p.rear, cal, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM)
     : axlePx * cal.mmPerPx;
-  return { label: "wheelbase", reads, ref: null };
+  return Number.isFinite(reads) ? { label: "wheelbase", reads, ref: null } : null;
 }
 
 export function currentResults(scene: SceneCalibrationInput, preCal?: Calibration | null): { e: number; d: number; q: Projection; roll: number; cal: Calibration } | null {
   const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.saddle) return null;
-  return {
-    e: Geom.eSTA(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM),
-    d: Geom.distanceMm(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM),
-    q: Geom.project(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM), roll: cal.rollDeg, cal,
-  };
+  const q = Geom.project(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const d = Math.hypot(q.h, q.v);
+  return Number.isFinite(d) ? { e: Math.atan2(q.height, q.setback) * DEG, d, q, roll: cal.rollDeg, cal } : null;
 }
 
 export function tipResults(scene: SceneCalibrationInput, preCal?: Calibration | null): (Projection & { dist: number }) | null {
   const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.tip) return null;
-  return {
-    ...Geom.project(p.tip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM),
-    dist: Geom.distanceMm(p.tip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM),
-  };
+  const q = Geom.project(p.tip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const dist = Math.hypot(q.h, q.v);
+  return Number.isFinite(dist) ? { ...q, dist } : null;
 }
 
 export function stackReachResults(scene: SceneCalibrationInput, key: "headtube" | "bar", preCal?: Calibration | null): { stack: number; reach: number } | null {
   const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p[key]) return null;
   const q = Geom.project(p[key], p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
-  return { stack: q.height, reach: -q.setback };
+  return Number.isFinite(q.height) && Number.isFinite(q.setback) ? { stack: q.height, reach: -q.setback } : null;
 }
 
 const EMPTY_GEOMETRY: PhotoGeometryResults = {
@@ -369,9 +367,10 @@ export function photoGeometryResults(scene: SceneCalibrationInput, preCal?: Cali
 export function ghostData(scene: SceneCalibrationInput, theta: number, preCal?: Calibration | null): GhostData | null {
   const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.saddle || !p.tip) return null;
-  const Rmm = Geom.distanceMm(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
   const now80 = Geom.project(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
   const nowTip = Geom.project(p.tip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const Rmm = Math.hypot(now80.h, now80.v);
+  if (!Number.isFinite(Rmm) || !Number.isFinite(nowTip.setback)) return null;
   const g80 = Geom.pointAtAngle(p.bb, cal, theta, Rmm, BB_SPINDLE_OFFSET_MM);
   let gtip: Point | null = null;
   if (cal.homography || cal.parallax) {
@@ -389,6 +388,7 @@ export function ghostData(scene: SceneCalibrationInput, theta: number, preCal?: 
   }
   const q80 = Geom.project(g80, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
   const qTip = Geom.project(gtip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  if (!Number.isFinite(q80.setback) || !Number.isFinite(qTip.setback)) return null;
   return {
     theta, g80, gtip, setback80: q80.setback, setbackTip: qTip.setback,
     now80: now80.setback, nowTip: nowTip.setback, d80: q80.setback - now80.setback, dTip: qTip.setback - nowTip.setback,

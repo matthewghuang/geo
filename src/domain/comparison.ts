@@ -20,7 +20,8 @@ const localPoints = (points: Points, bb: NonNullable<Points["bb"]>, cal: Calibra
     const p = points[key];
     if (!p) return [key, null];
     const q = Geom.project(p, bb, cal, pointZOffsetMm(key), BB_SPINDLE_OFFSET_MM);
-    return [key, { x: -q.setback, y: q.height }]; // folded-up cal -> rotation invariant
+    return [key, Number.isFinite(q.setback) && Number.isFinite(q.height)
+      ? { x: -q.setback, y: q.height } : null];
   })) as Points;
 
 function valuesFrom(scene: BikeScene, lp: Points, cal: Calibration): CompareValues {
