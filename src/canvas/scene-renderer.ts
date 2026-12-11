@@ -2,6 +2,7 @@ import type { PointKey, Calibration, Point } from "../domain/types";
 import { POINT_KEYS } from "../domain/types";
 import type { AppStore, AppSnapshot } from "../app/store";
 import * as Geom from "../domain/geometry";
+import { wheelOuterDiameterMm } from "../domain/measurements";
 import { publishGhost } from "../app/browser-hooks";
 import { circle, fan, fmt1, fmtTheta, FONT, Label, line, paintLabels, shape, stroke } from "./draw";
 export type { Label } from "./draw";
@@ -40,6 +41,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: 
   drawFrameGuides(ctx, o, cal, s, labels);
   if (s.protractor.on && cal && pts.bb) drawProtractor(ctx, o, cal, s, labels);
   if (s.protractor.on && cal && pts.bb && pts.saddle && pts.tip) drawGhostSaddle(ctx, o, cal, s, labels, store);
+  drawWheelCircle(ctx, o, s, labels, store);
   drawMarkers(ctx, o, labels, s);
   ctx.restore();
   paintLabels(ctx, labels, o.tx, o.ty, o.zoom, o.L, "rgba(0,0,0,0.75)");
@@ -122,6 +124,29 @@ function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
     color: "#84cc16", width: 1.5 / o.zoom, dash: [3 / o.zoom, 4 / o.zoom],
   });
   labels.push({ x: top.x + (cal.forward.x * delta) / 2, y: top.y + (cal.forward.y * delta) / 2, text: "Effective TT", color: "#84cc16" });
+}
+function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, labels: Label[], store: AppStore) {
+  const draft = store.runtime.wheelCalDraft;
+  const active = !!draft && s.editor.wheelCalStep === "radius";
+  const wc = active ? draft : (s.editor.scaleSource === "wheel" ? s.editor.wheelCircle : null);
+  if (!wc) return;
+  const { center, radiusPx } = wc;
+  const L = o.L, z = o.zoom, arm = (8 * L) / z;
+  const color = "#2563eb";
+  line(ctx, { x: center.x - arm, y: center.y }, { x: center.x + arm, y: center.y }, { color, width: (1.5 * L) / z });
+  line(ctx, { x: center.x, y: center.y - arm }, { x: center.x, y: center.y + arm }, { color, width: (1.5 * L) / z });
+  circle(ctx, center, (2.5 * L) / z, { fill: color });
+  if (radiusPx > 0) {
+    circle(ctx, center, radiusPx, {
+      fill: active ? "rgba(37, 99, 235, 0.16)" : "rgba(37, 99, 235, 0.08)",
+      stroke: color,
+      width: (active ? 2 : 1.5) * L / z,
+      dash: active ? undefined : [(6 * L) / z, (4 * L) / z],
+    });
+    const diamMm = s.editor.wheelBsdMm && s.editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(s.editor.wheelBsdMm) : null;
+    const labelText = diamMm ? `Ø ${fmt1(radiusPx * 2)} px (${diamMm} mm)` : `Ø ${fmt1(radiusPx * 2)} px`;
+    labels.push({ x: center.x, y: center.y - radiusPx, text: labelText, color, dx: 0, dy: -10 });
+  }
 }
 function drawMarkers(ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null, s: AppSnapshot, z = o.zoom) {
   const L = o.L;

@@ -4,11 +4,16 @@ export const POINT_KEYS = [
 ] as const;
 export type PointKey = (typeof POINT_KEYS)[number];
 export type Points = Record<PointKey, Point | null>;
-export type ScaleSource = "wheelbase" | "diagonal";
+export type ScaleSource = "wheelbase" | "diagonal" | "wheel";
+export type WheelPreset = "700c" | "650b" | "26" | "custom";
+export interface WheelCircle { center: Point; radiusPx: number }
 export interface Calibration { mmPerPx: number; pxPerMm: number; forward: Point; up: Point; rollDeg: number }
 export interface Projection { h: number; v: number; setback: number; height: number }
 export interface SceneCalibrationInput {
-  points: Points; wheelbaseMm: number; calibration: { source: ScaleSource; diagonalMm: number | null };
+  points: Points; wheelbaseMm: number; calibration: {
+    source: ScaleSource; diagonalMm: number | null;
+    wheelBsdMm?: number | null; wheelCircle?: WheelCircle | null;
+  };
 }
 export interface SceneResults {
   eSTA: number | null; diagonalMm: number | null; setbackMm: number | null; heightMm: number | null;

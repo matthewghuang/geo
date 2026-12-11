@@ -1,6 +1,15 @@
 import * as Geom from "./geometry";
 import type { Calibration, SceneCalibrationInput, Projection, Point, PhotoGeometryResults } from "./types";
 const DEG = 180 / Math.PI;
+export const WHEEL_G_HEIGHT_MM = 5.5;
+export const WHEEL_PRESETS = [
+  { id: "700c", label: "700c (622)", bsdMm: 622 },
+  { id: "650b", label: "650b (584)", bsdMm: 584 },
+  { id: "26", label: '26" (559)', bsdMm: 559 },
+] as const;
+export function wheelOuterDiameterMm(bsdMm: number): number {
+  return bsdMm + WHEEL_G_HEIGHT_MM * 2;
+}
 export interface CrossCheck {
   label: "wheelbase" | "diagonal"; reads: number; ref: number | null; delta?: number; pct?: number | null;
 }
@@ -24,6 +33,14 @@ export function sceneCalibration(scene: SceneCalibrationInput): Calibration | nu
     if (!(sBB > 0)) return null;
     return { mmPerPx: diag / sBB, pxPerMm: sBB / diag, forward: cal.forward, up, rollDeg };
   }
+  if (scene.calibration.source === "wheel") {
+    const bsd = Number(scene.calibration.wheelBsdMm);
+    const circle = scene.calibration.wheelCircle;
+    if (!(bsd > 0) || !circle || !(circle.radiusPx > 0)) return null;
+    const diamMm = wheelOuterDiameterMm(bsd);
+    const diamPx = circle.radiusPx * 2;
+    return { mmPerPx: diamMm / diamPx, pxPerMm: diamPx / diamMm, forward: cal.forward, up, rollDeg };
+  }
   return { mmPerPx: cal.mmPerPx, pxPerMm: cal.pxPerMm, forward: cal.forward, up, rollDeg };
 }
 
@@ -38,7 +55,7 @@ export function crossCheckData(scene: SceneCalibrationInput): CrossCheck | null 
   if (!cal) return null;
   const axlePx = Geom.len(Geom.sub(p.front, p.rear)), sBB = Geom.len(Geom.sub(p.saddle, p.bb));
   if (!(axlePx > 0 && sBB > 0)) return null;
-  if (scene.calibration.source === "diagonal") {
+  if (scene.calibration.source === "diagonal" || scene.calibration.source === "wheel") {
     const reads = axlePx * cal.mmPerPx, delta = reads - scene.wheelbaseMm;
     return { label: "wheelbase", reads, ref: scene.wheelbaseMm, delta, pct: scene.wheelbaseMm ? delta / scene.wheelbaseMm * 100 : null };
   }

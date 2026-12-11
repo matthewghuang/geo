@@ -1,5 +1,6 @@
 import { fmt, isChoosing, signed, type StoreProps } from "./shared";
-import { crossCheckWarning } from "../domain/measurements";
+import { crossCheckWarning, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS, wheelOuterDiameterMm } from "../domain/measurements";
+import type { WheelPreset } from "../domain/types";
 import { arcComponents, len, sub } from "../domain/geometry";
 import { Button, Input, Label, Slider, Toggle } from "./ui";
 export function PhotoPanel(props: StoreProps) {
@@ -10,21 +11,28 @@ export function PhotoPanel(props: StoreProps) {
   const { cal, result, tip, ht, bar, cross, ghost, frame } = data;
   const p = editor.points;
   const locked = compare.active || !!editor.chartScene;
+  const wheelDiamMm = editor.wheelBsdMm && editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(editor.wheelBsdMm) : null;
   const calText = cal && p.rear && p.front
     ? (editor.scaleSource === "diagonal"
         ? `${editor.diagonalMm} mm (saddle diagonal) = ${p.saddle && p.bb ? fmt(len(sub(p.saddle, p.bb))) : "—"} px`
-        : `${editor.wheelbaseMm} mm = ${fmt(len(sub(p.front, p.rear)))} px`) +
+        : editor.scaleSource === "wheel"
+          ? `${wheelDiamMm} mm (rim outer Ø) = ${editor.wheelCircle ? fmt(editor.wheelCircle.radiusPx * 2) : "—"} px`
+          : `${editor.wheelbaseMm} mm = ${fmt(len(sub(p.front, p.rear)))} px`) +
       ` → ${cal.pxPerMm.toFixed(3)} px/mm · roll ${fmt(cal.rollDeg)}°`
     : "—";
   const warns = [
     data.error,
     !cal && !data.error && editor.scaleSource === "diagonal" && p.rear && p.front &&
       !(editor.diagonalMm && editor.diagonalMm > 0) ? "enter the saddle diagonal to scale" : "",
+    !cal && !data.error && editor.scaleSource === "wheel" && p.rear && p.front &&
+      (!wheelDiamMm ? "enter a valid wheel BSD" : !editor.wheelCircle ? "click Calibrate to fit the rim circle" : ""),
     result && (result.e < 60 || result.e > 90) ? "check points" : "",
     result && result.q.setback < 20 ? "saddle forward of BB?" : "",
     !Number.isFinite(Number(editor.wheelbaseRaw)) || !(Number(editor.wheelbaseRaw) > 0) ? "enter a valid wheelbase" : "",
     editor.diagonalRaw && (!Number.isFinite(Number(editor.diagonalRaw)) || !(Number(editor.diagonalRaw) > 0))
       ? "enter a valid saddle diagonal" : "",
+    editor.scaleSource === "wheel" && (!Number.isFinite(Number(editor.wheelBsdRaw)) || !(Number(editor.wheelBsdRaw) > 0))
+      ? "enter a valid wheel BSD" : "",
     snapshot.warning,
   ];
   const arc = result && protractor.on ? arcComponents(result.d, protractor.theta) : null;
@@ -50,11 +58,15 @@ export function PhotoPanel(props: StoreProps) {
       <h3>Calibration</h3>
       <div id="scaleFrom">
         <span className="lbl">Scale from</span>
-        <Toggle id="btnScaleWheelbase" pressed={editor.scaleSource !== "diagonal"} disabled={locked}
+        <Toggle id="btnScaleWheelbase" pressed={editor.scaleSource === "wheelbase"} disabled={locked}
           onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("wheelbase"); }}>Wheelbase</Toggle>
         <Toggle id="btnScaleDiagonal" pressed={editor.scaleSource === "diagonal"} disabled={locked}
           onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("diagonal"); }}>
           Saddle diagonal (BB→80 mm point)
+        </Toggle>
+        <Toggle id="btnScaleWheel" pressed={editor.scaleSource === "wheel"} disabled={locked}
+          onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("wheel"); }}>
+          Wheel diameter
         </Toggle>
       </div>
       <div id="calFields">
@@ -69,6 +81,50 @@ export function PhotoPanel(props: StoreProps) {
             value={editor.diagonalRaw} disabled={locked}
             onChange={(event) => commands.setDiagonal(event.currentTarget.value)} />
         </div>
+        {editor.scaleSource === "wheel" && (
+          <div id="wheelCalSection">
+            <Label htmlFor="wheelPresetSelect">wheel size (BSD + {WHEEL_G_HEIGHT_MM * 2} mm rim G height)</Label>
+            <select
+              id="wheelPresetSelect"
+              className="cal-select"
+              value={editor.wheelPreset}
+              disabled={locked}
+              onChange={(event) => commands.setWheelPreset(event.currentTarget.value as WheelPreset)}
+            >
+              {WHEEL_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>{preset.label}</option>
+              ))}
+              <option value="custom">Manual (enter BSD)</option>
+            </select>
+            {editor.wheelPreset === "custom" && (
+              <div>
+                <Label htmlFor="wheelBsdInput">manual BSD (mm)</Label>
+                <Input id="wheelBsdInput" type="number" placeholder="e.g. 622" min="100" step="1"
+                  value={editor.wheelBsdRaw} disabled={locked}
+                  onChange={(event) => commands.setWheelBsd(event.currentTarget.value)} />
+              </div>
+            )}
+            <div id="wheelFormula" className="cal-formula">
+              {editor.wheelBsdMm && editor.wheelBsdMm > 0
+                ? `${editor.wheelPreset === "custom" ? "Manual" : WHEEL_PRESETS.find((pr) => pr.id === editor.wheelPreset)?.id ?? ""}: ${editor.wheelBsdMm} BSD + (${WHEEL_G_HEIGHT_MM}mm G height × 2) = ${wheelOuterDiameterMm(editor.wheelBsdMm)} mm`
+                : `Outer rim diameter = BSD + (${WHEEL_G_HEIGHT_MM}mm G height × 2)`}
+            </div>
+            <div id="wheelCalRow">
+              <Button id="btnCalibrateWheel" variant={editor.wheelCalStep ? "ghost" : undefined}
+                disabled={locked || !store.runtime.img}
+                onClick={() => editor.wheelCalStep ? commands.cancelWheelCalibration() : commands.startWheelCalibration()}>
+                {editor.wheelCalStep ? "Cancel calibration" : "Calibrate"}
+              </Button>
+            </div>
+            {editor.wheelCalStep && (
+              <div id="wheelCalHint" className="cal-hint">
+                {editor.wheelCalStep === "center"
+                  ? "Click an axle position on the photo."
+                  : "Scale the circle to match the outer rim diameter, then click (Esc to cancel)."}
+              </div>
+            )}
+          </div>
+        )}
       </div>
       <div id="calOut">{calText}</div>
       <div id="levelRow">

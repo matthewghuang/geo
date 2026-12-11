@@ -1,6 +1,7 @@
 import type { AppSnapshot, AppStore } from "./store";
 import { emptyPoints, compareSettings } from "./store";
-import { POINT_KEYS, type BikeScene, type PhotoRecord, type Point, type PointKey, type Points, type ScaleSource } from "../domain/types";
+import { POINT_KEYS, type BikeScene, type PhotoRecord, type Point, type PointKey, type Points, type ScaleSource, type WheelCircle, type WheelPreset } from "../domain/types";
+import { WHEEL_PRESETS } from "../domain/measurements";
 import type { PointHistoryEntry } from "./runtime";
 import { importScene, stripExt } from "../domain/scenes";
 import { decodeBundle, type Bundle } from "../persistence/bundle";
@@ -198,7 +199,63 @@ export function createEditorCommands(store: AppStore) {
       }, valid);
     },
     setScaleSource(source: ScaleSource) {
-      if (editable()) store.update((s) => { s.editor.scaleSource = source; s.warning = ""; }, true);
+      if (!editable()) return;
+      if (source !== "wheel") store.runtime.wheelCalDraft = null;
+      store.update((s) => {
+        s.editor.scaleSource = source;
+        if (source !== "wheel") s.editor.wheelCalStep = null;
+        s.warning = "";
+      }, true);
+    },
+    setWheelPreset(preset: WheelPreset) {
+      if (!editable()) return;
+      const found = WHEEL_PRESETS.find((p) => p.id === preset);
+      store.update((s) => {
+        s.editor.wheelPreset = preset;
+        if (found) {
+          s.editor.wheelBsdMm = found.bsdMm;
+          s.editor.wheelBsdRaw = String(found.bsdMm);
+          s.warning = "";
+        }
+      }, !!found);
+    },
+    setWheelBsd(raw: string) {
+      if (!editable()) return;
+      const value = Number(raw), valid = raw.trim() !== "" && Number.isFinite(value) && value > 0;
+      store.update((s) => {
+        s.editor.wheelPreset = "custom";
+        s.editor.wheelBsdRaw = raw;
+        if (valid) { s.editor.wheelBsdMm = value; s.warning = ""; }
+        else { s.editor.wheelBsdMm = null; s.warning = "wheel BSD must be a number > 0"; }
+      }, valid);
+    },
+    startWheelCalibration() {
+      if (!editable() || !store.runtime.img) return;
+      store.runtime.wheelCalDraft = null;
+      store.update((s) => {
+        s.editor.scaleSource = "wheel";
+        s.editor.wheelCalStep = "center";
+        resetPointMenu(s);
+        s.warning = "";
+      });
+    },
+    cancelWheelCalibration() {
+      store.runtime.wheelCalDraft = null;
+      store.update((s) => { s.editor.wheelCalStep = null; });
+    },
+    setWheelCalCenter(center: Point) {
+      if (!editable()) return;
+      store.runtime.wheelCalDraft = { center: { x: center.x, y: center.y }, radiusPx: 0 };
+      store.update((s) => { s.editor.wheelCalStep = "radius"; });
+    },
+    commitWheelCircle(circle: WheelCircle) {
+      if (!editable() || !(circle.radiusPx > 0)) return;
+      store.runtime.wheelCalDraft = null;
+      store.update((s) => {
+        s.editor.wheelCircle = { center: { x: circle.center.x, y: circle.center.y }, radiusPx: circle.radiusPx };
+        s.editor.wheelCalStep = null;
+        s.warning = "";
+      }, true);
     },
     loadPhoto(file: File) { loadPhotoFile(store, file); },
     rotateScene(deg: number) { rotateScene(store, deg); },

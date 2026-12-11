@@ -1,5 +1,6 @@
 import type {
   BikeScene, ChartSceneV7, CompareSettings, FitField, Point, PointKey, Points, PhotoGeometryResults, ScaleSource, TabRecord,
+  WheelCircle, WheelPreset,
 } from "../domain/types";
 import { POINT_KEYS } from "../domain/types";
 import { buildScene } from "../domain/scenes";
@@ -18,7 +19,10 @@ import { sceneCalibration, currentResults, tipResults, stackReachResults, photoG
 import { installBrowserHooks } from "./browser-hooks";
 export interface EditorState {
   points: Points; selected: PointKey | null; wheelbaseMm: number; wheelbaseRaw: string; scaleSource: ScaleSource;
-  diagonalMm: number | null; diagonalRaw: string; rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
+  diagonalMm: number | null; diagonalRaw: string;
+  wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
+  wheelCircle: WheelCircle | null; wheelCalStep: "center" | "radius" | null;
+  rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
 }
 export interface MeasurementCache {
   cal: ReturnType<typeof sceneCalibration>; error: string; result: ReturnType<typeof currentResults>;
@@ -37,6 +41,7 @@ function measurements(editor: EditorState, theta: number): MeasurementCache {
 }
 function sameScene(a: EditorState, b: EditorState): boolean {
   return a.wheelbaseMm === b.wheelbaseMm && a.scaleSource === b.scaleSource && a.diagonalMm === b.diagonalMm
+    && a.wheelBsdMm === b.wheelBsdMm && a.wheelCircle === b.wheelCircle
     && Object.keys(a.points).every((key) => a.points[key as PointKey] === b.points[key as PointKey]);
 }
 function sameEditor(a: EditorState, b: EditorState): boolean {
@@ -66,7 +71,11 @@ export interface AppCommands {
   placePoint(key: PointKey, point: Point): void; movePoint(key: PointKey, point: Point): void;
   beginPointDrag(): void; endPointDrag(): void; nudgeSelected(dx: number, dy: number): void;
   deleteSelected(): void; clearPoints(): void; undoPoint(): void; setWheelbase(raw: string): void;
-  setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void; loadPhoto(file: File): void;
+  setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void;
+  setWheelPreset(preset: WheelPreset): void; setWheelBsd(raw: string): void;
+  startWheelCalibration(): void; cancelWheelCalibration(): void;
+  setWheelCalCenter(center: Point): void; commitWheelCircle(circle: WheelCircle): void;
+  loadPhoto(file: File): void;
   rotateScene(deg: number): void; levelScene(): void; resetRotation(): void; importJSON(file: File | string): void;
   importBundle(file: File): Promise<void>;
   exportJSON(id?: string): void; exportPNG(id?: string): void; exportBundle(id?: string): Promise<void>; runDemo(): void;
@@ -90,7 +99,13 @@ export function emptyPoints(): Points {
   return Object.fromEntries(POINT_KEYS.map((key) => [key, null])) as unknown as Points;
 }
 export function calibrationInput(editor: EditorState) {
-  return { points: editor.points, wheelbaseMm: editor.wheelbaseMm, calibration: { source: editor.scaleSource, diagonalMm: editor.diagonalMm } };
+  return {
+    points: editor.points, wheelbaseMm: editor.wheelbaseMm,
+    calibration: {
+      source: editor.scaleSource, diagonalMm: editor.diagonalMm,
+      wheelBsdMm: editor.wheelBsdMm, wheelCircle: editor.wheelCircle,
+    },
+  };
 }
 export function compareSettings(snapshot: AppSnapshot): CompareSettings {
   return {
@@ -136,7 +151,9 @@ function clone(snapshot: AppSnapshot): AppSnapshot {
 function initialState(): AppSnapshot {
   const editor: EditorState = {
     points: emptyPoints(), selected: null, wheelbaseMm: 1000, wheelbaseRaw: "1000", scaleSource: "wheelbase",
-    diagonalMm: null, diagonalRaw: "", rotationDeg: 0, photoName: "", chartScene: null,
+    diagonalMm: null, diagonalRaw: "",
+    wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelCircle: null, wheelCalStep: null,
+    rotationDeg: 0, photoName: "", chartScene: null,
   };
   return {
     measurements: measurements(editor, 76), tabs: [], activeId: null, editor, protractor: { on: false, theta: 76 },

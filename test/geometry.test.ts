@@ -245,5 +245,54 @@ ok('scale change: same angle, doubled distance', () => {
 ok('degenerate axle points throw', () => {
   assert.throws(() => G.calibration(rear, { x: 100.5, y: 700 }, 1000));
 });
+ok('wheel diameter calibration uses BSD + 11mm (5.5mm G height * 2)', () => {
+  assert.equal(M.wheelOuterDiameterMm(622), 633);
+  assert.equal(M.wheelOuterDiameterMm(584), 595);
+  assert.equal(M.wheelOuterDiameterMm(559), 570);
+  const scene: SceneCalibrationInput = {
+    ...photoScene(),
+    calibration: {
+      source: 'wheel',
+      diagonalMm: null,
+      wheelBsdMm: 622,
+      wheelCircle: { center: { x: 100, y: 700 }, radiusPx: 316.5 },
+    },
+  };
+  const wheelCal = M.sceneCalibration(scene)!;
+  approx(wheelCal.mmPerPx, 1, 1e-9);
+  approx(wheelCal.pxPerMm, 1, 1e-9);
+  const cc = M.crossCheckData(scene)!;
+  assert.equal(cc.label, 'wheelbase');
+  approx(cc.reads, 1000, 1e-6);
+
+  // Missing circle or invalid BSD returns null
+  assert.equal(M.sceneCalibration({ ...scene, calibration: { ...scene.calibration, wheelCircle: null } }), null);
+  assert.equal(M.sceneCalibration({ ...scene, calibration: { ...scene.calibration, wheelBsdMm: 0 } }), null);
+});
+ok('wheel calibration round-trips through buildScene and normalizePhotoScene', () => {
+  const scene: SceneCalibrationInput = {
+    ...photoScene(),
+    calibration: {
+      source: 'wheel',
+      diagonalMm: null,
+      wheelBsdMm: 584,
+      wheelCircle: { center: { x: 1100, y: 700 }, radiusPx: 297.5 },
+    },
+  };
+  const built = buildScene({ ...scene, photoName: 'bike.jpg', rotationDeg: 0 });
+  assert.equal(built.calibration.source, 'wheel');
+  assert.equal(built.calibration.wheelBsdMm, 584);
+  assert.deepEqual(built.calibration.wheelCircle, { center: { x: 1100, y: 700 }, radiusPx: 297.5 });
+  const imported = normalizePhotoScene(built, {
+    hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
+    rotationDeg: 0, wheelbaseMm: 1000,
+  });
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.equal(imported.scene.calibration.source, 'wheel');
+    assert.equal(imported.scene.calibration.wheelBsdMm, 584);
+    assert.deepEqual(imported.scene.calibration.wheelCircle, { center: { x: 1100, y: 700 }, radiusPx: 297.5 });
+  }
+});
 
 console.log('\n' + passed + ' tests passed');

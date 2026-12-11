@@ -39,8 +39,13 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
     // Net bitmap rotation vs the loaded photo is stored at full precision.
     imageRotationDeg: norm180(input.rotationDeg), wheelbaseMm: input.wheelbaseMm,
     calibration: {
-      source: input.calibration.source === "diagonal" ? "diagonal" : "wheelbase",
+      source: input.calibration.source === "diagonal" ? "diagonal"
+        : input.calibration.source === "wheel" ? "wheel" : "wheelbase",
       diagonalMm: input.calibration.diagonalMm != null && input.calibration.diagonalMm > 0 ? input.calibration.diagonalMm : null,
+      ...(input.calibration.wheelBsdMm != null && input.calibration.wheelBsdMm > 0
+        ? { wheelBsdMm: input.calibration.wheelBsdMm } : {}),
+      ...(input.calibration.wheelCircle && input.calibration.wheelCircle.radiusPx > 0
+        ? { wheelCircle: { center: { ...input.calibration.wheelCircle.center }, radiusPx: input.calibration.wheelCircle.radiusPx } } : {}),
     },
     points,
     results: {
@@ -75,9 +80,25 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
     return [key, { x: width / 2 + dx * cs - dy * sn, y: height / 2 + dx * sn + dy * cs }];
   })) as PhotoSceneV6["points"];
   const wb = Number(src.wheelbaseMm), cal = record(src.calibration), dm = Number(cal.diagonalMm);
+  const wbsd = Number(cal.wheelBsdMm), rawCircle = record(cal.wheelCircle), rawCenter = record(rawCircle.center);
+  const cx = Number(rawCenter.x), cy = Number(rawCenter.y), cr = Number(rawCircle.radiusPx);
+  let wheelCircle: { center: Point; radiusPx: number } | null = null;
+  if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cr) && cr > 0) {
+    if (rotate) {
+      const dx = cx - width / 2, dy = cy - height / 2;
+      wheelCircle = { center: { x: width / 2 + dx * cs - dy * sn, y: height / 2 + dx * sn + dy * cs }, radiusPx: cr };
+    } else {
+      wheelCircle = { center: { x: cx, y: cy }, radiusPx: cr };
+    }
+  }
   const scene = buildScene({
     points, wheelbaseMm: Number.isFinite(wb) && wb > 0 ? wb : context.wheelbaseMm,
-    calibration: { source: cal.source === "diagonal" ? "diagonal" : "wheelbase", diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null },
+    calibration: {
+      source: cal.source === "diagonal" ? "diagonal" : cal.source === "wheel" ? "wheel" : "wheelbase",
+      diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null,
+      wheelBsdMm: Number.isFinite(wbsd) && wbsd > 0 ? wbsd : null,
+      wheelCircle,
+    },
     photoName: context.photoName, rotationDeg: context.rotationDeg,
   }) as PhotoSceneV6;
   const notice = src.photoName && context.photoName && stripExt(src.photoName) !== context.photoName
