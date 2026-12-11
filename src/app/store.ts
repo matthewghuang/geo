@@ -36,9 +36,9 @@ function measurements(editor: EditorState, theta: number): MeasurementCache {
   let cal: MeasurementCache["cal"] = null, error = "";
   try { cal = sceneCalibration(input); } catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
   return {
-    cal, error, result: currentResults(input), tip: tipResults(input), ht: stackReachResults(input, "headtube"),
-    bar: stackReachResults(input, "bar"), frame: photoGeometryResults(input), cross: crossCheckData(input),
-    ghost: ghostData(input, theta),
+    cal, error, result: currentResults(input, cal), tip: tipResults(input, cal), ht: stackReachResults(input, "headtube", cal),
+    bar: stackReachResults(input, "bar", cal), frame: photoGeometryResults(input, cal), cross: crossCheckData(input, cal),
+    ghost: ghostData(input, theta, cal),
   };
 }
 function sameScene(a: EditorState, b: EditorState): boolean {
@@ -325,7 +325,7 @@ export function createAppStore(): AppStore {
         runtime.overlays.clear();
         Object.assign(runtime, {
           overlayBusy: false, drag: null, pointDrag: null, spaceDown: false,
-          img: null, originalImg: null, originalBlob: null, levelSnap: null, pendingFit: false,
+          img: null, originalImg: null, originalBlob: null, levelSnap: null, pendingFit: false, rectified: null,
         });
       };
     },

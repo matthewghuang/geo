@@ -2,9 +2,9 @@
 import assert from 'node:assert';
 import * as G from '../src/domain/geometry';
 import * as M from '../src/domain/measurements';
-import { cmpValues } from '../src/domain/comparison';
+import { cmpValues, compareModel } from '../src/domain/comparison';
 import { buildScene, normalizePhotoScene } from '../src/domain/scenes';
-import { buildRectifyTransform, rawToRectified, rectifiedToRaw, worldToRectified, warpRGBA } from '../src/domain/rectify';
+import { buildRectifyTransform, homographyKey, rawToRectified, rectifiedToRaw, worldToRectified, warpRGBA } from '../src/domain/rectify';
 import { readExifFocalLength35mm, focalLengthPxFrom35mm } from '../src/domain/exif';
 import type { Point, Points, SceneCalibrationInput } from '../src/domain/types';
 
@@ -1088,6 +1088,101 @@ ok('wheel calibration cross-checks saddle diagonal when provided and ignores leg
   );
   assert.equal(legacyDiag.ok, true);
   if (legacyDiag.ok) assert.equal(legacyDiag.scene.calibration.source, 'diagonal');
+});
+
+ok('compareModel eSTA matches values.eSTA and currentResults under 2D homography with BB Z-offset', () => {
+  const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj3d = (X: number, Y: number, Z = 0) => {
+    const x1 = (X - 500) * cy - Z * sy, y1 = Y, z1 = -(X - 500) * sy - Z * cy;
+    const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
+    return { x: 600 + (f * x1) / z2, y: 500 - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 45, 90, 135, 180, 225, 270, 315];
+  const rearFit = M.fitWheelCircle(angs.map((d) => proj3d(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
+  const frontFit = M.fitWheelCircle(angs.map((d) => proj3d(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
+  const pts = photoPoints();
+  pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
+  pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
+  pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM);
+  pts.saddle = proj3d(260, 580, 0);
+  const scene = buildScene({
+    points: pts, imageSize: { width: 1200, height: 1000 },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
+    photoName: 'tilted', rotationDeg: 0,
+  });
+  const res = M.currentResults(scene)!;
+  const model = compareModel(
+    [{ id: 'b1', name: 'Tilted', createdAt: 0, updatedAt: 0, scene, photo: null }],
+    { included: null, reference: null, overlay: false, opacity: 0.5, alignMode: 'axle' },
+  );
+  const bike = model.bikes[0];
+  approx(bike.values!.eSTA!, res.e, 1e-9);
+  approx(bike.eSTA!, bike.values!.eSTA!, 1e-9);
+});
+
+ok('unprojectPoint returns null past the homography vanishing line and project avoids sign-flipped finite results', () => {
+  const f = 800, z0 = 2000, pitch = 25 * Math.PI / 180;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj = (X: number, Y: number) => {
+    const y2 = Y * cp, z2 = Y * sp + z0;
+    return { x: 600 + (f * (X - 500)) / z2, y: 500 - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 60, 120, 180, 240, 300];
+  const rearFit = M.fitWheelCircle(angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const frontFit = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const pts = photoPoints();
+  pts.rear = proj(0, 0); pts.front = proj(1000, 0); pts.bb = proj(400, -70);
+  const calH = M.sceneCalibration({
+    points: pts, imageSize: { width: 1200, height: 1000 },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
+  })!;
+  assert.ok(calH.homography);
+  // Point far past the vanishing line (w < 0)
+  const behind = { x: 600, y: -1e6 };
+  assert.strictEqual(G.unprojectPoint(behind, calH, 0), null);
+  const q = G.project(behind, pts.bb, calH, 0, M.BB_SPINDLE_OFFSET_MM);
+  assert.ok(!Number.isFinite(q.height) && !Number.isFinite(q.setback));
+});
+
+ok('normalizePhotoScene does not coerce null/empty ovalizationPct or empty wheelGHeightMm to 0 and bounds focalLength35mm', () => {
+  const raw = {
+    version: 6, tool: 'esta-photo-tool', photoName: 'null-fields', imageRotationDeg: 0,
+    points: photoPoints(),
+    calibration: {
+      source: 'wheel', diagonalMm: null, wheelBsdMm: 622,
+      wheelGHeightMm: '',
+      focalLength35mm: 5000,
+      wheelCircle: { center: { x: 100, y: 700 }, radiusPx: 316.5, ovalizationPct: null },
+    },
+  };
+  const norm = normalizePhotoScene(raw, { hasPhoto: false, allowNoPhoto: true, photoName: 'null-fields', rotationDeg: 0 });
+  assert.equal(norm.ok, true);
+  if (norm.ok) {
+    assert.strictEqual(norm.scene.calibration.wheelGHeightMm, undefined);
+    assert.strictEqual(norm.scene.calibration.focalLength35mm, undefined);
+    assert.strictEqual(norm.scene.calibration.wheelCircle?.ovalizationPct, undefined);
+  }
+  const built = buildScene({
+    points: photoPoints(),
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, focalLength35mm: 5000 },
+    photoName: 'bad-f35', rotationDeg: 0,
+  });
+  assert.strictEqual(built.calibration.focalLength35mm, undefined);
+});
+
+ok('homographyKey includes pxPerMm', () => {
+  const h = {
+    invH: [1, 0, 0, 0, 1, 0, 0, 0, 1], h3: [0, 0, 0] as [number, number, number],
+    W: 1000, cx: 500, cy: 400, forward: { x: 1, y: 0 }, up: { x: 0, y: -1 },
+    yawDeg: 0, pitchDeg: 0, rmsPx: 0,
+  };
+  assert.notEqual(
+    homographyKey(h, { width: 1000, height: 800 }, 1.0),
+    homographyKey(h, { width: 1000, height: 800 }, 1.5),
+  );
 });
 
 console.log('\n' + passed + ' tests passed');

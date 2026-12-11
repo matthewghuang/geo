@@ -1,5 +1,6 @@
 import * as Geom from "./geometry";
 import { fitDualWheelHomography, MIN_HOMOGRAPHY_SPREAD_DEG, rimAngularSpreadDeg } from "./homography";
+import { solveLinear } from "./linalg";
 import type { Calibration, ChartSceneV7, SceneCalibrationInput, Projection, Point, PointKey, PhotoGeometryResults, WheelCircle, WheelEllipse } from "./types";
 const DEG = 180 / Math.PI;
 export const WHEEL_G_HEIGHT_MM = 5.5;
@@ -16,26 +17,6 @@ export function wheelOuterDiameterMm(bsdMm: number, gHeightMm: number = WHEEL_G_
   return bsdMm + gHeightMm * 2;
 }
 export interface WheelOvalizationWarning { level: "moderate" | "high"; message: string }
-function solveLinear5(A: number[][], b: number[]): number[] | null {
-  const n = 5;
-  const M = A.map((row, i) => [...row, b[i]]);
-  for (let col = 0; col < n; col++) {
-    let pivot = col;
-    for (let r = col + 1; r < n; r++) {
-      if (Math.abs(M[r][col]) > Math.abs(M[pivot][col])) pivot = r;
-    }
-    if (!(Math.abs(M[pivot][col]) > 1e-12)) return null;
-    if (pivot !== col) [M[col], M[pivot]] = [M[pivot], M[col]];
-    const diag = M[col][col];
-    for (let j = col; j <= n; j++) M[col][j] /= diag;
-    for (let r = 0; r < n; r++) {
-      if (r === col) continue;
-      const factor = M[r][col];
-      for (let j = col; j <= n; j++) M[r][j] -= factor * M[col][j];
-    }
-  }
-  return M.map((row) => row[n]);
-}
 function fitEllipse(points: Point[], refCenter: Point, scale: number): { center: Point; ellipse: WheelEllipse } | null {
   if (points.length < 6 || !(scale > 1e-6)) return null;
   const AtA = Array.from({ length: 5 }, () => new Array<number>(5).fill(0));
@@ -49,7 +30,7 @@ function fitEllipse(points: Point[], refCenter: Point, scale: number): { center:
       for (let j = 0; j < 5; j++) AtA[i][j] += row[i] * row[j];
     }
   }
-  const coef = solveLinear5(AtA, Atb);
+  const coef = solveLinear(AtA, Atb, 1e-12);
   if (!coef) return null;
   const [A, B, C, D, E] = coef;
   const disc = 4 * A * C - B * B;
@@ -284,10 +265,10 @@ export function getCal(scene: SceneCalibrationInput | ChartSceneV7): Calibration
   try { return sceneCalibration(scene); } catch { return null; }
 }
 
-export function crossCheckData(scene: SceneCalibrationInput): CrossCheck | null {
+export function crossCheckData(scene: SceneCalibrationInput, preCal?: Calibration | null): CrossCheck | null {
   const p = scene.points;
   if (!p.rear || !p.front || !p.bb || !p.saddle) return null;
-  const cal = getCal(scene);
+  const cal = preCal === undefined ? getCal(scene) : preCal;
   if (!cal) return null;
   const axlePx = Geom.len(Geom.sub(p.front, p.rear)), sBB = Geom.len(Geom.sub(p.saddle, p.bb));
   if (!(axlePx > 0 && sBB > 0)) return null;
@@ -305,8 +286,8 @@ export function crossCheckData(scene: SceneCalibrationInput): CrossCheck | null 
   return { label: "wheelbase", reads, ref: null };
 }
 
-export function currentResults(scene: SceneCalibrationInput): { e: number; d: number; q: Projection; roll: number; cal: Calibration } | null {
-  const cal = getCal(scene), p = scene.points;
+export function currentResults(scene: SceneCalibrationInput, preCal?: Calibration | null): { e: number; d: number; q: Projection; roll: number; cal: Calibration } | null {
+  const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.saddle) return null;
   return {
     e: Geom.eSTA(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM),
@@ -315,8 +296,8 @@ export function currentResults(scene: SceneCalibrationInput): { e: number; d: nu
   };
 }
 
-export function tipResults(scene: SceneCalibrationInput): (Projection & { dist: number }) | null {
-  const cal = getCal(scene), p = scene.points;
+export function tipResults(scene: SceneCalibrationInput, preCal?: Calibration | null): (Projection & { dist: number }) | null {
+  const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.tip) return null;
   return {
     ...Geom.project(p.tip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM),
@@ -324,8 +305,8 @@ export function tipResults(scene: SceneCalibrationInput): (Projection & { dist: 
   };
 }
 
-export function stackReachResults(scene: SceneCalibrationInput, key: "headtube" | "bar"): { stack: number; reach: number } | null {
-  const cal = getCal(scene), p = scene.points;
+export function stackReachResults(scene: SceneCalibrationInput, key: "headtube" | "bar", preCal?: Calibration | null): { stack: number; reach: number } | null {
+  const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p[key]) return null;
   const q = Geom.project(p[key], p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
   return { stack: q.height, reach: -q.setback };
@@ -337,8 +318,8 @@ const EMPTY_GEOMETRY: PhotoGeometryResults = {
   effectiveSeatTubeAngleDeg: null, effectiveTopTubeMm: null, topTubeAngleDeg: null,
 };
 
-export function photoGeometryResults(scene: SceneCalibrationInput): PhotoGeometryResults {
-  const p = scene.points, cal = getCal(scene);
+export function photoGeometryResults(scene: SceneCalibrationInput, preCal?: Calibration | null): PhotoGeometryResults {
+  const p = scene.points, cal = preCal === undefined ? getCal(scene) : preCal;
   if (!cal) return { ...EMPTY_GEOMETRY };
   const finite = (n: number) => Number.isFinite(n) ? n : null;
   const deg = (dy: number, dx: number) => finite(Math.atan2(dy, dx) * DEG);
@@ -385,8 +366,8 @@ export function photoGeometryResults(scene: SceneCalibrationInput): PhotoGeometr
   return r;
 }
 
-export function ghostData(scene: SceneCalibrationInput, theta: number): GhostData | null {
-  const cal = getCal(scene), p = scene.points;
+export function ghostData(scene: SceneCalibrationInput, theta: number, preCal?: Calibration | null): GhostData | null {
+  const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.saddle || !p.tip) return null;
   const Rmm = Geom.distanceMm(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
   const now80 = Geom.project(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);

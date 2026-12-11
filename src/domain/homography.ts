@@ -1,8 +1,46 @@
 import { focalLengthPxFrom35mm } from "./exif";
+import { invert3x3, solveLinear } from "./linalg";
 import type { HomographyCalibration, Point } from "./types";
 
 const DEG = 180 / Math.PI;
 export const MIN_HOMOGRAPHY_SPREAD_DEG = 150;
+const HOMOGRAPHY_CACHE_LIMIT = 16;
+const homographyCache = new Map<string, HomographyCalibration | null>();
+
+function cacheKey(
+  rearPts: Point[],
+  frontPts: Point[],
+  rearCenter: Point,
+  frontCenter: Point,
+  rearRadiusPx: number,
+  frontRadiusPx: number,
+  diamMm: number,
+  options?: HomographyOptions,
+): string {
+  const parts: number[] = [
+    diamMm, rearCenter.x, rearCenter.y, rearRadiusPx,
+    frontCenter.x, frontCenter.y, frontRadiusPx,
+    options?.imageSize?.width ?? -1, options?.imageSize?.height ?? -1,
+    options?.focalLength35mm ?? -1,
+    rearPts.length,
+  ];
+  for (const p of rearPts) parts.push(p.x, p.y);
+  parts.push(frontPts.length);
+  for (const p of frontPts) parts.push(p.x, p.y);
+  return parts.join(",");
+}
+
+function cloneHomography(h: HomographyCalibration | null): HomographyCalibration | null {
+  if (!h) return null;
+  return {
+    ...h,
+    ...(h.H ? { H: h.H.slice() } : {}),
+    invH: h.invH.slice(),
+    h3: [...h.h3] as [number, number, number],
+    forward: { ...h.forward },
+    up: { ...h.up },
+  };
+}
 
 export interface HomographyOptions {
   imageSize?: { width: number; height: number } | null;
@@ -22,38 +60,6 @@ export function rimAngularSpreadDeg(points: Point[], center: Point): number {
   const wrapGap = 2 * Math.PI - (angles[angles.length - 1] - angles[0]);
   if (wrapGap > maxGap) maxGap = wrapGap;
   return Math.max(0, (2 * Math.PI - maxGap) * DEG);
-}
-
-function invert3x3(m: number[]): number[] | null {
-  const [a, b, c, d, e, f, g, h, i] = m;
-  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
-  const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
-  const G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
-  const det = a * A + b * B + c * C;
-  if (!(Math.abs(det) > 1e-12)) return null;
-  const inv = 1 / det;
-  return [A * inv, D * inv, G * inv, B * inv, E * inv, H * inv, C * inv, F * inv, I * inv];
-}
-
-function solveLinear(A: number[][], b: number[]): number[] | null {
-  const n = b.length;
-  const M = A.map((row, i) => [...row, b[i]]);
-  for (let col = 0; col < n; col++) {
-    let pivot = col;
-    for (let r = col + 1; r < n; r++) {
-      if (Math.abs(M[r][col]) > Math.abs(M[pivot][col])) pivot = r;
-    }
-    if (!(Math.abs(M[pivot][col]) > 1e-14)) return null;
-    if (pivot !== col) [M[col], M[pivot]] = [M[pivot], M[col]];
-    const diag = M[col][col];
-    for (let j = col; j <= n; j++) M[col][j] /= diag;
-    for (let r = 0; r < n; r++) {
-      if (r === col) continue;
-      const factor = M[r][col];
-      for (let j = col; j <= n; j++) M[r][j] -= factor * M[col][j];
-    }
-  }
-  return M.map((row) => row[n]);
 }
 
 function buildH(p: number[]): number[] {
@@ -88,12 +94,26 @@ export function fitDualWheelHomography(
   diamMm: number,
   options?: HomographyOptions,
 ): HomographyCalibration | null {
-  if (rearPts.length < 5 || frontPts.length < 5 || !(diamMm > 0)) return null;
+  if (rearPts.length < 5 || frontPts.length < 5 || !(diamMm > 0) || !(rearRadiusPx > 0) || !(frontRadiusPx > 0)) {
+    return null;
+  }
+  const key = cacheKey(rearPts, frontPts, rearCenter, frontCenter, rearRadiusPx, frontRadiusPx, diamMm, options);
+  if (homographyCache.has(key)) {
+    return cloneHomography(homographyCache.get(key)!);
+  }
+  const storeCache = (val: HomographyCalibration | null): HomographyCalibration | null => {
+    if (homographyCache.size >= HOMOGRAPHY_CACHE_LIMIT) {
+      const oldest = homographyCache.keys().next().value;
+      if (oldest !== undefined) homographyCache.delete(oldest);
+    }
+    homographyCache.set(key, val);
+    return cloneHomography(val);
+  };
   if (
     rimAngularSpreadDeg(rearPts, rearCenter) < MIN_HOMOGRAPHY_SPREAD_DEG ||
     rimAngularSpreadDeg(frontPts, frontCenter) < MIN_HOMOGRAPHY_SPREAD_DEG
   ) {
-    return null;
+    return storeCache(null);
   }
   const dxAxle = frontCenter.x - rearCenter.x;
   const dyAxle = frontCenter.y - rearCenter.y;
@@ -195,12 +215,18 @@ export function fitDualWheelHomography(
     let ok = true;
     for (let j = 0; j < n; j++) {
       const p2 = params.slice();
-      p2[j] += eps[j];
-      const r2 = evalResiduals(p2);
+      let step = eps[j];
+      p2[j] += step;
+      let r2 = evalResiduals(p2);
+      if (!r2) {
+        p2[j] = params[j] - step;
+        step = -step;
+        r2 = evalResiduals(p2);
+      }
       if (!r2) { ok = false; break; }
       const col = new Array<number>(m);
       for (let i = 0; i < m; i++) {
-        col[i] = (r2[i] - r[i]) / eps[j];
+        col[i] = (r2[i] - r[i]) / step;
         Jtr[j] -= col[i] * r[i];
       }
       cols[j] = col;
@@ -234,12 +260,13 @@ export function fitDualWheelHomography(
     if (lambda > 1e8) break;
   }
 
-  const invH = invert3x3(buildH(params));
-  if (!invH) return null;
+  const H = buildH(params);
+  const invH = invert3x3(H);
+  if (!invH) return storeCache(null);
   let rimSq = 0;
   for (let i = 0; i < nRim * 2; i++) rimSq += r[i] * r[i];
   const rmsPx = Math.sqrt(rimSq / nRim);
-  if (!Number.isFinite(rmsPx)) return null;
+  if (!Number.isFinite(rmsPx)) return storeCache(null);
   const [, , s, W, alpha, psi, phi, logK] = params;
   const kappa = Math.exp(logK);
   const ca = Math.cos(alpha), sa = Math.sin(alpha);
@@ -249,7 +276,8 @@ export function fitDualWheelHomography(
   const r23 = sa * sy2 - ca * sp2 * cy2;
   const r33 = cp2 * cy2;
   const h3: [number, number, number] = [s * r13, s * r23, s * kappa * r33];
-  return {
+  return storeCache({
+    H,
     invH,
     h3,
     W,
@@ -260,5 +288,5 @@ export function fitDualWheelHomography(
     yawDeg: psi * DEG,
     pitchDeg: phi * DEG,
     rmsPx,
-  };
+  });
 }

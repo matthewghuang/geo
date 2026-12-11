@@ -1,4 +1,5 @@
 import type { Point, Calibration, Projection } from "./types";
+import { invert3x3 } from "./linalg";
 const DEG = 180 / Math.PI;
 // Points are {x, y} in image pixels, y increases downward.
 export const sub = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
@@ -28,14 +29,14 @@ function pointMm(p: Point, cal: Calibration): { x: number; y: number } {
   const s = Math.max(1e-6, px.sRear + (px.sFront - px.sRear) * t);
   return { x: u / s, y: v / s };
 }
-function unprojectHomography(p: Point, cal: Calibration, zMm = 0): { x: number; y: number } {
+function unprojectHomography(p: Point, cal: Calibration, zMm = 0): { x: number; y: number } | null {
   const h = cal.homography!;
   const dx = p.x - h.cx, dy = p.y - h.cy;
   const u = dx * h.forward.x + dy * h.forward.y;
   const v = dx * h.up.x + dy * h.up.y;
   let m = h.invH;
   if (zMm !== 0) {
-    const H = invert3x3(h.invH);
+    const H = h.H ?? invert3x3(h.invH);
     if (H) {
       const h3 = h.h3;
       const Hz = [
@@ -48,6 +49,7 @@ function unprojectHomography(p: Point, cal: Calibration, zMm = 0): { x: number; 
     }
   }
   const w = m[6] * u + m[7] * v + m[8];
+  if (!(w > 1e-6)) return null;
   return { x: (m[0] * u + m[1] * v + m[2]) / w, y: (m[3] * u + m[4] * v + m[5]) / w };
 }
 export function unprojectPoint(p: Point, cal: Calibration, zMm = 0): { x: number; y: number } | null {
@@ -62,6 +64,7 @@ export function unprojectPoint(p: Point, cal: Calibration, zMm = 0): { x: number
 export function project(p: Point, bb: Point, cal: Calibration, zP = 0, zBb = 0): Projection {
   if (cal.homography) {
     const a = unprojectHomography(p, cal, zP), b = unprojectHomography(bb, cal, zBb);
+    if (!a || !b) return { h: NaN, v: NaN, setback: NaN, height: NaN };
     const h = a.x - b.x, v = a.y - b.y;
     return { h, v, setback: -h, height: v };
   }
@@ -87,21 +90,10 @@ export function eSTA(saddle: Point, bb: Point, cal: Calibration, zSaddle = 0, zB
   return Math.atan2(q.height, q.setback) * DEG;
 }
 
-function invert3x3(m: number[]): number[] | null {
-  const [a, b, c, d, e, f, g, h, i] = m;
-  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
-  const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
-  const G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
-  const det = a * A + b * B + c * C;
-  if (!(Math.abs(det) > 1e-12)) return null;
-  const inv = 1 / det;
-  return [A * inv, D * inv, G * inv, B * inv, E * inv, H * inv, C * inv, F * inv, I * inv];
-}
-
 // Map bike-plane world coordinates (X, Y, Z toward camera) in mm back to image pixel coordinates.
 export function worldToImage(X: number, Y: number, cal: Calibration, Z = 0): Point | null {
   if (cal.homography) {
-    const H = invert3x3(cal.homography.invH);
+    const H = cal.homography.H ?? invert3x3(cal.homography.invH);
     if (!H) return null;
     const h3 = cal.homography.h3;
     const w = H[6] * X + H[7] * Y + H[8] - h3[2] * Z;
@@ -135,7 +127,7 @@ export function worldToImage(X: number, Y: number, cal: Calibration, Z = 0): Poi
 export function centerplanePoint(p: Point, cal: Calibration, zMm: number): Point {
   if (cal.homography && zMm !== 0) {
     const w = unprojectHomography(p, cal, zMm);
-    const pt = worldToImage(w.x, w.y, cal, 0);
+    const pt = w ? worldToImage(w.x, w.y, cal, 0) : null;
     if (pt) return pt;
   }
   return p;

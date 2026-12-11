@@ -351,7 +351,7 @@ export function syncComparePhotos(store: AppStore, model: CompareModel): void {
     if (!tab.photo || !tab.scene || tab.scene.version !== 6 || !tab.scene.calibration.flattenImage || !bike?.cal?.homography) {
       return null;
     }
-    return homographyKey(bike.cal.homography, { width: tab.photo.width, height: tab.photo.height });
+    return homographyKey(bike.cal.homography, { width: tab.photo.width, height: tab.photo.height }, bike.cal.pxPerMm);
   };
   for (const [id, cached] of r.overlays) {
     const tab = s.tabs.find((t) => t.id === id);

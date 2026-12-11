@@ -23,7 +23,7 @@ const localPoints = (points: Points, bb: NonNullable<Points["bb"]>, cal: Calibra
     return [key, { x: -q.setback, y: q.height }]; // folded-up cal -> rotation invariant
   })) as Points;
 
-function valuesFrom(scene: BikeScene, lp: Points): CompareValues {
+function valuesFrom(scene: BikeScene, lp: Points, cal: Calibration): CompareValues {
   const v: CompareValues = { ...NULL_VALUES };
   const { saddle, tip, headtube, bar } = lp;
   if (saddle) {
@@ -32,7 +32,7 @@ function valuesFrom(scene: BikeScene, lp: Points): CompareValues {
   if (tip) { v.tipSetbackMm = -tip.x; v.tipHeightMm = Math.hypot(tip.x, tip.y); }
   if (headtube) { v.headtubeStackMm = headtube.y; v.headtubeReachMm = headtube.x; }
   if (bar) { v.barStackMm = bar.y; v.barReachMm = bar.x; }
-  const g = scene.version === 7 ? scene.geometry : photoGeometryResults(scene);
+  const g = scene.version === 7 ? scene.geometry : photoGeometryResults(scene, cal);
   v.seatTubeAngleDeg = "seatTubeAngleDeg" in g ? g.seatTubeAngleDeg : g.effectiveSeatTubeAngleDeg;
   Object.assign(v, { seatTubeLengthMm: g.seatTubeLengthMm, bbDropMm: g.bbDropMm, chainstayMm: g.chainstayMm, headTubeAngleDeg: g.headTubeAngleDeg });
   return v;
@@ -59,7 +59,7 @@ export function cmpMaterialize(tabs: readonly PersistedTabRecord[], settings: Co
 
 export function cmpValues(scene: BikeScene, cal: Calibration): CompareValues {
   const bb = scene.points.bb;
-  return bb ? valuesFrom(scene, localPoints(scene.points, bb, cal)) : { ...NULL_VALUES };
+  return bb ? valuesFrom(scene, localPoints(scene.points, bb, cal), cal) : { ...NULL_VALUES };
 }
 
 export function compareModel(tabs: readonly PersistedTabRecord[], settings: CompareSettings, W = 800, H = 600): CompareModel {
@@ -81,8 +81,8 @@ export function compareModel(tabs: readonly PersistedTabRecord[], settings: Comp
     const bb = s.points.bb, lp = localPoints(s.points, bb, cal);
     rec.cal = cal; rec.scene = s; rec.lp = lp; rec.included = isIncluded(t.id, settings);
     rec.pxPerMm = cal.pxPerMm; rec.mmPerPx = cal.mmPerPx; rec.rollDeg = cal.rollDeg;
-    rec.eSTA = s.points.saddle ? Geom.eSTA(s.points.saddle, bb, cal) : null;
-    rec.values = valuesFrom(s, lp);
+    rec.values = valuesFrom(s, lp, cal);
+    rec.eSTA = rec.values.eSTA;
     bikes.push(rec);
     if (rec.included) drawn.push(rec);
     else excluded.push({ id: t.id, name: t.name, reason: "excluded by user" });

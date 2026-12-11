@@ -1,6 +1,6 @@
 import type { BikeScene, ChartSceneV7, PhotoSceneV6, Point, SceneCalibrationInput, PhotoGeometryResults } from "./types";
 import { POINT_KEYS } from "./types";
-import { currentResults, tipResults, stackReachResults, photoGeometryResults } from "./measurements";
+import { currentResults, getCal, tipResults, stackReachResults, photoGeometryResults } from "./measurements";
 import { build } from "./chart-geometry";
 export interface PhotoSceneInput extends SceneCalibrationInput { photoName: string; rotationDeg: number }
 export interface PhotoApplyContext {
@@ -30,9 +30,10 @@ export function buildScene(input: PhotoSceneInput, chart: ChartSceneV7, name?: s
 export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, name?: string): BikeScene;
 export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, name?: string): BikeScene {
   if (chart) return name === undefined ? chart : { ...chart, name };
-  const res = currentResults(input), tq = tipResults(input);
-  const ht = stackReachResults(input, "headtube"), hb = stackReachResults(input, "bar");
-  const geo = photoGeometryResults(input), p = input.points;
+  const cal = getCal(input);
+  const res = currentResults(input, cal), tq = tipResults(input, cal);
+  const ht = stackReachResults(input, "headtube", cal), hb = stackReachResults(input, "bar", cal);
+  const geo = photoGeometryResults(input, cal), p = input.points;
   const pt = (q: Point | null) => q ? { x: q.x, y: q.y } : null;
   const r1 = (v: number | null) => v == null ? null : Math.round(v * 10) / 10;
   const points = Object.fromEntries(POINT_KEYS.map(k => [k, pt(p[k])])) as PhotoSceneV6["points"];
@@ -50,7 +51,7 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
         ? { wheelBsdMm: input.calibration.wheelBsdMm } : {}),
       ...(input.calibration.wheelGHeightMm != null && Number.isFinite(input.calibration.wheelGHeightMm) && input.calibration.wheelGHeightMm >= 0
         ? { wheelGHeightMm: input.calibration.wheelGHeightMm } : {}),
-      ...(input.calibration.focalLength35mm != null && Number.isFinite(input.calibration.focalLength35mm) && input.calibration.focalLength35mm >= 8
+      ...(input.calibration.focalLength35mm != null && Number.isFinite(input.calibration.focalLength35mm) && input.calibration.focalLength35mm >= 8 && input.calibration.focalLength35mm <= 2000
         ? { focalLength35mm: input.calibration.focalLength35mm } : {}),
       ...(input.calibration.wheelCircle && input.calibration.wheelCircle.radiusPx > 0
         ? {
@@ -114,8 +115,8 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
   })) as PhotoSceneV6["points"];
   const cal = record(src.calibration), dm = Number(cal.diagonalMm);
   const wbsd = Number(cal.wheelBsdMm);
-  const wg = cal.wheelGHeightMm == null ? undefined : Number(cal.wheelGHeightMm);
-  const f35 = cal.focalLength35mm == null ? undefined : Number(cal.focalLength35mm);
+  const wg = cal.wheelGHeightMm == null || cal.wheelGHeightMm === "" ? undefined : Number(cal.wheelGHeightMm);
+  const f35 = cal.focalLength35mm == null || cal.focalLength35mm === "" ? undefined : Number(cal.focalLength35mm);
   const parseWheelCircle = (rawVal: unknown): PhotoSceneV6["calibration"]["wheelCircle"] => {
     const rawCircle = record(rawVal), rawCenter = record(rawCircle.center);
     const cx = Number(rawCenter.x), cy = Number(rawCenter.y), cr = Number(rawCircle.radiusPx);
@@ -131,7 +132,7 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
           return Number.isFinite(x) && Number.isFinite(y) ? rotPt(x, y) : null;
         }).filter((item): item is Point => item !== null)
       : undefined;
-    const oval = Number(rawCircle.ovalizationPct);
+    const oval = rawCircle.ovalizationPct == null || rawCircle.ovalizationPct === "" ? NaN : Number(rawCircle.ovalizationPct);
     const rawEl = record(rawCircle.ellipse);
     const rx = Number(rawEl.rx), ry = Number(rawEl.ry), angleRad = Number(rawEl.angleRad);
     const ellipse = Number.isFinite(rx) && rx > 0 && Number.isFinite(ry) && ry > 0 && Number.isFinite(angleRad)
