@@ -765,4 +765,62 @@ ok('2D homography corrects out-of-plane Z offsets for BB (75mm), rear (75mm), an
   const cc = M.crossCheckData(scene)!;
   approx(cc.reads, 1000, 1.5);
 });
+ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and 1D parallax', () => {
+  const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj3d = (X: number, Y: number, Z = 0) => {
+    const x1 = (X - 500) * cy - Z * sy;
+    const y1 = Y;
+    const z1 = -(X - 500) * sy - Z * cy;
+    const y2 = y1 * cp - z1 * sp;
+    const z2 = y1 * sp + z1 * cp + z0;
+    return { x: 600 + (f * x1) / z2, y: 500 - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 45, 90, 135, 180, 225, 270, 315];
+  const rearFit = M.fitWheelCircle(angs.map((d) => proj3d(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
+  const frontFit = M.fitWheelCircle(angs.map((d) => proj3d(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
+  const pts = photoPoints();
+  pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
+  pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
+  pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM);
+  pts.saddle = proj3d(260, 580, 0);
+  pts.tip = proj3d(380, 590, 0);
+  const scene: SceneCalibrationInput = {
+    points: pts,
+    wheelbaseMm: 1000,
+    imageSize: { width: 1200, height: 1000 },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
+  };
+  const res = M.currentResults(scene)!;
+  const hit = G.pointAtAngle(pts.bb, res.cal, res.e, res.d, M.BB_SPINDLE_OFFSET_MM);
+  approx(hit.x, pts.saddle.x, 0.2);
+  approx(hit.y, pts.saddle.y, 0.2);
+  const ghost = M.ghostData(scene, res.e)!;
+  approx(ghost.g80.x, pts.saddle.x, 0.2);
+  approx(ghost.g80.y, pts.saddle.y, 0.2);
+  approx(ghost.gtip.x, pts.tip.x, 0.2);
+  approx(ghost.gtip.y, pts.tip.y, 0.2);
+  approx(ghost.d80, 0, 0.2);
+  approx(ghost.dTip, 0, 0.2);
+
+  // 1D parallax check
+  const scene1d: SceneCalibrationInput = {
+    points: { ...photoPoints(), tip: { x: 480, y: 60 } },
+    wheelbaseMm: 1000,
+    imageSize: { width: 1200, height: 1000 },
+    calibration: {
+      source: 'wheel', diagonalMm: null, wheelBsdMm: 622,
+      wheelCircle: { center: photoPoints().rear!, radiusPx: 290 },
+      frontWheelCircle: { center: photoPoints().front!, radiusPx: 340 },
+    },
+  };
+  const res1d = M.currentResults(scene1d)!;
+  const ghost1d = M.ghostData(scene1d, res1d.e)!;
+  approx(ghost1d.g80.x, scene1d.points.saddle!.x, 0.2);
+  approx(ghost1d.g80.y, scene1d.points.saddle!.y, 0.2);
+  approx(ghost1d.d80, 0, 0.2);
+  approx(ghost1d.dTip, 0, 0.2);
+});
+
 console.log('\n' + passed + ' tests passed');

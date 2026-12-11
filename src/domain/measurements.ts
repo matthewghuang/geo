@@ -373,10 +373,23 @@ export function ghostData(scene: SceneCalibrationInput, theta: number): GhostDat
   const cal = getCal(scene), p = scene.points;
   if (!cal || !p.bb || !p.saddle || !p.tip) return null;
   const Rmm = Geom.distanceMm(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
-  const g80 = Geom.pointAtAngle(p.bb, cal, theta, Rmm), off = Geom.sub(p.tip, p.saddle);
-  const gtip = { x: g80.x + off.x, y: g80.y + off.y };
   const now80 = Geom.project(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
   const nowTip = Geom.project(p.tip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const g80 = Geom.pointAtAngle(p.bb, cal, theta, Rmm, BB_SPINDLE_OFFSET_MM);
+  let gtip: Point | null = null;
+  if (cal.homography || cal.parallax) {
+    const bbW = Geom.unprojectPoint(p.bb, cal, BB_SPINDLE_OFFSET_MM);
+    if (bbW) {
+      const rad = theta / DEG;
+      const g80X = bbW.x - Rmm * Math.cos(rad);
+      const g80Y = bbW.y + Rmm * Math.sin(rad);
+      gtip = Geom.worldToImage(g80X + (nowTip.h - now80.h), g80Y + (nowTip.height - now80.height), cal, 0);
+    }
+  }
+  if (!gtip) {
+    const off = Geom.sub(p.tip, p.saddle);
+    gtip = { x: g80.x + off.x, y: g80.y + off.y };
+  }
   const q80 = Geom.project(g80, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
   const qTip = Geom.project(gtip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
   return {

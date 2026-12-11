@@ -131,13 +131,29 @@ export function worldToImage(X: number, Y: number, cal: Calibration, Z = 0): Poi
   }
   return null;
 }
+// Project an out-of-plane marker (e.g., BB at Z=75mm) back onto the bike centerplane (Z=0) in image px.
+export function centerplanePoint(p: Point, cal: Calibration, zMm: number): Point {
+  if (cal.homography && zMm !== 0) {
+    const w = unprojectHomography(p, cal, zMm);
+    const pt = worldToImage(w.x, w.y, cal, 0);
+    if (pt) return pt;
+  }
+  return p;
+}
 // Image-px position at angle thetaDeg (from rearward horizontal), radius rMm.
-export function pointAtAngle(bb: Point, cal: Calibration, thetaDeg: number, rMm: number): Point {
-  const t = thetaDeg / DEG, c = Math.cos(t), s = Math.sin(t), rPx = rMm * cal.pxPerMm;
+export function pointAtAngle(bb: Point, cal: Calibration, thetaDeg: number, rMm: number, zBb = 0): Point {
+  const t = thetaDeg / DEG, c = Math.cos(t), s = Math.sin(t);
+  if (cal.homography || cal.parallax) {
+    const bbW = unprojectPoint(bb, cal, zBb);
+    if (bbW) {
+      const pt = worldToImage(bbW.x - rMm * c, bbW.y + rMm * s, cal, 0);
+      if (pt) return pt;
+    }
+  }
+  const rPx = rMm * cal.pxPerMm;
   const dx = -cal.forward.x * c + cal.up.x * s, dy = -cal.forward.y * c + cal.up.y * s;
   return { x: bb.x + dx * rPx, y: bb.y + dy * rPx };
 }
-
 // (setback, height) for radius Rmm at angle thetaDeg — readout-table math.
 export function arcComponents(Rmm: number, thetaDeg: number): { setback: number; height: number } {
   const t = thetaDeg / DEG;

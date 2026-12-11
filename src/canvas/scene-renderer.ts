@@ -1,8 +1,8 @@
-import type { PointKey, Calibration, Point } from "../domain/types";
+import type { PointKey, Calibration, Point, WheelCircle } from "../domain/types";
 import { POINT_KEYS } from "../domain/types";
 import type { AppStore, AppSnapshot } from "../app/store";
 import * as Geom from "../domain/geometry";
-import { estimatedAxlePoint, fitWheelCircle, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM, wheelOuterDiameterMm } from "../domain/measurements";
+import { BB_SPINDLE_OFFSET_MM, estimatedAxlePoint, fitWheelCircle, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM, wheelOuterDiameterMm } from "../domain/measurements";
 import { publishGhost } from "../app/browser-hooks";
 import { circle, fan, fmt1, fmtTheta, FONT, Label, line, paintLabels, shape, stroke } from "./draw";
 export type { Label } from "./draw";
@@ -51,33 +51,63 @@ export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: 
 }
 function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[]) {
   const bb = s.editor.points.bb!, ppm = cal.pxPerMm;
+  const bb0 = Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM);
   const top = Math.max(60, (s.measurements.result?.q.height ?? 0) + 60, (s.measurements.tip?.height ?? 0) + 60);
-  const a = { x: bb.x - cal.up.x * 350 * ppm, y: bb.y - cal.up.y * 350 * ppm };
-  const b = { x: bb.x + cal.up.x * top * ppm, y: bb.y + cal.up.y * top * ppm };
+  let a: Point | null = null, b: Point | null = null;
+  if (cal.homography || cal.parallax) {
+    const bbW = Geom.unprojectPoint(bb, cal, BB_SPINDLE_OFFSET_MM);
+    if (bbW) {
+      a = Geom.worldToImage(bbW.x, bbW.y - 350, cal, 0);
+      b = Geom.worldToImage(bbW.x, bbW.y + top, cal, 0);
+    }
+  }
+  a ??= { x: bb0.x - cal.up.x * 350 * ppm, y: bb0.y - cal.up.y * 350 * ppm };
+  b ??= { x: bb0.x + cal.up.x * top * ppm, y: bb0.y + cal.up.y * top * ppm };
   line(ctx, a, b, { color: BBV_COLOR, width: (1.2 * o.L) / o.zoom, dash: [(6 * o.L) / o.zoom, (5 * o.L) / o.zoom] });
+  if (cal.homography && Geom.len(Geom.sub(bb, bb0)) >= 2) {
+    line(ctx, bb, bb0, { color: BBV_COLOR, width: (1.2 * o.L) / o.zoom, dash: [(3 * o.L) / o.zoom, (3 * o.L) / o.zoom] });
+    circle(ctx, bb0, (2.5 * o.L) / o.zoom, { fill: BBV_COLOR });
+  }
   labels.push({ x: b.x, y: b.y, text: "BB vertical", color: "#cfe1f0", outline: "#274055", size: 10, dx: 6, dy: 10 });
 }
 function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[]) {
   const bb = s.editor.points.bb!, L = o.L, z = o.zoom;
+  const bb0 = Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM);
   const Rmm = s.measurements.result?.d ?? null;
   const rayMm = Math.max(s.editor.wheelbaseMm * 0.55, Rmm ? Rmm * 1.1 : 0);
-  const at = (a: number, r: number) => Geom.pointAtAngle(bb, cal, a, r);
-  fan(ctx, labels, bb, at, {
+  const at = (a: number, r: number) => Geom.pointAtAngle(bb, cal, a, r, BB_SPINDLE_OFFSET_MM);
+  fan(ctx, labels, bb0, at, {
     from: 60, to: 90, rayR: rayMm, rayW: (1 * L) / z, extW: (1.2 * L) / z, labelR: rayMm * 1.17,
   });
   if (Rmm == null) return;
   const e = s.measurements.result!.e;
-  line(ctx, bb, at(e, rayMm * 1.1), { color: "#cf7018", width: (2.5 * L) / z });
+  line(ctx, bb0, at(e, rayMm * 1.1), { color: "#cf7018", width: (2.5 * L) / z });
   labels.push({ ...s.editor.points.saddle!, text: "eSTA " + e.toFixed(1) + "\u00b0", color: "#ffd9a8", outline: "#5b3608", dx: 10, dy: -10 });
-  circle(ctx, bb, Rmm * cal.pxPerMm, {
-    stroke: "rgba(207,112,24,0.85)", width: (1.5 * L) / z, dash: [(6 * L) / z, (5 * L) / z],
-  });
+  if (cal.homography || cal.parallax) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(207,112,24,0.85)";
+    ctx.lineWidth = (1.5 * L) / z;
+    ctx.setLineDash([(6 * L) / z, (5 * L) / z]);
+    ctx.beginPath();
+    for (let deg = 0; deg <= 360; deg += 3) {
+      const pt = at(deg, Rmm);
+      if (deg === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    circle(ctx, bb0, Rmm * cal.pxPerMm, {
+      stroke: "rgba(207,112,24,0.85)", width: (1.5 * L) / z, dash: [(6 * L) / z, (5 * L) / z],
+    });
+  }
   for (const preset of PRESETS) {
     circle(ctx, at(preset, Rmm), (3.5 * L) / z, { stroke: "rgba(105,112,118,0.95)", width: (1.2 * L) / z });
     labels.push({ ...at(preset, Rmm * 1.055), text: String(preset), color: "#eef0f1", outline: "#2b3238", size: 10 });
   }
   const theta = s.protractor.theta, preview = at(theta, Rmm);
-  line(ctx, bb, preview, { color: "rgba(224,123,0,0.95)", width: (1.6 * L) / z, dash: [(4 * L) / z, (4 * L) / z] });
+  line(ctx, bb0, preview, { color: "rgba(224,123,0,0.95)", width: (1.6 * L) / z, dash: [(4 * L) / z, (4 * L) / z] });
   circle(ctx, preview, (5 * L) / z, { fill: "#e07b00" });
   labels.push({ ...at(theta, Rmm * 1.05), text: fmtTheta(theta) + "\u00b0", color: "#ffd08a", outline: "#5b3608" });
 }
@@ -85,14 +115,33 @@ function drawGhostSaddle(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
   const g = s.measurements.ghost;
   if (!g) return;
   const L = o.L, z = o.zoom, ppm = cal.pxPerMm;
-  const axis = Geom.sub(g.g80, g.gtip), alen = Geom.len(axis);
-  if (!(alen > 0)) return;
-  const ax = { x: axis.x / alen, y: axis.y / alen }, perp = { x: -ax.y, y: ax.x };
-  if (perp.x * cal.up.x + perp.y * cal.up.y < 0) { perp.x = -perp.x; perp.y = -perp.y; }
-  const points: Point[] = GHOST_PROFILE.map(([t, d]) => ({
-    x: g.gtip.x + ax.x * t * ppm + perp.x * d * ppm,
-    y: g.gtip.y + ax.y * t * ppm + perp.y * d * ppm,
-  }));
+  let points: Point[] | null = null;
+  if (cal.homography || cal.parallax) {
+    const w80 = Geom.unprojectPoint(g.g80, cal, 0);
+    const wTip = Geom.unprojectPoint(g.gtip, cal, 0);
+    if (w80 && wTip) {
+      const dx = w80.x - wTip.x, dy = w80.y - wTip.y, alenW = Math.hypot(dx, dy);
+      if (alenW > 1e-6) {
+        const axW = { x: dx / alenW, y: dy / alenW };
+        let perpW = { x: -axW.y, y: axW.x };
+        if (perpW.y < 0) perpW = { x: -perpW.x, y: -perpW.y };
+        const mapped = GHOST_PROFILE.map(([t, d]) =>
+          Geom.worldToImage(wTip.x + axW.x * t + perpW.x * d, wTip.y + axW.y * t + perpW.y * d, cal, 0),
+        );
+        if (mapped.every((pt): pt is Point => pt !== null)) points = mapped;
+      }
+    }
+  }
+  if (!points) {
+    const axis = Geom.sub(g.g80, g.gtip), alen = Geom.len(axis);
+    if (!(alen > 0)) return;
+    const ax = { x: axis.x / alen, y: axis.y / alen }, perp = { x: -ax.y, y: ax.x };
+    if (perp.x * cal.up.x + perp.y * cal.up.y < 0) { perp.x = -perp.x; perp.y = -perp.y; }
+    points = GHOST_PROFILE.map(([t, d]) => ({
+      x: g.gtip.x + ax.x * t * ppm + perp.x * d * ppm,
+      y: g.gtip.y + ax.y * t * ppm + perp.y * d * ppm,
+    }));
+  }
   shape(ctx, points, { fill: GHOST_FILL, color: GHOST_COLOR, width: (1.5 * L) / z, dash: [(6 * L) / z, (5 * L) / z] });
   circle(ctx, g.gtip, (3.5 * L) / z, { fill: GHOST_COLOR });
   circle(ctx, g.g80, (6.5 * L) / z, { stroke: GHOST_COLOR, width: (1.5 * L) / z });
@@ -103,32 +152,44 @@ function drawGhostSaddle(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
 function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration | null, s: AppSnapshot, labels: Label[]) {
   if (!cal) return;
   const p = s.editor.points;
+  const bb0 = p.bb ? Geom.centerplanePoint(p.bb, cal, BB_SPINDLE_OFFSET_MM) : null;
   const guide = (a: Point | null, b: Point | null, color: string, label: string) => {
     if (!a || !b) return;
     line(ctx, a, b, { color, width: 1.5 / o.zoom, dash: [6 / o.zoom, 4 / o.zoom] });
     labels.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, text: label, color });
   };
   guide(p.headtube, p.headbottom, "#0f766e", "Head axis");
-  guide(p.bb, p.seattop, "#65a30d", "Seat axis");
+  guide(bb0, p.seattop, "#65a30d", "Seat axis");
   guide(p.toprear, p.topfront, "#ea580c", "Top tube");
   const top = p.headtube, bb = p.bb, seat = p.seattop;
   if (!top || !bb || !seat) return;
-  const seatHeight = (seat.x - bb.x) * cal.up.x + (seat.y - bb.y) * cal.up.y;
-  const topHeight = (top.x - bb.x) * cal.up.x + (top.y - bb.y) * cal.up.y;
-  if (!(Math.abs(seatHeight) > 1e-8)) return;
-  const k = topHeight / seatHeight;
-  if (!Number.isFinite(k)) return;
-  const hit = { x: bb.x + k * (seat.x - bb.x), y: bb.y + k * (seat.y - bb.y) };
-  const delta = (hit.x - top.x) * cal.forward.x + (hit.y - top.y) * cal.forward.y;
-  if (!Number.isFinite(delta)) return;
-  line(ctx, top, { x: top.x + cal.forward.x * delta, y: top.y + cal.forward.y * delta }, {
-    color: "#84cc16", width: 1.5 / o.zoom, dash: [3 / o.zoom, 4 / o.zoom],
-  });
-  labels.push({ x: top.x + (cal.forward.x * delta) / 2, y: top.y + (cal.forward.y * delta) / 2, text: "Effective TT", color: "#84cc16" });
+  let end: Point | null = null;
+  if (cal.homography || cal.parallax) {
+    const bbW = Geom.unprojectPoint(bb, cal, BB_SPINDLE_OFFSET_MM);
+    const seatQ = Geom.project(seat, bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+    const headQ = Geom.project(top, bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+    if (bbW && Math.abs(seatQ.height) > 1e-8) {
+      const ix = bbW.x + (seatQ.h * headQ.height) / seatQ.height;
+      if (Number.isFinite(ix)) end = Geom.worldToImage(ix, bbW.y + headQ.height, cal, 0);
+    }
+  }
+  if (!end) {
+    const seatHeight = (seat.x - bb.x) * cal.up.x + (seat.y - bb.y) * cal.up.y;
+    const topHeight = (top.x - bb.x) * cal.up.x + (top.y - bb.y) * cal.up.y;
+    if (!(Math.abs(seatHeight) > 1e-8)) return;
+    const k = topHeight / seatHeight;
+    if (!Number.isFinite(k)) return;
+    const hit = { x: bb.x + k * (seat.x - bb.x), y: bb.y + k * (seat.y - bb.y) };
+    const delta = (hit.x - top.x) * cal.forward.x + (hit.y - top.y) * cal.forward.y;
+    if (!Number.isFinite(delta)) return;
+    end = { x: top.x + cal.forward.x * delta, y: top.y + cal.forward.y * delta };
+  }
+  line(ctx, top, end, { color: "#84cc16", width: 1.5 / o.zoom, dash: [3 / o.zoom, 4 / o.zoom] });
+  labels.push({ x: (top.x + end.x) / 2, y: (top.y + end.y) / 2, text: "Effective TT", color: "#84cc16" });
 }
 function drawOneWheel(
   ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[],
-  wc: { center: Point; radiusPx: number; ovalizationPct?: number | null } | null,
+  wc: WheelCircle | null,
   rimPts: Point[] | null,
   axleMarker: Point | null,
   cal: Calibration | null,
@@ -166,13 +227,40 @@ function drawOneWheel(
       }
     }
     if (radiusPx > 0) {
-      circle(ctx, center, radiusPx, {
-        fill: active ? `rgba(${fillRgb}, 0.14)` : `rgba(${fillRgb}, 0.08)`,
-        stroke: color,
-        width: (active ? 2 : 1.5) * L / z,
-        dash: active ? undefined : [(6 * L) / z, (4 * L) / z],
-      });
-      const ovalText = wc.ovalizationPct != null ? ` · oval ${fmt1(wc.ovalizationPct)}%` : "";
+      const fill = active ? `rgba(${fillRgb}, 0.14)` : `rgba(${fillRgb}, 0.08)`;
+      const width = (active ? 2 : 1.5) * L / z;
+      const dash = active ? undefined : [(6 * L) / z, (4 * L) / z];
+      let drewProjected = false;
+      if (!active && cal?.homography && diamMm && diamMm > 0) {
+        const cxW = prefix === "Front" ? cal.homography.W : 0;
+        const rMm = diamMm / 2;
+        const poly: Point[] = [];
+        let allOk = true;
+        for (let i = 0; i < 72; i++) {
+          const a = (i / 72) * Math.PI * 2;
+          const pt = Geom.worldToImage(cxW + rMm * Math.cos(a), rMm * Math.sin(a), cal, 0);
+          if (!pt) { allOk = false; break; }
+          poly.push(pt);
+        }
+        if (allOk && poly.length === 72) {
+          shape(ctx, poly, { fill, color, width, dash });
+          drewProjected = true;
+        }
+      }
+      if (!drewProjected && wc.ellipse) {
+        ctx.save();
+        if (dash) ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.ellipse(center.x, center.y, wc.ellipse.rx, wc.ellipse.ry, wc.ellipse.angleRad, 0, Math.PI * 2);
+        ctx.fillStyle = fill; ctx.fill();
+        ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+        ctx.restore();
+        drewProjected = true;
+      }
+      if (!drewProjected) {
+        circle(ctx, center, radiusPx, { fill, stroke: color, width, dash });
+      }
+      const ovalText = !cal?.homography && wc.ovalizationPct != null ? ` · oval ${fmt1(wc.ovalizationPct)}%` : "";
       const labelText = `${prefix} Ø ${fmt1(radiusPx * 2)} px` + (diamMm ? ` (${diamMm} mm)` : "") + ovalText;
       labels.push({ x: center.x, y: center.y - radiusPx, text: labelText, color, dx: 0, dy: -10 });
     }

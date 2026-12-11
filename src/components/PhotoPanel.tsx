@@ -218,7 +218,11 @@ export function PhotoPanel(props: StoreProps) {
           onClick={commands.resetRotation}>Reset rotation</Button>
       </div>
       <div id="crossCheck" className={crossCheckWarning(cross) ? "amber" : ""}>{crossText}</div>
-      <div id="calCaption">eSTA is scale-independent — calibration only sets the mm readouts (diagonal, setback, height).</div>
+      <div id="calCaption">
+        {cal?.homography || cal?.parallax
+          ? "Perspective correction active — eSTA and frame geometry are rectified to the bike centerplane."
+          : "eSTA is scale-independent — calibration only sets the mm readouts (diagonal, setback, height)."}
+      </div>
       <h3>Saddle vs BB</h3>
       <div>eSTA: <span className="val" id="outE">{result ? fmt(result.e) + "°" : "—"}</span></div>
       <div>Diagonal: <span className="val" id="outD">{fmt(result?.d)}</span> mm</div>
