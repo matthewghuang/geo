@@ -228,6 +228,15 @@ export function createEditorCommands(store: AppStore) {
         else { s.editor.wheelBsdMm = null; s.warning = "wheel BSD must be a number > 0"; }
       }, valid);
     },
+    setWheelGHeight(raw: string) {
+      if (!editable()) return;
+      const value = Number(raw), valid = raw.trim() !== "" && Number.isFinite(value) && value >= 0;
+      store.update((s) => {
+        s.editor.wheelGHeightRaw = raw;
+        if (valid) { s.editor.wheelGHeightMm = value; s.warning = ""; }
+        else { s.editor.wheelGHeightMm = null; s.warning = "rim G height must be a number ≥ 0"; }
+      }, valid);
+    },
     startWheelCalibration(target: WheelTarget) {
       if (!editable() || !store.runtime.img) return;
       store.update((s) => {

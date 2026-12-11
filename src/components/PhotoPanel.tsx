@@ -12,7 +12,9 @@ export function PhotoPanel(props: StoreProps) {
   const { cal, result, tip, ht, bar, cross, ghost, frame } = data;
   const p = editor.points;
   const locked = compare.active || !!editor.chartScene;
-  const wheelDiamMm = editor.wheelBsdMm && editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(editor.wheelBsdMm) : null;
+  const wheelGHeightValid = editor.wheelGHeightMm != null && Number.isFinite(editor.wheelGHeightMm) && editor.wheelGHeightMm >= 0;
+  const wheelDiamMm = editor.wheelBsdMm && editor.wheelBsdMm > 0 && wheelGHeightValid
+    ? wheelOuterDiameterMm(editor.wheelBsdMm, editor.wheelGHeightMm!) : null;
   const wheelCalActive = editor.wheelCalPoints !== null;
   const wheelDraftFit = wheelCalActive ? fitWheelCircle(editor.wheelCalPoints!) : null;
   const ovalCandidates = wheelCalActive
@@ -39,7 +41,9 @@ export function PhotoPanel(props: StoreProps) {
     !cal && !data.error && editor.scaleSource === "diagonal" && p.rear && p.front &&
       !(editor.diagonalMm && editor.diagonalMm > 0) ? "enter the saddle diagonal to scale" : "",
     !cal && !data.error && editor.scaleSource === "wheel" && p.rear && p.front &&
-      (!wheelDiamMm ? "enter a valid wheel BSD" : !hasAnyWheel ? "calibrate at least one wheel rim" : ""),
+      (!editor.wheelBsdMm || !(editor.wheelBsdMm > 0) ? "enter a valid wheel BSD"
+        : !wheelGHeightValid ? "enter a valid rim G height"
+        : !hasAnyWheel ? "calibrate at least one wheel rim" : ""),
     result && (result.e < 60 || result.e > 90) ? "check points" : "",
     result && result.q.setback < 20 ? "saddle forward of BB?" : "",
     !Number.isFinite(Number(editor.wheelbaseRaw)) || !(Number(editor.wheelbaseRaw) > 0) ? "enter a valid wheelbase" : "",
@@ -47,6 +51,8 @@ export function PhotoPanel(props: StoreProps) {
       ? "enter a valid saddle diagonal" : "",
     editor.scaleSource === "wheel" && (!Number.isFinite(Number(editor.wheelBsdRaw)) || !(Number(editor.wheelBsdRaw) > 0))
       ? "enter a valid wheel BSD" : "",
+    editor.scaleSource === "wheel" && (editor.wheelGHeightRaw.trim() === "" || !Number.isFinite(Number(editor.wheelGHeightRaw)) || Number(editor.wheelGHeightRaw) < 0)
+      ? "enter a valid rim G height" : "",
     snapshot.warning,
   ];
   const arc = result && protractor.on ? arcComponents(result.d, protractor.theta) : null;
@@ -97,7 +103,7 @@ export function PhotoPanel(props: StoreProps) {
         </div>
         {editor.scaleSource === "wheel" && (
           <div id="wheelCalSection">
-            <Label htmlFor="wheelPresetSelect">wheel size (BSD + {WHEEL_G_HEIGHT_MM * 2} mm rim G height)</Label>
+            <Label htmlFor="wheelPresetSelect">wheel size (BSD + {wheelGHeightValid ? editor.wheelGHeightMm! * 2 : WHEEL_G_HEIGHT_MM * 2} mm rim G height)</Label>
             <select
               id="wheelPresetSelect"
               className="cal-select"
@@ -118,10 +124,16 @@ export function PhotoPanel(props: StoreProps) {
                   onChange={(event) => commands.setWheelBsd(event.currentTarget.value)} />
               </div>
             )}
+            <div>
+              <Label htmlFor="wheelGHeightInput">rim G height (mm)</Label>
+              <Input id="wheelGHeightInput" type="number" placeholder="5.5" min="0" step="0.5"
+                value={editor.wheelGHeightRaw} disabled={locked}
+                onChange={(event) => commands.setWheelGHeight(event.currentTarget.value)} />
+            </div>
             <div id="wheelFormula" className="cal-formula">
-              {editor.wheelBsdMm && editor.wheelBsdMm > 0
-                ? `${editor.wheelPreset === "custom" ? "Manual" : WHEEL_PRESETS.find((pr) => pr.id === editor.wheelPreset)?.id ?? ""}: ${editor.wheelBsdMm} BSD + (${WHEEL_G_HEIGHT_MM}mm G height × 2) = ${wheelOuterDiameterMm(editor.wheelBsdMm)} mm`
-                : `Outer rim diameter = BSD + (${WHEEL_G_HEIGHT_MM}mm G height × 2)`}
+              {editor.wheelBsdMm && editor.wheelBsdMm > 0 && wheelGHeightValid
+                ? `${editor.wheelPreset === "custom" ? "Manual" : WHEEL_PRESETS.find((pr) => pr.id === editor.wheelPreset)?.id ?? ""}: ${editor.wheelBsdMm} BSD + (${editor.wheelGHeightMm}mm G height × 2) = ${wheelOuterDiameterMm(editor.wheelBsdMm, editor.wheelGHeightMm!)} mm`
+                : `Outer rim diameter = BSD + (${wheelGHeightValid ? editor.wheelGHeightMm : WHEEL_G_HEIGHT_MM}mm G height × 2)`}
             </div>
             <div id="wheelCalRow">
               {!wheelCalActive ? (

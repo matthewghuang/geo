@@ -276,12 +276,14 @@ ok('wheel calibration round-trips through buildScene and normalizePhotoScene', (
       source: 'wheel',
       diagonalMm: null,
       wheelBsdMm: 584,
+      wheelGHeightMm: 7,
       wheelCircle: { center: { x: 1100, y: 700 }, radiusPx: 297.5 },
     },
   };
   const built = buildScene({ ...scene, photoName: 'bike.jpg', rotationDeg: 0 });
   assert.equal(built.calibration.source, 'wheel');
   assert.equal(built.calibration.wheelBsdMm, 584);
+  assert.equal(built.calibration.wheelGHeightMm, 7);
   assert.deepEqual(built.calibration.wheelCircle, { center: { x: 1100, y: 700 }, radiusPx: 297.5 });
   const imported = normalizePhotoScene(built, {
     hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
@@ -291,8 +293,32 @@ ok('wheel calibration round-trips through buildScene and normalizePhotoScene', (
   if (imported.ok) {
     assert.equal(imported.scene.calibration.source, 'wheel');
     assert.equal(imported.scene.calibration.wheelBsdMm, 584);
+    assert.equal(imported.scene.calibration.wheelGHeightMm, 7);
     assert.deepEqual(imported.scene.calibration.wheelCircle, { center: { x: 1100, y: 700 }, radiusPx: 297.5 });
   }
+});
+ok('wheel diameter calibration supports custom and zero G height', () => {
+  assert.equal(M.wheelOuterDiameterMm(622, 7.5), 637);
+  assert.equal(M.wheelOuterDiameterMm(622, 0), 622);
+  const scene: SceneCalibrationInput = {
+    ...photoScene(),
+    calibration: {
+      source: 'wheel',
+      diagonalMm: null,
+      wheelBsdMm: 622,
+      wheelGHeightMm: 7.5,
+      wheelCircle: { center: { x: 100, y: 700 }, radiusPx: 318.5 },
+    },
+  };
+  const wheelCal = M.sceneCalibration(scene)!;
+  approx(wheelCal.mmPerPx, 1, 1e-9);
+  const zeroCal = M.sceneCalibration({
+    ...scene,
+    calibration: { ...scene.calibration, wheelGHeightMm: 0, wheelCircle: { center: { x: 100, y: 700 }, radiusPx: 311 } },
+  })!;
+  approx(zeroCal.mmPerPx, 1, 1e-9);
+  // Negative G height is invalid
+  assert.equal(M.sceneCalibration({ ...scene, calibration: { ...scene.calibration, wheelGHeightMm: -1 } }), null);
 });
 ok('fitWheelCircle fits N circumference points and measures ovalization', () => {
   assert.equal(M.fitWheelCircle([]), null);

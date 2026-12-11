@@ -8,8 +8,12 @@ export const WHEEL_PRESETS = [
   { id: "650b", label: "650b (584)", bsdMm: 584 },
   { id: "26", label: '26" (559)', bsdMm: 559 },
 ] as const;
-export function wheelOuterDiameterMm(bsdMm: number): number {
-  return bsdMm + WHEEL_G_HEIGHT_MM * 2;
+export function effectiveWheelGHeightMm(gHeightMm: number | null | undefined): number | null {
+  if (gHeightMm == null) return WHEEL_G_HEIGHT_MM;
+  return Number.isFinite(gHeightMm) && gHeightMm >= 0 ? gHeightMm : null;
+}
+export function wheelOuterDiameterMm(bsdMm: number, gHeightMm: number = WHEEL_G_HEIGHT_MM): number {
+  return bsdMm + gHeightMm * 2;
 }
 export interface WheelOvalizationWarning { level: "moderate" | "high"; message: string }
 export function fitWheelCircle(points: Point[]): WheelCircle | null {
@@ -111,12 +115,13 @@ export function sceneCalibration(scene: SceneCalibrationInput): Calibration | nu
   }
   if (scene.calibration.source === "wheel") {
     const bsd = Number(scene.calibration.wheelBsdMm);
+    const gHeight = effectiveWheelGHeightMm(scene.calibration.wheelGHeightMm);
     const rear = scene.calibration.wheelCircle;
     const front = scene.calibration.frontWheelCircle;
     const hasRear = !!(rear && rear.radiusPx > 0);
     const hasFront = !!(front && front.radiusPx > 0);
-    if (!(bsd > 0) || (!hasRear && !hasFront)) return null;
-    const diamMm = wheelOuterDiameterMm(bsd);
+    if (!(bsd > 0) || gHeight == null || (!hasRear && !hasFront)) return null;
+    const diamMm = wheelOuterDiameterMm(bsd, gHeight);
     if (hasRear && hasFront) {
       const sRear = (rear!.radiusPx * 2) / diamMm;
       const sFront = (front!.radiusPx * 2) / diamMm;

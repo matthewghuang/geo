@@ -186,7 +186,8 @@ function drawOneWheel(
 function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, cal: Calibration | null, labels: Label[]) {
   const activePts = s.editor.wheelCalPoints;
   const activeTarget = activePts !== null ? (s.editor.wheelCalTarget ?? "rear") : null;
-  const diamMm = s.editor.wheelBsdMm && s.editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(s.editor.wheelBsdMm) : null;
+  const diamMm = s.editor.wheelBsdMm && s.editor.wheelBsdMm > 0 && s.editor.wheelGHeightMm != null && s.editor.wheelGHeightMm >= 0
+    ? wheelOuterDiameterMm(s.editor.wheelBsdMm, s.editor.wheelGHeightMm) : null;
   const showCommitted = s.editor.scaleSource === "wheel";
   const rearActive = activeTarget === "rear";
   const frontActive = activeTarget === "front";

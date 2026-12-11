@@ -44,6 +44,8 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
       diagonalMm: input.calibration.diagonalMm != null && input.calibration.diagonalMm > 0 ? input.calibration.diagonalMm : null,
       ...(input.calibration.wheelBsdMm != null && input.calibration.wheelBsdMm > 0
         ? { wheelBsdMm: input.calibration.wheelBsdMm } : {}),
+      ...(input.calibration.wheelGHeightMm != null && Number.isFinite(input.calibration.wheelGHeightMm) && input.calibration.wheelGHeightMm >= 0
+        ? { wheelGHeightMm: input.calibration.wheelGHeightMm } : {}),
       ...(input.calibration.wheelCircle && input.calibration.wheelCircle.radiusPx > 0
         ? {
             wheelCircle: {
@@ -101,6 +103,7 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
   })) as PhotoSceneV6["points"];
   const wb = Number(src.wheelbaseMm), cal = record(src.calibration), dm = Number(cal.diagonalMm);
   const wbsd = Number(cal.wheelBsdMm);
+  const wg = cal.wheelGHeightMm == null ? undefined : Number(cal.wheelGHeightMm);
   const parseWheelCircle = (rawVal: unknown): PhotoSceneV6["calibration"]["wheelCircle"] => {
     const rawCircle = record(rawVal), rawCenter = record(rawCircle.center);
     const cx = Number(rawCenter.x), cy = Number(rawCenter.y), cr = Number(rawCircle.radiusPx);
@@ -132,6 +135,7 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
       source: cal.source === "diagonal" ? "diagonal" : cal.source === "wheel" ? "wheel" : "wheelbase",
       diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null,
       wheelBsdMm: Number.isFinite(wbsd) && wbsd > 0 ? wbsd : null,
+      ...(wg !== undefined && Number.isFinite(wg) && wg >= 0 ? { wheelGHeightMm: wg } : {}),
       wheelCircle,
       frontWheelCircle,
     },

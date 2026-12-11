@@ -4,7 +4,7 @@ import { clearPointHistory } from "../app/editor";
 import { bitmapSize, invalidateDecodes, type SceneBitmap } from "../app/runtime";
 import type { CompareModel, Points } from "../domain/types";
 import { normalizePhotoScene, norm180, stripExt } from "../domain/scenes";
-import { getCal, WHEEL_PRESETS } from "../domain/measurements";
+import { getCal, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS } from "../domain/measurements";
 import { build } from "../domain/chart-geometry";
 import { chartCanvas } from "./chart-renderer";
 import { publishPhotoSequence } from "../app/browser-hooks";
@@ -100,6 +100,9 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
       d.editor.wheelBsdMm = bsd;
       d.editor.wheelBsdRaw = String(bsd);
     }
+    const gHeight = scene.calibration.wheelGHeightMm ?? WHEEL_G_HEIGHT_MM;
+    d.editor.wheelGHeightMm = gHeight;
+    d.editor.wheelGHeightRaw = String(gHeight);
     d.editor.wheelCircle = scene.calibration.wheelCircle ?? null;
     d.editor.frontWheelCircle = scene.calibration.frontWheelCircle ?? null;
     d.editor.wheelCalPoints = null;
@@ -217,7 +220,7 @@ export function levelScene(store: AppStore): void {
     points: s.editor.points, wheelbaseMm: s.editor.wheelbaseMm,
     calibration: {
       source: s.editor.scaleSource, diagonalMm: s.editor.diagonalMm,
-      wheelBsdMm: s.editor.wheelBsdMm, wheelCircle: s.editor.wheelCircle, frontWheelCircle: s.editor.frontWheelCircle,
+      wheelBsdMm: s.editor.wheelBsdMm, wheelGHeightMm: s.editor.wheelGHeightMm, wheelCircle: s.editor.wheelCircle, frontWheelCircle: s.editor.frontWheelCircle,
     },
   });
   if (!cal) return;

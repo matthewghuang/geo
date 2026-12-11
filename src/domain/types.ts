@@ -24,7 +24,7 @@ export interface Projection { h: number; v: number; setback: number; height: num
 export interface SceneCalibrationInput {
   points: Points; wheelbaseMm: number; calibration: {
     source: ScaleSource; diagonalMm: number | null;
-    wheelBsdMm?: number | null; wheelCircle?: WheelCircle | null; frontWheelCircle?: WheelCircle | null;
+    wheelBsdMm?: number | null; wheelGHeightMm?: number | null; wheelCircle?: WheelCircle | null; frontWheelCircle?: WheelCircle | null;
   };
 }
 export interface SceneResults {
