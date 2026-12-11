@@ -211,11 +211,12 @@ export function PhotoPanel(props: StoreProps) {
         )}
       </div>
       <div id="calOut">{calText}</div>
+      <div className="caption">Axle and BB markers target the camera-facing hub/spindle end. Perspective reads assume Z offsets of 75 mm for the rear axle and BB spindle and 52 mm for the front axle.</div>
       <div id="levelRow">
         <Button id="btnLevel" variant="ghost"
           disabled={locked || !(store.runtime.img && cal && Math.abs(cal.rollDeg) > 0.05) || (editor.flattenImage && !!cal?.homography)}
           onClick={commands.levelScene}>Level image</Button>
-        <Button id="btnResetRot" variant="ghost" disabled={locked || !store.runtime.levelSnap}
+        <Button id="btnResetRot" variant="ghost" disabled={locked || !store.runtime.levelSnap || (editor.flattenImage && !!cal?.homography)}
           onClick={commands.resetRotation}>Reset rotation</Button>
       </div>
       <div id="crossCheck" className={crossCheckWarning(cross) ? "amber" : ""}>{crossText}</div>
@@ -236,7 +237,7 @@ export function PhotoPanel(props: StoreProps) {
         <span id="outTipSUnit">{tip && tip.setback < 0 ? "mm ahead" : "mm"}</span>
       </div>
       <div>Tip height: <span className="val" id="outTipH">{fmt(tip?.dist)}</span> mm</div>
-      <div id="warn" className="warn">{warns.filter(Boolean).join(" · ")}</div>
+      <div id="warn" className="warn">{[...new Set(warns.filter(Boolean))].join(" · ")}</div>
       <h3>Frame &amp; bar vs BB</h3>
       <div id="outHT">Head tube: stack {fmt(ht?.stack)} · reach {fmt(ht?.reach)} mm</div>
       <div id="outBar">Handlebar: stack {fmt(bar?.stack)} · reach {fmt(bar?.reach)} mm</div>

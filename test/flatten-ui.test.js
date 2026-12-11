@@ -122,6 +122,23 @@ async function launchBrowser() {
     assert.equal(await page.locator('#btnScaleWheelbase').count(), 0, 'wheelbase scale toggle removed');
     assert.equal(await page.locator('#wheelbaseInput').count(), 0, 'wheelbase input removed');
 
+    // Enter on a focused wheel-calibration button must activate that button,
+    // not the global shortcut that finishes calibration.
+    await page.locator('#btnCalibrateRearWheel').click();
+    await page.locator('#btnFinishWheelCal').waitFor({ state: 'visible' });
+    await page.locator('#btnClearWheelCal').click();
+    await page.locator('#btnCalibrateWheel').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#btnFinishWheelCal').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#btnCalibrateRearWheel').isVisible(), true, 'Enter activated Cancel instead of finishing calibration');
+
+    // Escape still cancels calibration when a calibration button has focus.
+    await page.locator('#btnCalibrateRearWheel').click();
+    await page.locator('#btnFinishWheelCal').waitFor({ state: 'visible' });
+    await page.locator('#btnCalibrateWheel').focus();
+    await page.keyboard.press('Escape');
+    await page.locator('#btnFinishWheelCal').waitFor({ state: 'hidden' });
+
     const measureCanvasRims = () => page.locator('#canvas').evaluate((canvas) => {
       const ctx = canvas.getContext('2d');
       const { width, height } = canvas;
@@ -229,6 +246,15 @@ async function launchBrowser() {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const restored = await measureCanvasRims();
     assert.ok(Math.abs(restored.front.cy - restored.rear.cy) > 15, `toggling off restores raw tilted photo, got ${JSON.stringify(restored)}`);
+
+    // Flatten disables reset rotation the same way it disables level.
+    await page.locator('#btnLevel').click();
+    await page.waitForFunction(() => !document.querySelector('#btnResetRot')?.disabled);
+    assert.equal(await page.locator('#btnLevel').isDisabled(), true, 'Level image disabled after leveling');
+    await page.locator('#btnParallaxFlatten').click();
+    await page.waitForFunction(() => document.querySelector('#btnParallaxFlatten')?.getAttribute('aria-pressed') === 'true');
+    assert.equal(await page.locator('#btnResetRot').isDisabled(), true, 'Reset rotation disabled when flattened');
+    assert.equal(await page.locator('#btnLevel').isDisabled(), true, 'Level image disabled when flattened');
 
     assert.deepEqual(errors, [], 'no console or page errors');
     console.log('PASS flatten UI test', {

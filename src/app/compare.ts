@@ -17,6 +17,9 @@ export function createCompareCommands(store: AppStore) {
         suspendChartForm(s);
         s.compare.included = cmpSyncIncluded(s.tabs, compareSettings(s));
         s.compare.active = true; s.activeId = "compare";
+        s.editor.wheelCalPoints = null;
+        s.editor.wheelCalTarget = null;
+        s.editor.wheelCalSelected = null;
         Object.assign(s.menu, { tabId: null, renameId: null, tool: false });
       });
       persist();

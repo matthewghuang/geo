@@ -166,35 +166,36 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       store.redraw(); return;
     }
+    const snapshot = store.getSnapshot();
+    const wheelCal = snapshot.editor.wheelCalPoints !== null &&
+      !snapshot.compare.active && !snapshot.editor.chartScene && !snapshot.chartForm.open;
     if (event.key === "Escape") {
-      if (store.getSnapshot().editor.wheelCalPoints !== null) {
+      if (wheelCal) {
         commands.cancelWheelCalibration();
         return;
       }
-      if (store.getSnapshot().menu.tabId)
+      if (snapshot.menu.tabId)
         store.update((draft) => { draft.menu.tabId = null; draft.menu.renameId = null; draft.menu.renameValue = ""; });
       else commands.closeMenus();
       return;
     }
-    if (event.key === "Enter" && store.getSnapshot().editor.wheelCalPoints !== null) {
-      if (focusIn("input, textarea, select")) return;
+    if (event.key === "Enter" && wheelCal) {
+      if (focusIn(CONTROL)) return;
       event.preventDefault();
       commands.finishWheelCalibration();
       return;
     }
-    if ((event.key === "Backspace" || event.key === "Delete") && store.getSnapshot().editor.wheelCalPoints !== null) {
-      if (focusIn("input, textarea, select")) return;
+    if ((event.key === "Backspace" || event.key === "Delete") && wheelCal) {
+      if (focusIn(CONTROL)) return;
       event.preventDefault();
-      const snap = store.getSnapshot().editor;
-      if (snap.wheelCalSelected !== null) commands.deleteWheelCalPoint();
+      if (snapshot.editor.wheelCalSelected !== null) commands.deleteWheelCalPoint();
       else commands.undoWheelCalPoint();
       return;
     }
-    const snapshot = store.getSnapshot();
     if (focusIn(CONTROL) || snapshot.compare.active || snapshot.editor.chartScene) return;
     const dir = DIRS[event.key];
     if (!dir) return;
-    if (snapshot.editor.wheelCalPoints !== null && snapshot.editor.wheelCalSelected !== null) {
+    if (wheelCal && snapshot.editor.wheelCalSelected !== null) {
       event.preventDefault();
       const step = event.shiftKey ? 5 : 1;
       commands.nudgeWheelCalPoint(dir[0] * step, dir[1] * step);

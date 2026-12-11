@@ -84,18 +84,28 @@ function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cali
 }
 function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
   const bb = s.editor.points.bb!, L = o.L, z = o.zoom;
-  const bb0 = Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM);
-  const bb0D = mapPt(bb0, rect);
+  const bbW = rect ? Geom.unprojectPoint(bb, cal, BB_SPINDLE_OFFSET_MM) : null;
+  if (rect && !bbW) return;
+  const bb0D = rect && bbW
+    ? worldToRectified(bbW.x, bbW.y, rect)
+    : mapPt(Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM), rect);
   const Rmm = s.measurements.result?.d ?? null;
-  const axleSpanMm = s.editor.points.rear && s.editor.points.front
+  const rawAxleSpanMm = s.editor.points.rear && s.editor.points.front
     ? Geom.distanceMm(s.editor.points.front, s.editor.points.rear, cal, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM)
     : 1000;
-  const rayMm = Math.max(axleSpanMm * 0.55, Rmm ? Rmm * 1.1 : 0);
-  const at = (a: number, r: number) => mapPt(Geom.pointAtAngle(bb, cal, a, r, BB_SPINDLE_OFFSET_MM), rect);
+  const axleSpanMm = Number.isFinite(rawAxleSpanMm) && rawAxleSpanMm > 0 ? rawAxleSpanMm : 1000;
+  const rayMm = Math.max(axleSpanMm * 0.55, Rmm != null && Number.isFinite(Rmm) ? Rmm * 1.1 : 0);
+  const at = (a: number, r: number) => {
+    if (rect && bbW) {
+      const t = (a * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t);
+      return worldToRectified(bbW.x - r * c, bbW.y + r * sn, rect);
+    }
+    return mapPt(Geom.pointAtAngle(bb, cal, a, r, BB_SPINDLE_OFFSET_MM), rect);
+  };
   fan(ctx, labels, bb0D, at, {
     from: 60, to: 90, rayR: rayMm, rayW: (1 * L) / z, extW: (1.2 * L) / z, labelR: rayMm * 1.17,
   });
-  if (Rmm == null) return;
+  if (Rmm == null || !Number.isFinite(Rmm)) return;
   const e = s.measurements.result!.e;
   line(ctx, bb0D, at(e, rayMm * 1.1), { color: "#cf7018", width: (2.5 * L) / z });
   labels.push({ ...mapPt(s.editor.points.saddle!, rect), text: "eSTA " + e.toFixed(1) + "\u00b0", color: "#ffd9a8", outline: "#5b3608", dx: 10, dy: -10 });
@@ -248,6 +258,8 @@ function drawOneWheel(
     if (!active && axleMarker) {
       const offsetPx = Geom.len(Geom.sub(axleMarker, estAxle));
       if (offsetPx >= 2) {
+        // Axle markers target the camera-facing hub end. The visible hub centre
+        // therefore sits REAR/FRONT_AXLE_OFFSET_MM toward the camera of the wheel plane.
         const hubZ = prefix === "Front" ? FRONT_AXLE_OFFSET_MM : REAR_AXLE_OFFSET_MM;
         const offsetMm = cal ? Geom.distanceMm(axleMarker, estAxle, cal, hubZ, hubZ) : null;
         const warn = offsetMm != null ? offsetMm > 5 : offsetPx > 8;
@@ -312,7 +324,9 @@ function drawOneWheel(
           drewProjected = true;
         }
       }
-      if (!drewProjected && wc.ellipse) {
+      // Raw pixel geometry is only valid on the unrectified photo. On a rectified
+      // canvas a failed inverse map must not fall back to raw coordinates.
+      if (!drewProjected && wc.ellipse && !rect) {
         ctx.save();
         if (dash) ctx.setLineDash(dash);
         ctx.beginPath();
@@ -322,7 +336,7 @@ function drawOneWheel(
         ctx.restore();
         drewProjected = true;
       }
-      if (!drewProjected) {
+      if (!drewProjected && !rect) {
         circle(ctx, centerD, radiusPx, { fill, stroke: color, width, dash });
       }
       const ovalText = !cal?.homography && wc.ovalizationPct != null ? ` · oval ${fmt1(wc.ovalizationPct)}%` : "";
@@ -332,7 +346,8 @@ function drawOneWheel(
   }
   if (rimPts?.length) {
     rimPts.forEach((pt, i) => {
-      const ptD = mapPt(pt, rect);
+      const ptD = rect ? rawToRectified(pt, rect) : pt;
+      if (!ptD) return;
       circle(ctx, ptD, (3.5 * L) / z, { fill: active ? color : `rgba(${fillRgb}, 0.7)`, stroke: "#ffffff", width: (1 * L) / z });
       if (active && selectedIdx === i) {
         circle(ctx, ptD, (8 * L) / z, { stroke: color, width: (1.2 * L) / z, dash: [(3 * L) / z, (3 * L) / z] });
