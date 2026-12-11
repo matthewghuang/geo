@@ -1,4 +1,5 @@
 import * as Geom from "./geometry";
+import { fitDualWheelHomography } from "./homography";
 import type { Calibration, SceneCalibrationInput, Projection, Point, PhotoGeometryResults, WheelCircle } from "./types";
 const DEG = 180 / Math.PI;
 export const WHEEL_G_HEIGHT_MM = 5.5;
@@ -98,7 +99,17 @@ export function sceneCalibration(scene: SceneCalibrationInput): Calibration | nu
       const parallax = uFront > 1
         ? { origin: rear!.center, uRear: 0, uFront, sRear, sFront, parallaxPct }
         : undefined;
-      return { mmPerPx: 1 / pxPerMm, pxPerMm, forward: cal.forward, up, rollDeg, ...(parallax ? { parallax } : {}) };
+      const homography = rear!.points && rear!.points.length >= 5 && front!.points && front!.points.length >= 5
+        ? fitDualWheelHomography(
+            rear!.points, front!.points, rear!.center, front!.center,
+            rear!.radiusPx, front!.radiusPx, diamMm, cal.forward, up,
+          ) ?? undefined
+        : undefined;
+      return {
+        mmPerPx: 1 / pxPerMm, pxPerMm, forward: cal.forward, up, rollDeg,
+        ...(parallax ? { parallax } : {}),
+        ...(homography ? { homography } : {}),
+      };
     }
     const single = hasRear ? rear! : front!;
     const diamPx = single.radiusPx * 2;
@@ -119,7 +130,7 @@ export function crossCheckData(scene: SceneCalibrationInput): CrossCheck | null 
   const axlePx = Geom.len(Geom.sub(p.front, p.rear)), sBB = Geom.len(Geom.sub(p.saddle, p.bb));
   if (!(axlePx > 0 && sBB > 0)) return null;
   if (scene.calibration.source === "diagonal" || scene.calibration.source === "wheel") {
-    const reads = cal.parallax ? Geom.distanceMm(p.front, p.rear, cal) : axlePx * cal.mmPerPx;
+    const reads = (cal.homography || cal.parallax) ? Geom.distanceMm(p.front, p.rear, cal) : axlePx * cal.mmPerPx;
     const delta = reads - scene.wheelbaseMm;
     return { label: "wheelbase", reads, ref: scene.wheelbaseMm, delta, pct: scene.wheelbaseMm ? delta / scene.wheelbaseMm * 100 : null };
   }

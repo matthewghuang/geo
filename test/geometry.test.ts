@@ -389,5 +389,51 @@ ok('dual-wheel calibration corrects perspective parallax in measurements', () =>
     approx(imported.scene.calibration.frontWheelCircle!.radiusPx, rFrontPx, 1e-6);
   }
 });
+ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch', () => {
+  const f = 1200, z0 = 2400;
+  const yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  // R = Rx(pitch) * Ry(yaw)
+  const proj = (X: number, Y: number) => {
+    // Rotate (X - 500, Y, 0) around bike midpoint
+    const x1 = (X - 500) * cy;
+    const y1 = Y;
+    const z1 = -(X - 500) * sy;
+    const x2 = x1;
+    const y2 = y1 * cp - z1 * sp;
+    const z2 = y1 * sp + z1 * cp + z0;
+    return { x: 600 + (f * x2) / z2, y: 500 - (f * y2) / z2 };
+  };
+  const diamMm = M.wheelOuterDiameterMm(622); // 633 mm
+  const R = diamMm / 2;
+  const angles = [0, 45, 90, 135, 180, 225, 270, 315];
+  const rearRim = angles.map((deg) => proj(R * Math.cos(deg * Math.PI / 180), R * Math.sin(deg * Math.PI / 180)));
+  const frontRim = angles.map((deg) => proj(1000 + R * Math.cos(deg * Math.PI / 180), R * Math.sin(deg * Math.PI / 180)));
+  const rearFit = M.fitWheelCircle(rearRim)!;
+  const frontFit = M.fitWheelCircle(frontRim)!;
+  const pts = photoPoints();
+  pts.rear = proj(0, 0);
+  pts.front = proj(1000, 0);
+  pts.bb = proj(400, -70);
+  pts.saddle = proj(260, 580); // true setback = 140 mm, true height = 650 mm
+  const scene: SceneCalibrationInput = {
+    points: pts,
+    wheelbaseMm: 1000,
+    calibration: {
+      source: 'wheel',
+      diagonalMm: null,
+      wheelBsdMm: 622,
+      wheelCircle: rearFit,
+      frontWheelCircle: frontFit,
+    },
+  };
+  const calH = M.sceneCalibration(scene)!;
+  assert.ok(calH.homography, 'expected 2D homography calibration');
+  assert.ok(calH.homography!.rmsPx < 0.2, `expected low RMS, got ${calH.homography!.rmsPx}`);
+  const q = G.project(pts.saddle, pts.bb, calH);
+  approx(q.height, 650, 1.5);
+  approx(q.setback, 140, 1.5);
+});
 
 console.log('\n' + passed + ' tests passed');

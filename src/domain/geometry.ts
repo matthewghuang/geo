@@ -28,7 +28,21 @@ function pointMm(p: Point, cal: Calibration): { x: number; y: number } {
   const s = Math.max(1e-6, px.sRear + (px.sFront - px.sRear) * t);
   return { x: u / s, y: v / s };
 }
+function unprojectHomography(p: Point, cal: Calibration): { x: number; y: number } {
+  const h = cal.homography!;
+  const dx = p.x - h.cx, dy = p.y - h.cy;
+  const u = dx * cal.forward.x + dy * cal.forward.y;
+  const v = dx * cal.up.x + dy * cal.up.y;
+  const m = h.invH;
+  const w = m[6] * u + m[7] * v + m[8];
+  return { x: (m[0] * u + m[1] * v + m[2]) / w, y: (m[3] * u + m[4] * v + m[5]) / w };
+}
 export function project(p: Point, bb: Point, cal: Calibration): Projection {
+  if (cal.homography) {
+    const a = unprojectHomography(p, cal), b = unprojectHomography(bb, cal);
+    const h = a.x - b.x, v = a.y - b.y;
+    return { h, v, setback: -h, height: v };
+  }
   if (cal.parallax) {
     const a = pointMm(p, cal), b = pointMm(bb, cal);
     const h = a.x - b.x, v = a.y - b.y;

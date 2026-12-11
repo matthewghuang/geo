@@ -11,9 +11,13 @@ export interface WheelCircle { center: Point; radiusPx: number; points?: Point[]
 export interface ParallaxCalibration {
   origin: Point; uRear: number; uFront: number; sRear: number; sFront: number; parallaxPct: number;
 }
+export interface HomographyCalibration {
+  invH: number[]; cx: number; cy: number; yawDeg: number; pitchDeg: number; rmsPx: number;
+}
 export interface Calibration {
   mmPerPx: number; pxPerMm: number; forward: Point; up: Point; rollDeg: number;
   parallax?: ParallaxCalibration;
+  homography?: HomographyCalibration;
 }
 export interface Projection { h: number; v: number; setback: number; height: number }
 export interface SceneCalibrationInput {

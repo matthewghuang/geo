@@ -157,14 +157,18 @@ export function PhotoPanel(props: StoreProps) {
             </div>
             {wheelCalActive && (
               <div id="wheelCalHint" className="cal-hint">
-                {`Click 3+ points along the ${editor.wheelCalTarget ?? "rear"} outer rim (4+ recommended for fisheye check). ${editor.wheelCalPoints!.length} placed.`}
+                {`Click 3+ points along the ${editor.wheelCalTarget ?? "rear"} outer rim (5+ per wheel for full 2D perspective fix). ${editor.wheelCalPoints!.length} placed.`}
               </div>
             )}
-            {cal?.parallax && (
+            {cal?.homography ? (
               <div id="wheelParallaxInfo" className="cal-formula">
-                {`Parallax: ${fmt(cal.parallax.parallaxPct)}% (${cal.parallax.sFront > cal.parallax.sRear ? "front closer" : cal.parallax.sRear > cal.parallax.sFront ? "rear closer" : "level"}) — perspective correction active`}
+                {`2D perspective fix active · yaw ${fmt(Math.abs(cal.homography.yawDeg))}° · pitch ${fmt(Math.abs(cal.homography.pitchDeg))}° · fit RMS ${cal.homography.rmsPx.toFixed(1)} px`}
               </div>
-            )}
+            ) : cal?.parallax ? (
+              <div id="wheelParallaxInfo" className="cal-formula">
+                {`Parallax: ${fmt(cal.parallax.parallaxPct)}% (${cal.parallax.sFront > cal.parallax.sRear ? "front closer" : cal.parallax.sRear > cal.parallax.sFront ? "rear closer" : "level"}) — 1D perspective correction active`}
+              </div>
+            ) : null}
             {wheelOvalWarn && (
               <div id="wheelOvalWarn" className={wheelOvalWarn.level === "high" ? "cal-oval-high" : "cal-oval-mod"}>
                 {wheelOvalWarn.message}
