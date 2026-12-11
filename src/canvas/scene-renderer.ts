@@ -233,10 +233,11 @@ function drawOneWheel(
   const L = o.L, arm = (8 * L) / z;
   if (wc) {
     const { center, radiusPx } = wc;
-    const estAxle = !active ? estimatedAxlePoint(prefix === "Front" ? "front" : "rear", wc, cal) : center;
+    const target = prefix === "Front" ? "front" : "rear";
+    const estAxle = !active ? estimatedAxlePoint(target, wc, cal) : center;
     const estAxleD = mapPt(estAxle, rect);
     const centerD = mapPt(center, rect);
-    // Estimated visible axle position circle + crosshair (accounts for hub offset when 2D homography is active)
+    // The crosshair marks the camera-facing end, not the bike centerline.
     circle(ctx, estAxleD, (12 * L) / z, {
       fill: `rgba(${fillRgb}, 0.14)`,
       stroke: color,
@@ -246,12 +247,21 @@ function drawOneWheel(
     line(ctx, { x: estAxleD.x - arm, y: estAxleD.y }, { x: estAxleD.x + arm, y: estAxleD.y }, { color, width: (1.5 * L) / z });
     line(ctx, { x: estAxleD.x, y: estAxleD.y - arm }, { x: estAxleD.x, y: estAxleD.y + arm }, { color, width: (1.5 * L) / z });
     circle(ctx, estAxleD, (2.5 * L) / z, { fill: color });
+    if (!active && cal?.homography) {
+      const x = target === "front" ? cal.homography.W : 0;
+      const centerline = rect ? worldToRectified(x, 0, rect) : Geom.worldToImage(x, 0, cal, 0);
+      const visible = rect ? rawToRectified(estAxle, rect) : estAxle;
+      if (centerline && visible) {
+        // Same world X/Y at both ends. Only depth changes along this segment.
+        line(ctx, centerline, visible, { color, width: (2 * L) / z });
+        circle(ctx, centerline, (3.5 * L) / z, { fill: "#fff", stroke: color, width: L / z });
+        labels?.push({ x: centerline.x, y: centerline.y, text: "Centerline", color, dx: 0, dy: 14, size: 10 });
+      }
+    }
     if (!active && axleMarker) {
       const offsetPx = Geom.len(Geom.sub(axleMarker, estAxle));
       if (offsetPx >= 2) {
-        // Axle markers target the camera-facing hub end. The visible hub centre
-        // therefore sits REAR/FRONT_AXLE_OFFSET_MM toward the camera of the wheel plane.
-        const hubZ = prefix === "Front" ? FRONT_AXLE_OFFSET_MM : REAR_AXLE_OFFSET_MM;
+        const hubZ = target === "front" ? FRONT_AXLE_OFFSET_MM : REAR_AXLE_OFFSET_MM;
         const offsetMm = cal ? Geom.distanceMm(axleMarker, estAxle, cal, hubZ, hubZ) : null;
         const warn = offsetMm != null ? offsetMm > 5 : offsetPx > 8;
         const lineColor = warn ? "#f59e0b" : color;

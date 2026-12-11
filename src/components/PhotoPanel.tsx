@@ -211,7 +211,12 @@ export function PhotoPanel(props: StoreProps) {
         )}
       </div>
       <div id="calOut">{calText}</div>
-      <div className="caption">Click the camera-facing hub ends and the exterior crank spindle. Perspective correction uses axle offsets of 75 mm rear and 52 mm front. The crank spindle point is used as clicked.</div>
+      <div className="caption">
+        Click the center of each axle where you see it on the camera-facing side of the frame, not on the bike centerline.
+        With 2D perspective correction, a solid line connects the estimated visible axle to the suggested centerline position.
+        A dashed line with Δ shows any measured gap from your click to the estimated visible axle.
+        Click the exterior crank spindle as shown in the photo.
+      </div>
       <div id="levelRow">
         <Button id="btnLevel" variant="ghost"
           disabled={locked || !(store.runtime.img && cal && Math.abs(cal.rollDeg) > 0.05) || (editor.flattenImage && !!cal?.homography)}
