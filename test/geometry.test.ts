@@ -873,5 +873,41 @@ ok('suggested axle position stays invariant when dragging axle markers and stabl
     assert.ok(Math.hypot(fit5.center.x - 500, fit5.center.y - 500) < 12, `5-pt rim center jumped: ${Math.hypot(fit5.center.x - 500, fit5.center.y - 500)}`);
   }
 });
+ok('2D homography focal prior scales with image resolution to prevent axles dropping too low on high-res photos', () => {
+  const imgW = 4000, imgH = 3000, f35 = 26;
+  const f = (f35 / Math.hypot(36, 24)) * Math.hypot(imgW, imgH), z0 = 2500;
+  const yaw = 3 * Math.PI / 180, pitch = -8 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj3d = (X: number, Y: number, Z = 0) => {
+    const x1 = (X - 500) * cy - Z * sy, y1 = Y - 500, z1 = -(X - 500) * sy - Z * cy;
+    const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
+    return { x: imgW / 2 + (f * x1) / z2, y: imgH / 2 - (f * y2) / z2 };
+  };
+  let seed = 77;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed / 4294967296) * 2 - 1; };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const top6 = [-20, 25, 70, 115, 160, 200];
+  const rearRim = top6.map((d) => { const p = proj3d(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0); return { x: p.x + rand() * 3, y: p.y + rand() * 3 }; });
+  const frontRim = top6.map((d) => { const p = proj3d(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0); return { x: p.x + rand() * 3, y: p.y + rand() * 3 }; });
+  const rearWc = M.fitWheelCircle(rearRim)!, frontWc = M.fitWheelCircle(frontRim)!;
+  const trueR = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM), trueF = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
+  for (const passExif of [false, true]) {
+    const cal = M.sceneCalibration({
+      points: { ...photoPoints(), rear: trueR, front: trueF },
+      wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+      calibration: {
+        source: 'wheel', diagonalMm: null, wheelBsdMm: 622,
+        ...(passExif ? { focalLength35mm: f35 } : {}),
+        wheelCircle: rearWc, frontWheelCircle: frontWc,
+      },
+    })!;
+    const estR = M.estimatedAxlePoint('rear', rearWc, cal);
+    const estF = M.estimatedAxlePoint('front', frontWc, cal);
+    const errRyMm = Math.abs(estR.y - trueR.y) / cal.pxPerMm;
+    const errFyMm = Math.abs(estF.y - trueF.y) / cal.pxPerMm;
+    assert.ok(errRyMm < 5, `rear vertical error too large (exif=${passExif}): ${errRyMm.toFixed(1)} mm`);
+    assert.ok(errFyMm < 5, `front vertical error too large (exif=${passExif}): ${errFyMm.toFixed(1)} mm`);
+  }
+});
 
 console.log('\n' + passed + ' tests passed');

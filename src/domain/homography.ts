@@ -121,19 +121,21 @@ export function fitDualWheelHomography(
   const sFront = (frontRadiusPx * 2) / diamMm;
   const s0 = (sRear + sFront) / 2;
   const W0 = axlePx / s0;
+  const avgR = (rearRadiusPx + frontRadiusPx) / 2;
   const refDiag = imgSize
     ? Math.hypot(imgSize.width, imgSize.height)
     : Math.max(axlePx * 2.2, Math.max(rearRadiusPx, frontRadiusPx) * 6);
   const hasExif = !!(imgSize && options?.focalLength35mm && options.focalLength35mm >= 8 && options.focalLength35mm <= 2000);
-  const f0 = hasExif ? focalLengthPxFrom35mm(options!.focalLength35mm!, imgSize!) : refDiag * 0.9;
+  const f0 = hasExif ? focalLengthPxFrom35mm(options!.focalLength35mm!, imgSize!) : refDiag * 0.85;
   const logK0 = Math.log(1 / f0);
+  const minF = hasExif ? Math.min(refDiag * 0.45, f0 * 0.7) : refDiag * 0.45;
   const logKMin = Math.log(1 / (refDiag * 15));
-  const logKMax = Math.log(1 / (refDiag * 0.25));
+  const logKMax = Math.log(1 / minF);
   const sinPsi0 = Math.max(-0.55, Math.min(0.55, (1 - sRear / sFront) / (axlePx / f0)));
   const psi0 = Math.asin(sinPsi0);
-  const wK = hasExif ? 2.0 : 0.6;
-
-  // p = [u0, v0, s, W, alpha, psi, phi, logK]
+  // Scale regularization with pixel radius so high-res photos do not let click noise collapse focal length.
+  const wK = (hasExif ? 0.05 : 0.015) * avgR;
+  const wAng = 0.001 * avgR;
   let params = [ru0, rv0, s0, W0, 0, psi0, 0, logK0];
 
   const nRim = rUV.length + fUV.length;
@@ -172,8 +174,8 @@ export function fitDualWheelHomography(
     };
     if (!addWheel(rUV, 0) || !addWheel(fUV, W)) return null;
     // Regularization for 0-tilt conditioning and focal length prior
-    res[idx++] = psi * 0.05;
-    res[idx++] = phi * 0.05;
+    res[idx++] = psi * wAng;
+    res[idx++] = phi * wAng;
     res[idx++] = (logK - logK0) * wK;
     return res;
   };
