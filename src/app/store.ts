@@ -17,6 +17,7 @@ import { createExportCommands } from "./exports";
 import { runDemo } from "./demo";
 import { sceneCalibration, currentResults, tipResults, stackReachResults, photoGeometryResults, crossCheckData, ghostData, WHEEL_G_HEIGHT_MM } from "../domain/measurements";
 import { installBrowserHooks } from "./browser-hooks";
+import type { HeadTubeGuide } from "../canvas/head-tube-guide";
 export interface EditorState {
   points: Points; selected: PointKey | null; scaleSource: ScaleSource;
   diagonalMm: number | null; diagonalRaw: string;
@@ -56,6 +57,7 @@ interface ChartDraft { name: string; values: Record<string, string>; error: stri
 export interface AppSnapshot {
   measurements: MeasurementCache; tabs: TabRecord[]; activeId: string | null; editor: EditorState;
   protractor: { on: boolean; theta: number };
+  headTubeGuide: HeadTubeGuide | null;
   compare: { active: boolean; included: string[] | null; refId: string | null; overlay: boolean; opacity: number; alignMode: "axle" };
   chartForm: ChartDraft & { open: boolean; editId: string | null };
   chartDrafts: Record<string, ChartDraft | undefined>; pointHistory: Record<string, PointHistoryEntry[] | undefined>;
@@ -72,6 +74,7 @@ export interface AppCommands {
   updateCompareFit(id: string, patch: Partial<Record<FitField, number | null>>): string | null;
   setTheta(value: number): void; setProtractor(on: boolean): void; selectPoint(key: PointKey | null): void;
   placePoint(key: PointKey, point: Point): void; movePoint(key: PointKey, point: Point): void;
+  startHeadTubeGuide(): void; placeHeadTubeEnds(top: Point, bottom: Point): void;
   beginPointDrag(): void; endPointDrag(): void; nudgeSelected(dx: number, dy: number): void;
   deleteSelected(): void; clearPoints(): void; undoPoint(): void;
   setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void;
@@ -169,6 +172,7 @@ function initialState(): AppSnapshot {
   };
   return {
     measurements: measurements(editor, 76), tabs: [], activeId: null, editor, protractor: { on: false, theta: 76 },
+    headTubeGuide: null,
     compare: { active: false, included: null, refId: null, overlay: false, opacity: 0.5, alignMode: "axle" },
     chartForm: { open: false, editId: null, name: "", values: {}, error: "" }, chartDrafts: {}, pointHistory: {},
     menu: { tabId: null, x: 0, y: 0, tool: false, point: null, renameId: null, renameValue: "" },
@@ -187,7 +191,13 @@ export function createAppStore(): AppStore {
     update(mutator, sceneChanged = false) {
       const draft = clone(snapshot);
       mutator(draft);
-      if (!sameScene(snapshot.editor, draft.editor) || snapshot.protractor.theta !== draft.protractor.theta)
+      const sceneDiffers = !sameScene(snapshot.editor, draft.editor);
+      if (draft.headTubeGuide && (sceneDiffers || snapshot.activeId !== draft.activeId ||
+        snapshot.editor.flattenImage !== draft.editor.flattenImage || snapshot.editor.rotationDeg !== draft.editor.rotationDeg ||
+        draft.editor.wheelCalPoints !== null || draft.editor.chartScene || draft.compare.active || draft.chartForm.open)) {
+        draft.headTubeGuide = null;
+      }
+      if (sceneDiffers || snapshot.protractor.theta !== draft.protractor.theta)
         draft.measurements = measurements(draft.editor, draft.protractor.theta);
       if (sameEditor(snapshot.editor, draft.editor)) draft.editor = snapshot.editor;
       if (snapshot.protractor.on === draft.protractor.on && snapshot.protractor.theta === draft.protractor.theta)

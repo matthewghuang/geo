@@ -31,6 +31,7 @@ function resetCalibration(d: AppSnapshot): void {
   d.editor.wheelCalSelected = null;
 }
 function resetEditor(d: AppSnapshot, patch: Partial<AppSnapshot["editor"]>): void {
+  d.headTubeGuide = null;
   resetCalibration(d);
   d.editor = { ...d.editor, points: emptyPoints(), selected: null, imageSize: null, focalLength35mm: null, flattenImage: false, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
   d.warning = ""; d.selfCheck = "";

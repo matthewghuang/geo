@@ -2,6 +2,7 @@ import type { AppStore } from "../app/store";
 import { POINT_KEYS, type Point, type PointKey } from "../domain/types";
 import { rawToRectified, rectifiedToRaw, type RectifyTransform } from "../domain/rectify";
 import { activeRectify } from "./rectify";
+import { hitGuide, projectOnGuide, type GuideHit, type HeadTubeGuide } from "./head-tube-guide";
 const HIT_ORDER = [...POINT_KEYS].reverse();
 const CONTROL = "input, textarea, select, button, summary, [role=button], [role=slider], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=checkbox], [role=switch]";
 const DIRS: Record<string, [number, number]> = {
@@ -39,6 +40,7 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
   let candidate: {
     pointerId: number; start: Point; image: Point | null; hit: PointKey | null; wheelHit: number | null;
     viewX: number; viewY: number; spacePan: boolean;
+    guide: HeadTubeGuide | null; guideHit: GuideHit;
   } | null = null;
   on(canvas, "pointerdown", (event) => {
     const snapshot = store.getSnapshot();
@@ -51,6 +53,8 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     const locked = snapshot.compare.active || !!snapshot.editor.chartScene;
     const wheelCal = !locked && !runtime.spaceDown && snapshot.editor.wheelCalPoints !== null;
     const rect = activeRectify(snapshot, runtime.img);
+    const guide = runtime.spaceDown ? null : snapshot.headTubeGuide;
+    const guideHit = guide && !guide.picking ? hitGuide(guide, imagePosition(point), 10 / runtime.view.zoom) : null;
     let hit: PointKey | null = null;
     let wheelHit: number | null = null;
     if (wheelCal) {
@@ -62,7 +66,7 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
         }
       }
       if (wheelHit !== null) commands.selectWheelCalPoint(wheelHit);
-    } else if (!locked && !runtime.spaceDown) {
+    } else if (!locked && !runtime.spaceDown && !guide) {
       for (const key of HIT_ORDER) {
         const rawMarker = snapshot.editor.points[key];
         const marker = rawMarker ? displayedPoint(rawMarker, rect) : null;
@@ -77,6 +81,7 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
       hit: locked || runtime.spaceDown ? null : hit,
       wheelHit: locked || runtime.spaceDown ? null : wheelHit,
       viewX: runtime.view.x, viewY: runtime.view.y, spacePan: runtime.spaceDown,
+      guide, guideHit,
     };
     try { canvas.setPointerCapture(event.pointerId); } catch { /* Capture can be unavailable. */ }
     store.redraw();
@@ -86,6 +91,21 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     runtime.pointer = { ...point, inside: true };
     const pending = candidate;
     if (pending && pending.pointerId === event.pointerId) {
+      const guide = pending.guide;
+      if (guide && pending.guideHit && store.getSnapshot().headTubeGuide) {
+        const start = imagePosition(pending.start), current = imagePosition(point);
+        const { center, angle } = guide;
+        const rotate = pending.guideHit !== "line";
+        const dx = current.x - center.x, dy = current.y - center.y;
+        if (!rotate || Math.hypot(dx, dy) >= 4 / runtime.view.zoom) {
+          store.update((d) => {
+            d.headTubeGuide = rotate
+              ? { ...guide, angle: angle + Math.atan2(dy, dx) - Math.atan2(start.y - center.y, start.x - center.x) }
+              : { ...guide, center: { x: center.x + current.x - start.x, y: center.y + current.y - start.y } };
+          });
+        }
+        return;
+      }
       if (!runtime.drag && Math.hypot(point.x - pending.start.x, point.y - pending.start.y) >= 4) {
         const snapshot = store.getSnapshot();
         const canEdit = !snapshot.compare.active && !snapshot.editor.chartScene && !runtime.spaceDown;
@@ -120,10 +140,23 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     runtime.drag = null;
     if (dragMode === "marker") commands.endPointDrag();
     const snapshot = store.getSnapshot();
-    if (!cancelled && !dragged && !pending.spacePan && !snapshot.compare.active && !snapshot.editor.chartScene && runtime.img && pending.image) {
-      if (snapshot.editor.wheelCalPoints !== null) {
-        if (pending.wheelHit === null) commands.addWheelCalPoint(pending.image);
-      } else {
+    if (!cancelled && !dragged && !pending.spacePan && !snapshot.compare.active && !snapshot.editor.chartScene && runtime.img) {
+      const guide = snapshot.headTubeGuide;
+      if (guide || pending.guide) {
+        if (!guide?.picking || guide !== pending.guide) return;
+        const point = projectOnGuide(guide, imagePosition(pending.start));
+        const rect = activeRectify(snapshot, runtime.img);
+        const raw = rect ? rectifiedToRaw(point, rect) : point;
+        if (!raw) return;
+        if (!guide.top) {
+          store.update((d) => { d.headTubeGuide = { ...guide, top: point }; });
+        } else if (Math.hypot(point.x - guide.top.x, point.y - guide.top.y) * runtime.view.zoom >= 2) {
+          const top = rect ? rectifiedToRaw(guide.top, rect) : guide.top;
+          if (top) commands.placeHeadTubeEnds(top, raw);
+        }
+      } else if (snapshot.editor.wheelCalPoints !== null) {
+        if (pending.wheelHit === null && pending.image) commands.addWheelCalPoint(pending.image);
+      } else if (pending.image) {
         openMenu(pending.start, pending.image);
       }
     } else store.redraw();
@@ -144,7 +177,7 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
   on(canvas, "contextmenu", (event) => {
     event.preventDefault();
     const snapshot = store.getSnapshot();
-    if (snapshot.compare.active || snapshot.editor.chartScene || !runtime.img) return;
+    if (snapshot.compare.active || snapshot.editor.chartScene || snapshot.headTubeGuide || !runtime.img) return;
     const point = position(event);
     const raw = rawImagePosition(point, activeRectify(snapshot, runtime.img));
     if (raw) openMenu(point, raw);
@@ -170,6 +203,10 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     const wheelCal = snapshot.editor.wheelCalPoints !== null &&
       !snapshot.compare.active && !snapshot.editor.chartScene && !snapshot.chartForm.open;
     if (event.key === "Escape") {
+      if (snapshot.headTubeGuide) {
+        store.update((d) => { d.headTubeGuide = null; });
+        return;
+      }
       if (wheelCal) {
         commands.cancelWheelCalibration();
         return;

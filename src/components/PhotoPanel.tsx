@@ -255,6 +255,19 @@ export function PhotoPanel(props: StoreProps) {
       <div id="outBarVsHT">{ht && bar
         ? `Bar vs head tube: ${signed(bar.reach - ht.reach)} reach / ${signed(bar.stack - ht.stack)} stack` : ""}</div>
       <h3>Frame geometry</h3>
+      {snapshot.headTubeGuide ? (
+        <>
+          <div className="caption" role="status">{snapshot.headTubeGuide.picking
+            ? snapshot.headTubeGuide.top ? "Click the bottom of the head tube." : "Click the top of the head tube."
+            : "Drag the line to move it. Drag either handle to rotate it."}</div>
+          {!snapshot.headTubeGuide.picking && <Button onClick={() => store.update((d) => {
+            if (d.headTubeGuide) d.headTubeGuide = { ...d.headTubeGuide, picking: true };
+          })}>Select tube ends</Button>}
+          <Button variant="ghost" onClick={() => store.update((d) => { d.headTubeGuide = null; })}>Cancel head tube measurement</Button>
+        </>
+      ) : (
+        <Button disabled={locked || wheelCalActive || !store.runtime.img} onClick={commands.startHeadTubeGuide}>Measure head tube</Button>
+      )}
       {frameRows.map(([id, label, value, suffix]) => (
         <div id={id} key={id}>{label}: <span className="val">{fmt(value)}</span>{suffix}</div>
       ))}

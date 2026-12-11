@@ -113,6 +113,40 @@ export function createEditorCommands(store: AppStore) {
         s.warning = "";
       }, true);
     },
+    startHeadTubeGuide() {
+      const { img, view, logicalWidth: w, logicalHeight: h } = store.runtime;
+      const s = store.getSnapshot();
+      if (!editable() || !img || s.editor.wheelCalPoints !== null) return;
+      const rect = activeRectify(s, img);
+      const display = (p: Point | null) => p && (rect ? rawToRectified(p, rect) : p);
+      const top = display(s.editor.points.headtube), bottom = display(s.editor.points.headbottom);
+      const half = Math.min(w, h) * 0.2 / view.zoom;
+      const rear = s.editor.points.rear, front = s.editor.points.front;
+      let angle = (rear && front && front.x < rear.x ? 107 : 73) * Math.PI / 180;
+      let center = { x: (w / 2 - view.x) / view.zoom, y: (h / 2 - view.y) / view.zoom };
+      if (top && bottom && (top.x !== bottom.x || top.y !== bottom.y)) {
+        angle = Math.atan2(bottom.y - top.y, bottom.x - top.x);
+        center = { x: (top.x + bottom.x) / 2, y: (top.y + bottom.y) / 2 };
+      } else if (top) {
+        center = { x: top.x + Math.cos(angle) * half / 2, y: top.y + Math.sin(angle) * half / 2 };
+      }
+      store.update((d) => {
+        resetPointMenu(d);
+        d.headTubeGuide = { center, angle, half, picking: false, top: null };
+      });
+    },
+    placeHeadTubeEnds(top: Point, bottom: Point) {
+      const s = store.getSnapshot();
+      if (!editable() || !s.headTubeGuide?.top) return;
+      const entry = snapshotPoints(s);
+      store.update((d) => {
+        d.editor.points = { ...d.editor.points, headtube: top, headbottom: bottom };
+        if (!pointsEqual(entry.points, d.editor.points)) recordHistory(d, entry);
+        d.editor.selected = "headbottom";
+        d.headTubeGuide = null;
+        d.warning = "";
+      }, true);
+    },
     beginPointDrag() {
       const s = store.getSnapshot();
       if (!editable() || !store.runtime.img || !s.activeId) return;

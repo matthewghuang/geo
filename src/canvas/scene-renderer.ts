@@ -7,6 +7,7 @@ import { publishGhost } from "../app/browser-hooks";
 import { rawToRectified, worldToRectified, type RectifyTransform } from "../domain/rectify";
 import { activeRectify, getRectifiedImage } from "./rectify";
 import { circle, fan, fmt1, fmtTheta, FONT, Label, line, paintLabels, shape, stroke } from "./draw";
+import { guidePoint, projectOnGuide } from "./head-tube-guide";
 export type { Label } from "./draw";
 export interface DrawOptions {
   tx: number; ty: number; zoom: number; w: number; h: number;
@@ -59,6 +60,28 @@ export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: 
     drawCenterline(ctx, o, labels, mapPt(bb, activeRect), mapPt(pts.bb, activeRect), COLORS.bb, "BB centerline", o.zoom);
   }
   drawMarkers(ctx, o, labels, s, o.zoom, activeRect);
+  const guide = !o.forExport && s.headTubeGuide;
+  if (guide) {
+    const px = 1 / o.zoom, color = "#5eead4", outline = "#134e4a";
+    const half = guide.picking
+      ? Math.hypot((o.w / 2 - o.tx) * px - guide.center.x, (o.h / 2 - o.ty) * px - guide.center.y) + Math.hypot(o.w, o.h) * px / 2
+      : guide.half;
+    const a = guidePoint(guide, -half), b = guidePoint(guide, half);
+    line(ctx, a, b, { color: outline, width: 5 * px });
+    line(ctx, a, b, { color, width: 2 * px });
+    const dot = (p: Point, fill: string) =>
+      circle(ctx, p, 6 * px, { fill, stroke: outline, width: 2 * px });
+    if (!guide.picking) {
+      dot(a, color);
+      dot(b, color);
+    } else {
+      if (guide.top) dot(guide.top, color);
+      const pointer = store.runtime.pointer;
+      if (pointer.inside && !store.runtime.spaceDown && !store.runtime.drag) {
+        dot(projectOnGuide(guide, { x: (pointer.x - o.tx) * px, y: (pointer.y - o.ty) * px }), "#fff");
+      }
+    }
+  }
   ctx.restore();
   paintLabels(ctx, labels, o.tx, o.ty, o.zoom, o.L, "rgba(0,0,0,0.75)");
   if (o.legend) drawLegend(ctx, o, s);
