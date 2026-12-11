@@ -164,8 +164,8 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     assert.equal(await protractor.evaluate(node => node === document.activeElement), true, 'Space keeps keyboard focus on switch');
     await page.keyboard.press('Space');
     assert.equal(await protractor.getAttribute('aria-checked'), 'true', 'Space toggles switch on');
-    await page.getByRole('spinbutton', { name: 'wheelbase (mm)', exact: true }).fill('950');
-    assert.match(await page.locator('#calOut').innerText(), /^950 mm/);
+    await page.getByRole('spinbutton', { name: 'saddle diagonal (mm)', exact: true }).fill('630');
+    assert.match(await page.locator('#calOut').innerText(), /^630 mm/);
     await page.getByRole('button', { name: '+ New bike' }).click();
 
     await page.getByRole('button', { name: '+ Compare' }).click();

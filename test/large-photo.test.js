@@ -149,7 +149,9 @@ async function heapMB(page, cdp) {
   fs.mkdirSync(DL, { recursive: true });
 
   // ---- browser --------------------------------------------------------------
-  let exe = null;
+  // PLAYWRIGHT_CHROMIUM_EXECUTABLE overrides the bundled browser (CI/local Chrome).
+  let exe = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || null;
+  if (exe && !fs.existsSync(exe)) throw new Error('PLAYWRIGHT_CHROMIUM_EXECUTABLE not found: ' + exe);
   if (!exe) {
     const base = path.join(process.env.HOME || '/root', '.cache/ms-playwright');
     for (const d of (fs.existsSync(base) ? fs.readdirSync(base) : [])) {
@@ -158,8 +160,12 @@ async function heapMB(page, cdp) {
         if (fs.existsSync(p)) exe = p;
       }
     }
-    if (!exe) throw new Error('no cached chromium binary found under ' + base);
   }
+  if (!exe) {
+    const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    if (fs.existsSync(chrome)) exe = chrome;
+  }
+  if (!exe) throw new Error('no chromium binary found; set PLAYWRIGHT_CHROMIUM_EXECUTABLE');
   const browser = await chromium.launch({ headless: true, executablePath: exe,
                                           args: ['--enable-precise-memory-info'] });
   const context = await browser.newContext({ acceptDownloads: true, offline: true });
@@ -222,6 +228,11 @@ async function heapMB(page, cdp) {
       await page.waitForTimeout(80);
     }
     await page.waitForTimeout(250);
+    // Photo calibration no longer accepts a wheelbase; scale from the saddle diagonal
+    // (mm readouts; eSTA itself is scale-independent).
+    await page.click('#btnScaleDiagonal');
+    await page.fill('#diagonalInput', '650');
+    await page.waitForTimeout(200);
     done('big-points');
     await sampleHeap('after 42 MP point placement');
 
@@ -284,8 +295,8 @@ async function heapMB(page, cdp) {
       check('json-export: version===6 && tool===esta-photo-tool + v6 JSON contract',
         j.version === 6 && j.tool === 'esta-photo-tool' &&
         Number.isFinite(j.imageRotationDeg) && j.imageRotationDeg === 0 &&   // §15.4 (v6): unrotated photo
-        typeof j.photoName === 'string' && Number.isFinite(j.wheelbaseMm) && j.wheelbaseMm > 0 &&
-        !!j.calibration && (j.calibration.source === 'wheelbase' || j.calibration.source === 'diagonal') &&
+        typeof j.photoName === 'string' &&
+        !!j.calibration && (j.calibration.source === 'wheel' || j.calibration.source === 'diagonal') &&
         (j.calibration.diagonalMm === null || Number.isFinite(j.calibration.diagonalMm)) &&
         ['rear', 'front', 'bb', 'saddle'].every(k => j.points && j.points[k] &&
           Number.isFinite(j.points[k].x) && Number.isFinite(j.points[k].y)) &&
@@ -305,14 +316,14 @@ async function heapMB(page, cdp) {
         !('photo' in j) && !('photoData' in j) && !('image' in j) && !('dataUrl' in j),
         JSON.stringify({ version: j.version, tool: j.tool, photoName: j.photoName,
           imageRotationDeg: j.imageRotationDeg,
-          wheelbaseMm: j.wheelbaseMm, calibration: j.calibration }));
+          calibration: j.calibration }));
       check('json-export: four numeric points',
         ['rear', 'front', 'bb', 'saddle'].every(k => j.points && j.points[k] &&
           Number.isFinite(j.points[k].x) && Number.isFinite(j.points[k].y)),
         JSON.stringify(j.points));
       let recomputed = null;
       try {
-        const cal = G.calibration(j.points.rear, j.points.front, j.wheelbaseMm);
+        const cal = G.calibration(j.points.rear, j.points.front, 1000);
         recomputed = G.eSTA(j.points.saddle, j.points.bb, cal);
       } catch (e2) { /* reported below */ }
       check('json-export: results.eSTA matches Node geometry recompute (tol .15)',

@@ -1,5 +1,6 @@
 import type {
   BikeScene, ChartSceneV7, CompareSettings, FitField, Point, PointKey, Points, PhotoGeometryResults, ScaleSource, TabRecord,
+  WheelCircle, WheelPreset, WheelTarget,
 } from "../domain/types";
 import { POINT_KEYS } from "../domain/types";
 import { buildScene } from "../domain/scenes";
@@ -11,14 +12,21 @@ import { createCompareCommands } from "./compare";
 import { abortAiExtract, abortAiModels, abortAiTest, createAiCommands, initialAiState, type AiState } from "./ai";
 import type { AiProviderConfig, AiProviderId } from "../ai/providers";
 import { loadAiSettings } from "../persistence/ai";
-import { installBitmap, restoreTab, fitView } from "../canvas/images";
+import { installBitmap, restoreTab, fitView, refitIfFitBoundsChanged } from "../canvas/images";
 import { createExportCommands } from "./exports";
 import { runDemo } from "./demo";
-import { sceneCalibration, currentResults, tipResults, stackReachResults, photoGeometryResults, crossCheckData, ghostData } from "../domain/measurements";
+import { sceneCalibration, currentResults, tipResults, stackReachResults, photoGeometryResults, crossCheckData, ghostData, WHEEL_G_HEIGHT_MM } from "../domain/measurements";
 import { installBrowserHooks } from "./browser-hooks";
+import type { HeadTubeGuide } from "../canvas/head-tube-guide";
 export interface EditorState {
-  points: Points; selected: PointKey | null; wheelbaseMm: number; wheelbaseRaw: string; scaleSource: ScaleSource;
-  diagonalMm: number | null; diagonalRaw: string; rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
+  points: Points; selected: PointKey | null; scaleSource: ScaleSource;
+  diagonalMm: number | null; diagonalRaw: string;
+  referenceLengthRaw: string; referenceOffsetRaw: string; referenceDistanceRaw: string;
+  wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
+  wheelGHeightMm: number | null; wheelGHeightRaw: string;
+  wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null; wheelCalTarget: WheelTarget | null; wheelCalSelected: number | null;
+  imageSize: { width: number; height: number } | null; focalLength35mm: number | null;
+  parallaxGrid: boolean; flattenImage: boolean; rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
 }
 export interface MeasurementCache {
   cal: ReturnType<typeof sceneCalibration>; error: string; result: ReturnType<typeof currentResults>;
@@ -30,13 +38,17 @@ function measurements(editor: EditorState, theta: number): MeasurementCache {
   let cal: MeasurementCache["cal"] = null, error = "";
   try { cal = sceneCalibration(input); } catch (caught) { error = caught instanceof Error ? caught.message : String(caught); }
   return {
-    cal, error, result: currentResults(input), tip: tipResults(input), ht: stackReachResults(input, "headtube"),
-    bar: stackReachResults(input, "bar"), frame: photoGeometryResults(input), cross: crossCheckData(input),
-    ghost: ghostData(input, theta),
+    cal, error, result: currentResults(input, cal), tip: tipResults(input, cal), ht: stackReachResults(input, "headtube", cal),
+    bar: stackReachResults(input, "bar", cal), frame: photoGeometryResults(input, cal), cross: crossCheckData(input, cal),
+    ghost: ghostData(input, theta, cal),
   };
 }
 function sameScene(a: EditorState, b: EditorState): boolean {
-  return a.wheelbaseMm === b.wheelbaseMm && a.scaleSource === b.scaleSource && a.diagonalMm === b.diagonalMm
+  return a.scaleSource === b.scaleSource && a.diagonalMm === b.diagonalMm
+    && a.referenceLengthRaw === b.referenceLengthRaw && a.referenceOffsetRaw === b.referenceOffsetRaw
+    && a.referenceDistanceRaw === b.referenceDistanceRaw
+    && a.wheelBsdMm === b.wheelBsdMm && a.wheelGHeightMm === b.wheelGHeightMm && a.wheelCircle === b.wheelCircle && a.frontWheelCircle === b.frontWheelCircle
+    && a.imageSize?.width === b.imageSize?.width && a.imageSize?.height === b.imageSize?.height && a.focalLength35mm === b.focalLength35mm
     && Object.keys(a.points).every((key) => a.points[key as PointKey] === b.points[key as PointKey]);
 }
 function sameEditor(a: EditorState, b: EditorState): boolean {
@@ -48,6 +60,7 @@ interface ChartDraft { name: string; values: Record<string, string>; error: stri
 export interface AppSnapshot {
   measurements: MeasurementCache; tabs: TabRecord[]; activeId: string | null; editor: EditorState;
   protractor: { on: boolean; theta: number };
+  headTubeGuide: HeadTubeGuide | null;
   compare: { active: boolean; included: string[] | null; refId: string | null; overlay: boolean; opacity: number; alignMode: "axle" };
   chartForm: ChartDraft & { open: boolean; editId: string | null };
   chartDrafts: Record<string, ChartDraft | undefined>; pointHistory: Record<string, PointHistoryEntry[] | undefined>;
@@ -64,9 +77,19 @@ export interface AppCommands {
   updateCompareFit(id: string, patch: Partial<Record<FitField, number | null>>): string | null;
   setTheta(value: number): void; setProtractor(on: boolean): void; selectPoint(key: PointKey | null): void;
   placePoint(key: PointKey, point: Point): void; movePoint(key: PointKey, point: Point): void;
+  startHeadTubeGuide(): void; placeHeadTubeEnds(top: Point, bottom: Point): void;
   beginPointDrag(): void; endPointDrag(): void; nudgeSelected(dx: number, dy: number): void;
-  deleteSelected(): void; clearPoints(): void; undoPoint(): void; setWheelbase(raw: string): void;
-  setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void; loadPhoto(file: File): void;
+  deleteSelected(): void; clearPoints(): void; undoPoint(): void;
+  setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void;
+  setReferenceInput(field: "referenceLengthRaw" | "referenceOffsetRaw" | "referenceDistanceRaw", raw: string): void;
+  setWheelPreset(preset: WheelPreset): void; setWheelBsd(raw: string): void; setWheelGHeight(raw: string): void;
+  startWheelCalibration(target: WheelTarget): void; cancelWheelCalibration(): void;
+  addWheelCalPoint(point: Point): void; selectWheelCalPoint(index: number | null): void;
+  moveWheelCalPoint(index: number, point: Point): void; nudgeWheelCalPoint(dx: number, dy: number): void;
+  deleteWheelCalPoint(index?: number): void; clearWheelCalPoints(): void;
+  undoWheelCalPoint(): void; finishWheelCalibration(): void;
+  setParallaxGrid(on: boolean): void; setFlattenImage(on: boolean): void;
+  loadPhoto(file: File): void;
   rotateScene(deg: number): void; levelScene(): void; resetRotation(): void; importJSON(file: File | string): void;
   importBundle(file: File): Promise<void>;
   exportJSON(id?: string): void; exportPNG(id?: string): void; exportBundle(id?: string): Promise<void>; runDemo(): void;
@@ -83,14 +106,28 @@ export interface AppStore {
   update(mutator: (draft: AppSnapshot) => void, sceneChanged?: boolean): void;
   redraw(): void; captureActiveTab(): void; flushSave(): void; scheduleSave(): void; cancelSave(): void;
   notice(kind: string, message: string): void;
-  installBitmap(img: SceneBitmap, blob: Blob | null, name: string, user?: boolean): void;
+  installBitmap(img: SceneBitmap, blob: Blob | null, name: string, user?: boolean): Promise<void>;
   fitView(): void; restoreTab(id: string): void; buildScene(): BikeScene;
 }
 export function emptyPoints(): Points {
   return Object.fromEntries(POINT_KEYS.map((key) => [key, null])) as unknown as Points;
 }
 export function calibrationInput(editor: EditorState) {
-  return { points: editor.points, wheelbaseMm: editor.wheelbaseMm, calibration: { source: editor.scaleSource, diagonalMm: editor.diagonalMm } };
+  const numberOrNull = (raw: string) => raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : null;
+  return {
+    points: editor.points,
+    ...(editor.imageSize ? { imageSize: editor.imageSize } : {}),
+    calibration: {
+      source: editor.scaleSource, diagonalMm: editor.diagonalMm,
+      referenceLengthMm: numberOrNull(editor.referenceLengthRaw),
+      referenceOffsetMm: Number(editor.referenceOffsetRaw),
+      referenceDistanceMm: numberOrNull(editor.referenceDistanceRaw),
+      wheelBsdMm: editor.wheelBsdMm, wheelGHeightMm: editor.wheelGHeightMm,
+      ...(editor.focalLength35mm != null ? { focalLength35mm: editor.focalLength35mm } : {}),
+      wheelCircle: editor.wheelCircle, frontWheelCircle: editor.frontWheelCircle,
+      ...(editor.flattenImage ? { flattenImage: true } : {}),
+    },
+  };
 }
 export function compareSettings(snapshot: AppSnapshot): CompareSettings {
   return {
@@ -135,11 +172,16 @@ function clone(snapshot: AppSnapshot): AppSnapshot {
 }
 function initialState(): AppSnapshot {
   const editor: EditorState = {
-    points: emptyPoints(), selected: null, wheelbaseMm: 1000, wheelbaseRaw: "1000", scaleSource: "wheelbase",
-    diagonalMm: null, diagonalRaw: "", rotationDeg: 0, photoName: "", chartScene: null,
+    points: emptyPoints(), selected: null, scaleSource: "wheel",
+    diagonalMm: null, diagonalRaw: "",
+    referenceLengthRaw: "", referenceOffsetRaw: "0", referenceDistanceRaw: "",
+    wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelGHeightMm: WHEEL_G_HEIGHT_MM, wheelGHeightRaw: String(WHEEL_G_HEIGHT_MM),
+    wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, wheelCalSelected: null,
+    imageSize: null, focalLength35mm: null, parallaxGrid: false, flattenImage: false, rotationDeg: 0, photoName: "", chartScene: null,
   };
   return {
     measurements: measurements(editor, 76), tabs: [], activeId: null, editor, protractor: { on: false, theta: 76 },
+    headTubeGuide: null,
     compare: { active: false, included: null, refId: null, overlay: false, opacity: 0.5, alignMode: "axle" },
     chartForm: { open: false, editId: null, name: "", values: {}, error: "" }, chartDrafts: {}, pointHistory: {},
     menu: { tabId: null, x: 0, y: 0, tool: false, point: null, renameId: null, renameValue: "" },
@@ -158,7 +200,13 @@ export function createAppStore(): AppStore {
     update(mutator, sceneChanged = false) {
       const draft = clone(snapshot);
       mutator(draft);
-      if (!sameScene(snapshot.editor, draft.editor) || snapshot.protractor.theta !== draft.protractor.theta)
+      const sceneDiffers = !sameScene(snapshot.editor, draft.editor);
+      if (draft.headTubeGuide && (sceneDiffers || snapshot.activeId !== draft.activeId ||
+        snapshot.editor.flattenImage !== draft.editor.flattenImage || snapshot.editor.rotationDeg !== draft.editor.rotationDeg ||
+        draft.editor.wheelCalPoints !== null || draft.editor.chartScene || draft.compare.active || draft.chartForm.open)) {
+        draft.headTubeGuide = null;
+      }
+      if (sceneDiffers || snapshot.protractor.theta !== draft.protractor.theta)
         draft.measurements = measurements(draft.editor, draft.protractor.theta);
       if (sameEditor(snapshot.editor, draft.editor)) draft.editor = snapshot.editor;
       if (snapshot.protractor.on === draft.protractor.on && snapshot.protractor.theta === draft.protractor.theta)
@@ -166,7 +214,7 @@ export function createAppStore(): AppStore {
       snapshot = draft;
       for (const listener of listeners) listener();
       if (sceneChanged) store.scheduleSave();
-      store.redraw();
+      if (!refitIfFitBoundsChanged(store)) store.redraw();
     },
     redraw() { if (!runtime.disposed) runtime.redraw(); },
     notice(kind, message) {
@@ -223,7 +271,7 @@ export function createAppStore(): AppStore {
           : "Could not save “" + blame.tab.name + "” locally (" + (blame.error.name || "write error") + ")");
       });
     },
-    installBitmap(img, blob, name, user = false) { installBitmap(store, img, blob, name, user); },
+    installBitmap(img, blob, name, user = false) { return installBitmap(store, img, blob, name, user); },
     fitView() { fitView(store); },
     restoreTab(id) { restoreTab(store, id); },
     start() {
@@ -296,7 +344,7 @@ export function createAppStore(): AppStore {
         runtime.overlays.clear();
         Object.assign(runtime, {
           overlayBusy: false, drag: null, pointDrag: null, spaceDown: false,
-          img: null, originalImg: null, originalBlob: null, levelSnap: null, pendingFit: false,
+          img: null, originalImg: null, originalBlob: null, levelSnap: null, pendingFit: false, rectified: null, fitKey: "",
         });
       };
     },

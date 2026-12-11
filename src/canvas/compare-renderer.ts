@@ -1,12 +1,15 @@
 import type { CompareModel, CompareBike, Point, PointKey } from "../domain/types";
 import * as Geom from "../domain/geometry";
+import { rawToRectified } from "../domain/rectify";
 import { chartSegments } from "./chart-renderer";
-import type { AppStore } from "../app/store";
+import type { AppSnapshot, AppStore } from "../app/store";
 import { compareModel } from "../domain/comparison";
+import { centerlineBB } from "../domain/measurements";
 import { publishCompare, publishGhost } from "../app/browser-hooks";
 import { syncComparePhotos } from "./images";
 import { fan, Label, line, paintLabels } from "./draw";
 const CMP_LINE_A = 0.75;
+const models = new WeakMap<AppSnapshot, CompareModel>();
 const cmpX = (m: CompareModel, x: number) => m.origin.x + x * m.PX;
 const cmpY = (m: CompareModel, y: number) => m.origin.y - y * m.PX;
 function drawCompareProtractor(ctx: CanvasRenderingContext2D, m: CompareModel, labels: Label[]) {
@@ -96,9 +99,23 @@ function paintPhotos(ctx: CanvasRenderingContext2D, model: CompareModel, store: 
     if (index < model.drawn.length && bike.id === model.refId) { reference = bike; continue; }
     if (!bike.tab.photo || !bike.scene || "source" in bike.scene) continue;
     wanted++;
-    const photo = store.runtime.overlays.get(bike.id), bb = bike.scene.points.bb;
+    const photo = store.runtime.overlays.get(bike.id);
+    const bb = bike.cal ? centerlineBB(bike.scene.points.bb, bike.cal) : null;
     if (!photo || !bike.cal || !bb) continue;
     ready++;
+    if (photo.rect) {
+      const bbRect = rawToRectified(bb, photo.rect);
+      if (!bbRect) continue;
+      const s = model.PX / photo.rect.scale;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, snapshot.compare.opacity));
+      ctx.translate(model.origin.x, model.origin.y);
+      ctx.scale(photo.rect.dir * s, s);
+      ctx.translate(-bbRect.x, -bbRect.y);
+      ctx.drawImage(photo.cnv, 0, 0, photo.cnv.width, photo.cnv.height, 0, 0, photo.iw, photo.ih);
+      ctx.restore();
+      continue;
+    }
     const scale = model.PX * bike.cal.mmPerPx;
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, snapshot.compare.opacity));
@@ -120,7 +137,11 @@ export function paintCompare(
   store: AppStore,
 ): void {
   const snapshot = store.getSnapshot(), runtime = store.runtime;
-  const model = compareModel(snapshot.tabs, { ...snapshot.compare, reference: snapshot.compare.refId }, width, height);
+  let model = models.get(snapshot);
+  if (!model || model.W !== width || model.H !== height) {
+    model = compareModel(snapshot.tabs, { ...snapshot.compare, reference: snapshot.compare.refId }, width, height);
+    models.set(snapshot, model);
+  }
   const labels: Label[] = [];
   if (snapshot.compare.overlay) syncComparePhotos(store, model);
   ctx.fillStyle = "#23262a"; ctx.fillRect(0, 0, width, height);

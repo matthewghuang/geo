@@ -8,7 +8,7 @@ points.rear = { x: 100, y: 700 };
 points.front = { x: 1100, y: 700 };
 points.bb = { x: 500, y: 700 };
 const scene = buildScene({
-  points, wheelbaseMm: 1000, calibration: { source: "wheelbase", diagonalMm: null },
+  points, calibration: { source: "diagonal", diagonalMm: 664.9 },
   photoName: "bike-side", rotationDeg: 0,
 });
 assert.equal(scene.version, 6, "fixture is a photo scene");
@@ -28,7 +28,7 @@ assert.deepEqual(decoded.photo && { ...decoded.photo, data: undefined },
 assert.deepEqual(new Uint8Array(decoded.photo!.data), new Uint8Array(image), "image bytes preserved exactly");
 assert.equal(decoded.scene.version, 6);
 assert.deepEqual(decoded.scene.points.bb, { x: 500, y: 700 });
-assert.equal(decoded.scene.wheelbaseMm, 1000);
+assert.equal(decoded.scene.calibration.diagonalMm, 664.9);
 
 // Scene-only bundle (chart/no-photo): no image payload.
 const noImage = encodeBundle({ tabName: "Chart bike", scene, photo: null });

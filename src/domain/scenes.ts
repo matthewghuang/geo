@@ -1,10 +1,10 @@
 import type { BikeScene, ChartSceneV7, PhotoSceneV6, Point, SceneCalibrationInput, PhotoGeometryResults } from "./types";
 import { POINT_KEYS } from "./types";
-import { currentResults, tipResults, stackReachResults, photoGeometryResults } from "./measurements";
+import { currentResults, getCal, tipResults, stackReachResults, photoGeometryResults } from "./measurements";
 import { build } from "./chart-geometry";
 export interface PhotoSceneInput extends SceneCalibrationInput { photoName: string; rotationDeg: number }
 export interface PhotoApplyContext {
-  hasPhoto: boolean; allowNoPhoto?: boolean; photoName: string; rotationDeg: number; width?: number; height?: number; wheelbaseMm: number;
+  hasPhoto: boolean; allowNoPhoto?: boolean; photoName: string; rotationDeg: number; width?: number; height?: number;
 }
 export type PhotoApplyResult =
   | { ok: false; notice: string }
@@ -25,11 +25,24 @@ export const stripExt = (name: unknown): string => String(name || "").replace(/\
 export const safeName = (name: unknown): string => String(name || "").replace(/[\\/:*?"<>|]+/g, "-") || "photo";
 const isChartScene = (data: unknown) => record(data).source === "geometry-chart";
 
+function referenceFields(cal: Record<string, unknown>) {
+  const length = Number(cal.referenceLengthMm), offset = Number(cal.referenceOffsetMm), distance = Number(cal.referenceDistanceMm);
+  return {
+    ...(Number.isFinite(length) && length > 0 ? { referenceLengthMm: length } : {}),
+    ...(Number.isFinite(offset) && offset !== 0 ? { referenceOffsetMm: offset } : {}),
+    ...(Number.isFinite(distance) && distance > 0 ? { referenceDistanceMm: distance } : {}),
+  };
+}
+
+export function buildScene(input: PhotoSceneInput, chart?: null, name?: string): PhotoSceneV6;
+export function buildScene(input: PhotoSceneInput, chart: ChartSceneV7, name?: string): ChartSceneV7;
+export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, name?: string): BikeScene;
 export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, name?: string): BikeScene {
   if (chart) return name === undefined ? chart : { ...chart, name };
-  const res = currentResults(input), tq = tipResults(input);
-  const ht = stackReachResults(input, "headtube"), hb = stackReachResults(input, "bar");
-  const geo = photoGeometryResults(input), p = input.points;
+  const cal = getCal(input);
+  const res = currentResults(input, cal), tq = tipResults(input, cal);
+  const ht = stackReachResults(input, "headtube", cal), hb = stackReachResults(input, "bar", cal);
+  const geo = photoGeometryResults(input, cal), p = input.points;
   const pt = (q: Point | null) => q ? { x: q.x, y: q.y } : null;
   const r1 = (v: number | null) => v == null ? null : Math.round(v * 10) / 10;
   const points = Object.fromEntries(POINT_KEYS.map(k => [k, pt(p[k])])) as PhotoSceneV6["points"];
@@ -37,15 +50,52 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
   return {
     version: 6, tool: "esta-photo-tool", photoName: input.photoName,
     // Net bitmap rotation vs the loaded photo is stored at full precision.
-    imageRotationDeg: norm180(input.rotationDeg), wheelbaseMm: input.wheelbaseMm,
+    imageRotationDeg: norm180(input.rotationDeg),
+    ...(input.imageSize && input.imageSize.width > 0 && input.imageSize.height > 0
+      ? { imageSize: { width: input.imageSize.width, height: input.imageSize.height } } : {}),
     calibration: {
-      source: input.calibration.source === "diagonal" ? "diagonal" : "wheelbase",
+      source: input.calibration.source,
       diagonalMm: input.calibration.diagonalMm != null && input.calibration.diagonalMm > 0 ? input.calibration.diagonalMm : null,
+      ...referenceFields(input.calibration),
+      ...(input.calibration.wheelBsdMm != null && input.calibration.wheelBsdMm > 0
+        ? { wheelBsdMm: input.calibration.wheelBsdMm } : {}),
+      ...(input.calibration.wheelGHeightMm != null && Number.isFinite(input.calibration.wheelGHeightMm) && input.calibration.wheelGHeightMm >= 0
+        ? { wheelGHeightMm: input.calibration.wheelGHeightMm } : {}),
+      ...(input.calibration.focalLength35mm != null && Number.isFinite(input.calibration.focalLength35mm) && input.calibration.focalLength35mm >= 8 && input.calibration.focalLength35mm <= 2000
+        ? { focalLength35mm: input.calibration.focalLength35mm } : {}),
+      ...(input.calibration.wheelCircle && input.calibration.wheelCircle.radiusPx > 0
+        ? {
+            wheelCircle: {
+              center: { ...input.calibration.wheelCircle.center },
+              radiusPx: input.calibration.wheelCircle.radiusPx,
+              ...(input.calibration.wheelCircle.points?.length
+                ? { points: input.calibration.wheelCircle.points.map((pt) => ({ x: pt.x, y: pt.y })) } : {}),
+              ...(input.calibration.wheelCircle.ovalizationPct != null
+                ? { ovalizationPct: input.calibration.wheelCircle.ovalizationPct } : {}),
+              ...(input.calibration.wheelCircle.ellipse
+                ? { ellipse: { ...input.calibration.wheelCircle.ellipse } } : {}),
+            },
+          } : {}),
+      ...(input.calibration.frontWheelCircle && input.calibration.frontWheelCircle.radiusPx > 0
+        ? {
+            frontWheelCircle: {
+              center: { ...input.calibration.frontWheelCircle.center },
+              radiusPx: input.calibration.frontWheelCircle.radiusPx,
+              ...(input.calibration.frontWheelCircle.points?.length
+                ? { points: input.calibration.frontWheelCircle.points.map((pt) => ({ x: pt.x, y: pt.y })) } : {}),
+              ...(input.calibration.frontWheelCircle.ovalizationPct != null
+                ? { ovalizationPct: input.calibration.frontWheelCircle.ovalizationPct } : {}),
+              ...(input.calibration.frontWheelCircle.ellipse
+                ? { ellipse: { ...input.calibration.frontWheelCircle.ellipse } } : {}),
+            },
+          } : {}),
+      ...(input.calibration.flattenImage ? { flattenImage: true } : {}),
     },
     points,
     results: {
       eSTA: res ? r1(res.e) : null, diagonalMm: res ? r1(res.d) : null,
       setbackMm: res ? r1(res.q.setback) : null, heightMm: res ? r1(res.d) : null,
+      ...(res?.spindleDistanceMm != null ? { spindleHeightMm: Math.round(res.spindleDistanceMm * 10) / 10 } : {}),
       rollDeg: res ? r1(res.roll) : null,
       tipSetbackMm: tq ? r1(tq.setback) : null, tipHeightMm: tq ? r1(tq.dist) : null,
       headtubeStackMm: ht ? r1(ht.stack) : null, headtubeReachMm: ht ? r1(ht.reach) : null,
@@ -74,16 +124,73 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
     const dx = x - width / 2, dy = y - height / 2;
     return [key, { x: width / 2 + dx * cs - dy * sn, y: height / 2 + dx * sn + dy * cs }];
   })) as PhotoSceneV6["points"];
-  const wb = Number(src.wheelbaseMm), cal = record(src.calibration), dm = Number(cal.diagonalMm);
+  const cal = record(src.calibration), dm = Number(cal.diagonalMm);
+  const wbsd = Number(cal.wheelBsdMm);
+  const wg = cal.wheelGHeightMm == null || cal.wheelGHeightMm === "" ? undefined : Number(cal.wheelGHeightMm);
+  const f35 = cal.focalLength35mm == null || cal.focalLength35mm === "" ? undefined : Number(cal.focalLength35mm);
+  const parseWheelCircle = (rawVal: unknown): PhotoSceneV6["calibration"]["wheelCircle"] => {
+    const rawCircle = record(rawVal), rawCenter = record(rawCircle.center);
+    const cx = Number(rawCenter.x), cy = Number(rawCenter.y), cr = Number(rawCircle.radiusPx);
+    if (!(Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cr) && cr > 0)) return null;
+    const rotPt = (x: number, y: number): Point => {
+      if (!rotate) return { x, y };
+      const dx = x - width / 2, dy = y - height / 2;
+      return { x: width / 2 + dx * cs - dy * sn, y: height / 2 + dx * sn + dy * cs };
+    };
+    const rawPts = Array.isArray(rawCircle.points)
+      ? rawCircle.points.map((item) => {
+          const q = record(item), x = Number(q.x), y = Number(q.y);
+          return Number.isFinite(x) && Number.isFinite(y) ? rotPt(x, y) : null;
+        }).filter((item): item is Point => item !== null)
+      : undefined;
+    const oval = rawCircle.ovalizationPct == null || rawCircle.ovalizationPct === "" ? NaN : Number(rawCircle.ovalizationPct);
+    const rawEl = record(rawCircle.ellipse);
+    const rx = Number(rawEl.rx), ry = Number(rawEl.ry), angleRad = Number(rawEl.angleRad);
+    const ellipse = Number.isFinite(rx) && rx > 0 && Number.isFinite(ry) && ry > 0 && Number.isFinite(angleRad)
+      ? { rx, ry, angleRad: rotate ? angleRad + radians : angleRad }
+      : undefined;
+    return {
+      center: rotPt(cx, cy),
+      radiusPx: cr,
+      ...(rawPts && rawPts.length ? { points: rawPts } : {}),
+      ...(Number.isFinite(oval) ? { ovalizationPct: oval } : {}),
+      ...(ellipse ? { ellipse } : {}),
+    };
+  };
+  const wheelCircle = parseWheelCircle(cal.wheelCircle);
+  const frontWheelCircle = parseWheelCircle(cal.frontWheelCircle);
+  const rawImgSize = record(src.imageSize);
+  const sw = Number(rawImgSize.width), sh = Number(rawImgSize.height);
+  const imageSize = width > 0 && height > 0 ? { width, height }
+    : (Number.isFinite(sw) && sw > 0 && Number.isFinite(sh) && sh > 0 ? { width: sw, height: sh } : undefined);
   const scene = buildScene({
-    points, wheelbaseMm: Number.isFinite(wb) && wb > 0 ? wb : context.wheelbaseMm,
-    calibration: { source: cal.source === "diagonal" ? "diagonal" : "wheelbase", diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null },
+    points,
+    ...(imageSize ? { imageSize } : {}),
+    calibration: {
+      source: cal.source === "reference" ? "reference"
+        : cal.source === "diagonal" || (cal.source === "wheelbase" && Number.isFinite(dm) && dm > 0) ? "diagonal" : "wheel",
+      diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null,
+      ...referenceFields(cal),
+      wheelBsdMm: Number.isFinite(wbsd) && wbsd > 0 ? wbsd : null,
+      ...(wg !== undefined && Number.isFinite(wg) && wg >= 0 ? { wheelGHeightMm: wg } : {}),
+      ...(f35 !== undefined && Number.isFinite(f35) && f35 >= 8 && f35 <= 2000 ? { focalLength35mm: f35 } : {}),
+      wheelCircle,
+      frontWheelCircle,
+      ...(cal.flattenImage === true ? { flattenImage: true } : {}),
+    },
     photoName: context.photoName, rotationDeg: context.rotationDeg,
   }) as PhotoSceneV6;
   const notice = src.photoName && context.photoName && stripExt(src.photoName) !== context.photoName
     ? `Imported points are for "${stripExt(src.photoName)}" but the loaded photo is "${context.photoName}"`
     : "Imported " + stripExt(src.photoName || "session");
-  return { ok: true, scene, notice };
+  const needsCalibration = scene.calibration.source === "wheel" && !wheelCircle && !frontWheelCircle &&
+    (cal.source === "wheelbase" || (cal.source == null && Number(src.wheelbaseMm) > 0));
+  return {
+    ok: true, scene,
+    notice: needsCalibration
+      ? `${notice}. Wheelbase calibration is no longer supported. Calibrate from a rim or enter the saddle diagonal.`
+      : notice,
+  };
 }
 
 export function importScene(text: string, context: PhotoApplyContext): ImportSceneResult {

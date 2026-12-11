@@ -1,14 +1,35 @@
 export interface Point { x: number; y: number }
 export const POINT_KEYS = [
   "rear", "front", "bb", "saddle", "tip", "headtube", "bar", "headbottom", "seattop", "toprear", "topfront",
+  "referenceStart", "referenceEnd",
 ] as const;
 export type PointKey = (typeof POINT_KEYS)[number];
 export type Points = Record<PointKey, Point | null>;
-export type ScaleSource = "wheelbase" | "diagonal";
-export interface Calibration { mmPerPx: number; pxPerMm: number; forward: Point; up: Point; rollDeg: number }
+export type ScaleSource = "diagonal" | "wheel" | "reference";
+export type WheelPreset = "700c" | "650b" | "26" | "custom";
+export type WheelTarget = "rear" | "front";
+export interface WheelEllipse { rx: number; ry: number; angleRad: number }
+export interface WheelCircle { center: Point; radiusPx: number; points?: Point[]; ovalizationPct?: number | null; ellipse?: WheelEllipse }
+export interface ParallaxCalibration {
+  origin: Point; uRear: number; uFront: number; sRear: number; sFront: number; parallaxPct: number;
+}
+export interface HomographyCalibration {
+  H?: number[]; invH: number[]; h3: [number, number, number]; W: number;
+  cx: number; cy: number; forward: Point; up: Point; yawDeg: number; pitchDeg: number; rmsPx: number;
+}
+export interface Calibration {
+  mmPerPx: number; pxPerMm: number; forward: Point; up: Point; rollDeg: number;
+  parallax?: ParallaxCalibration;
+  homography?: HomographyCalibration;
+}
 export interface Projection { h: number; v: number; setback: number; height: number }
 export interface SceneCalibrationInput {
-  points: Points; wheelbaseMm: number; calibration: { source: ScaleSource; diagonalMm: number | null };
+  points: Points; imageSize?: { width: number; height: number } | null; calibration: {
+    source: ScaleSource; diagonalMm: number | null;
+    referenceLengthMm?: number | null; referenceOffsetMm?: number; referenceDistanceMm?: number | null;
+    wheelBsdMm?: number | null; wheelGHeightMm?: number | null; focalLength35mm?: number | null;
+    wheelCircle?: WheelCircle | null; frontWheelCircle?: WheelCircle | null; flattenImage?: boolean;
+  };
 }
 export interface SceneResults {
   eSTA: number | null; diagonalMm: number | null; setbackMm: number | null; heightMm: number | null;
@@ -23,7 +44,7 @@ export interface PhotoGeometryResults {
 }
 export interface PhotoSceneV6 extends SceneCalibrationInput {
   version: 6; tool: "esta-photo-tool"; photoName: string; imageRotationDeg: number;
-  results: SceneResults & PhotoGeometryResults;
+  results: SceneResults & PhotoGeometryResults & { spindleHeightMm?: number };
 }
 export type GeometryField =
   | "stackMm" | "reachMm" | "wheelbaseMm" | "chainstayMm" | "bbDropMm"
@@ -34,9 +55,11 @@ export type FitField =
   | "headsetTopStackMm" | "headsetSpacerStackMm" | "stemStackMm" | "stemAngleDeg" | "stemLengthMm"
   | "saddleDiagonalMm" | "saddleAngleDeg" | "barStackMm" | "barReachMm";
 export type GeometryInputs = Record<GeometryField, number | null>;
-export interface ChartSceneV7 extends SceneCalibrationInput {
+export interface ChartSceneV7 {
   version: 7; tool: "esta-photo-tool"; source: "geometry-chart"; name?: string;
-  photoName: string; imageRotationDeg: number; geometry: GeometryInputs;
+  photoName: string; imageRotationDeg: number; wheelbaseMm: number;
+  points: Points; calibration: { source: "chart"; diagonalMm: null };
+  geometry: GeometryInputs;
   frame: {
     seatTop: Point | null; headBottom: Point | null; headsetTop?: Point | null; spacerTop?: Point | null;
     stemClamp?: Point | null; steererTop?: Point | null; stemEnd?: Point | null;
