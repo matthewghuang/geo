@@ -186,12 +186,22 @@ export function fitDualWheelHomography(
   for (let i = 0; i < nRim; i++) rimSq += r[i] * r[i];
   const rmsPx = Math.sqrt(rimSq / nRim);
   if (!Number.isFinite(rmsPx)) return null;
+  const [, , s, W, alpha, psi, phi, kappa] = params;
+  const ca = Math.cos(alpha), sa = Math.sin(alpha);
+  const cy2 = Math.cos(psi), sy2 = Math.sin(psi);
+  const cp2 = Math.cos(phi), sp2 = Math.sin(phi);
+  const r13 = ca * sy2 + sa * sp2 * cy2;
+  const r23 = sa * sy2 - ca * sp2 * cy2;
+  const r33 = cp2 * cy2;
+  const h3: [number, number, number] = [s * r13, s * r23, s * kappa * r33];
   return {
     invH,
+    h3,
+    W,
     cx,
     cy,
-    yawDeg: params[5] * DEG,
-    pitchDeg: params[6] * DEG,
+    yawDeg: psi * DEG,
+    pitchDeg: phi * DEG,
     rmsPx,
   };
 }

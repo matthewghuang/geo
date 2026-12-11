@@ -76,15 +76,16 @@ function invert3x3(m: number[]): number[] | null {
   return [A * inv, D * inv, G * inv, B * inv, E * inv, H * inv, C * inv, F * inv, I * inv];
 }
 
-// Map bike-plane world coordinates (X, Y) in mm back to image pixel coordinates.
-export function worldToImage(X: number, Y: number, cal: Calibration): Point | null {
+// Map bike-plane world coordinates (X, Y, Z toward camera) in mm back to image pixel coordinates.
+export function worldToImage(X: number, Y: number, cal: Calibration, Z = 0): Point | null {
   if (cal.homography) {
     const H = invert3x3(cal.homography.invH);
     if (!H) return null;
-    const w = H[6] * X + H[7] * Y + H[8];
+    const h3 = cal.homography.h3;
+    const w = H[6] * X + H[7] * Y + H[8] - h3[2] * Z;
     if (!(w > 1e-6)) return null;
-    const u = (H[0] * X + H[1] * Y + H[2]) / w;
-    const v = (H[3] * X + H[4] * Y + H[5]) / w;
+    const u = (H[0] * X + H[1] * Y + H[2] - h3[0] * Z) / w;
+    const v = (H[3] * X + H[4] * Y + H[5] - h3[1] * Z) / w;
     return {
       x: cal.homography.cx + u * cal.forward.x + v * cal.up.x,
       y: cal.homography.cy + u * cal.forward.y + v * cal.up.y,

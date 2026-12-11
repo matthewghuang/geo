@@ -508,5 +508,36 @@ ok('wheelAxleCheck reports offset between placed axle markers and rim centers', 
   }, calW)!;
   assert.equal(okCheck.warn, false);
 });
+ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (35mm) hub offsets', () => {
+  const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  // Project 3D bike point (X, Y, Z_toward_camera)
+  const proj3d = (X: number, Y: number, Z = 0) => {
+    const x1 = (X - 500) * cy - Z * sy;
+    const y1 = Y;
+    const z1 = -(X - 500) * sy - Z * cy;
+    const y2 = y1 * cp - z1 * sp;
+    const z2 = y1 * sp + z1 * cp + z0;
+    return { x: 600 + (f * x1) / z2, y: 500 - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 45, 90, 135, 180, 225, 270, 315];
+  const rearFit = M.fitWheelCircle(angs.map((d) => proj3d(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
+  const frontFit = M.fitWheelCircle(angs.map((d) => proj3d(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
+  const pts = photoPoints();
+  // User clicks the visible side of the hubs (75 mm out in rear, 35 mm out in front)
+  pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
+  pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
+  const scene: SceneCalibrationInput = {
+    points: pts,
+    wheelbaseMm: 1000,
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
+  };
+  const calH = M.sceneCalibration(scene)!;
+  const check = M.wheelAxleCheck(scene, calH)!;
+  assert.ok(check.rear!.mm! < 3, `expected rear hub offset < 3 mm, got ${check.rear!.mm}`);
+  assert.ok(check.front!.mm! < 3, `expected front hub offset < 3 mm, got ${check.front!.mm}`);
+  assert.equal(check.warn, false);
+});
 
 console.log('\n' + passed + ' tests passed');

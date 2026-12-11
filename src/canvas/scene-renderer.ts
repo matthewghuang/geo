@@ -2,7 +2,7 @@ import type { PointKey, Calibration, Point } from "../domain/types";
 import { POINT_KEYS } from "../domain/types";
 import type { AppStore, AppSnapshot } from "../app/store";
 import * as Geom from "../domain/geometry";
-import { fitWheelCircle, wheelOuterDiameterMm } from "../domain/measurements";
+import { estimatedAxlePoint, fitWheelCircle, wheelOuterDiameterMm } from "../domain/measurements";
 import { publishGhost } from "../app/browser-hooks";
 import { circle, fan, fmt1, fmtTheta, FONT, Label, line, paintLabels, shape, stroke } from "./draw";
 export type { Label } from "./draw";
@@ -142,25 +142,26 @@ function drawOneWheel(
   const L = o.L, z = o.zoom, arm = (8 * L) / z;
   if (wc) {
     const { center, radiusPx } = wc;
-    // Estimated axle position circle + crosshair from rim circumference
-    circle(ctx, center, (12 * L) / z, {
+    const estAxle = !active ? estimatedAxlePoint(prefix === "Front" ? "front" : "rear", wc, cal) : center;
+    // Estimated visible axle position circle + crosshair (accounts for hub offset when 2D homography is active)
+    circle(ctx, estAxle, (12 * L) / z, {
       fill: `rgba(${fillRgb}, 0.14)`,
       stroke: color,
       width: (1.5 * L) / z,
       dash: [(3 * L) / z, (3 * L) / z],
     });
-    line(ctx, { x: center.x - arm, y: center.y }, { x: center.x + arm, y: center.y }, { color, width: (1.5 * L) / z });
-    line(ctx, { x: center.x, y: center.y - arm }, { x: center.x, y: center.y + arm }, { color, width: (1.5 * L) / z });
-    circle(ctx, center, (2.5 * L) / z, { fill: color });
+    line(ctx, { x: estAxle.x - arm, y: estAxle.y }, { x: estAxle.x + arm, y: estAxle.y }, { color, width: (1.5 * L) / z });
+    line(ctx, { x: estAxle.x, y: estAxle.y - arm }, { x: estAxle.x, y: estAxle.y + arm }, { color, width: (1.5 * L) / z });
+    circle(ctx, estAxle, (2.5 * L) / z, { fill: color });
     if (!active && axleMarker) {
-      const offsetPx = Geom.len(Geom.sub(axleMarker, center));
+      const offsetPx = Geom.len(Geom.sub(axleMarker, estAxle));
       if (offsetPx >= 2) {
-        const offsetMm = cal ? Geom.distanceMm(axleMarker, center, cal) : null;
+        const offsetMm = cal ? Geom.distanceMm(axleMarker, estAxle, cal) : null;
         const warn = offsetMm != null ? offsetMm > 5 : offsetPx > 8;
         const lineColor = warn ? "#f59e0b" : color;
-        line(ctx, axleMarker, center, { color: lineColor, width: (1.5 * L) / z, dash: [(4 * L) / z, (3 * L) / z] });
+        line(ctx, axleMarker, estAxle, { color: lineColor, width: (1.5 * L) / z, dash: [(4 * L) / z, (3 * L) / z] });
         const deltaText = offsetMm != null ? `Δ ${fmt1(offsetMm)} mm` : `Δ ${fmt1(offsetPx)} px`;
-        labels.push({ x: (axleMarker.x + center.x) / 2, y: (axleMarker.y + center.y) / 2, text: deltaText, color: lineColor, dx: 0, dy: -8, size: 10 });
+        labels.push({ x: (axleMarker.x + estAxle.x) / 2, y: (axleMarker.y + estAxle.y) / 2, text: deltaText, color: lineColor, dx: 0, dy: -8, size: 10 });
       }
     }
     if (radiusPx > 0) {

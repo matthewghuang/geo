@@ -57,19 +57,31 @@ export function wheelOvalizationWarning(ovalizationPct: number | null | undefine
     message: `Rim is ${pct}% ovalized — possible fisheye distortion or camera angle`,
   };
 }
+export const REAR_AXLE_OFFSET_MM = 75;
+export const FRONT_AXLE_OFFSET_MM = 35;
 export interface WheelAxleOffset { center: Point; px: number; mm: number | null }
 export interface WheelAxleCheck { rear: WheelAxleOffset | null; front: WheelAxleOffset | null; warn: boolean }
+export function estimatedAxlePoint(target: "rear" | "front", wc: WheelCircle, cal: Calibration | null): Point {
+  if (cal?.homography) {
+    const X = target === "front" ? cal.homography.W : 0;
+    const Z = target === "front" ? FRONT_AXLE_OFFSET_MM : REAR_AXLE_OFFSET_MM;
+    const pt = Geom.worldToImage(X, 0, cal, Z);
+    if (pt) return pt;
+  }
+  return wc.center;
+}
 export function wheelAxleCheck(scene: SceneCalibrationInput, cal: Calibration | null): WheelAxleCheck | null {
   const rearCircle = scene.calibration.wheelCircle;
   const frontCircle = scene.calibration.frontWheelCircle;
-  const one = (marker: Point | null, wc: WheelCircle | null | undefined): WheelAxleOffset | null => {
+  const one = (target: "rear" | "front", marker: Point | null, wc: WheelCircle | null | undefined): WheelAxleOffset | null => {
     if (!marker || !wc || !(wc.radiusPx > 0)) return null;
-    const px = Geom.len(Geom.sub(marker, wc.center));
-    const mm = cal ? Geom.distanceMm(marker, wc.center, cal) : null;
-    return { center: wc.center, px, mm };
+    const est = estimatedAxlePoint(target, wc, cal);
+    const px = Geom.len(Geom.sub(marker, est));
+    const mm = cal ? Geom.distanceMm(marker, est, cal) : null;
+    return { center: est, px, mm };
   };
-  const rear = one(scene.points.rear, rearCircle);
-  const front = one(scene.points.front, frontCircle);
+  const rear = one("rear", scene.points.rear, rearCircle);
+  const front = one("front", scene.points.front, frontCircle);
   if (!rear && !front) return null;
   const isOff = (o: WheelAxleOffset | null) => o != null && (o.mm != null ? o.mm > 5 : o.px > 8);
   return { rear, front, warn: isOff(rear) || isOff(front) };
