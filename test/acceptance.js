@@ -27,6 +27,11 @@ const PROBE_JSON = '/tmp/esta-probe.json';
 const BLANK_JSON = '/tmp/esta-blank-points.json';   // all-null points: clears markers w/o touching the view
 const N_DEMO_JSON = '/tmp/esta-demo-export-n.json';  // fresh demo export used by section (n)
 const MISMATCH_JSON = '/tmp/esta-demo-mismatch.json'; // same demo JSON, photoName rewritten (Task 9)
+// Opt-in targeted runs (default full run requires every fixture):
+// --synthetic-only: demo/synthetic sections only (no testdata/ photos, no levelbug).
+// --skip-levelbug: real-photo sections run; sections needing testdata/levelbug-*.json skip.
+const SYNTHETIC_ONLY = process.argv.includes('--synthetic-only');
+const SKIP_LEVELBUG = SYNTHETIC_ONLY || process.argv.includes('--skip-levelbug');
 
 // photo geometry (ffprobe-verified) and vision-derived landmarks (testdata/ATTRIBUTION.md)
 const IMG_W = 2816, IMG_H = 1880;
@@ -102,6 +107,16 @@ async function readTabStrip(page) {
       active: t.getAttribute('data-state') === 'active' })));
 }
 const zIdOf = (list, name) => ((list.find((t) => t.label.split(' - ')[0] === name) || {}).id) || null;
+// Scale from an exported photo scene. Photo calibration is diagonal (or wheel rim),
+// never wheelbase; direction vectors are scale-independent, so calibrate with 1 mm
+// and apply the exported saddle-diagonal scale when present.
+function photoCal(scene) {
+  const p = scene.points, base = G.calibration(p.rear, p.front, 1);
+  const diag = scene.calibration && scene.calibration.source === 'diagonal' ? Number(scene.calibration.diagonalMm) : NaN;
+  const sBB = p.saddle && p.bb ? G.len(G.sub(p.saddle, p.bb)) : NaN;
+  if (diag > 0 && sBB > 0) return { ...base, mmPerPx: diag / sBB, pxPerMm: sBB / diag };
+  return base;
+}
 async function readOut(page) {
   return page.evaluate(() => ({
     e: document.getElementById('outE').textContent,
@@ -427,6 +442,8 @@ async function chartAndMigrationWorkflows(page) {
   check('chart. chart schematic is never treated as a photo overlay',
     await page.evaluate(() => window.__estaCompare.photos.wanted === 1));
   await page.click('#bikeTabs [data-tab-id="' + demoId + '"]');
+  // Switching to a bike tab must leave compare mode; wait for that state before clicking.
+  await page.waitForFunction(() => window.__estaCompare.active === false, null, { timeout: 5000 });
   const rect = await getRect(page);
   await clickXY(page, rect.x + rect.w * .7, rect.y + rect.h * .5, 'front');
   const edited = await exportJSONTo(page, '/tmp/esta-chart-photo-edit.json');
@@ -663,11 +680,13 @@ async function pointWorkflow(page) {
 
 (async () => {
   let browser;
-  try { browser = await chromium.launch({ headless: true }); }
+  // PLAYWRIGHT_CHROMIUM_EXECUTABLE overrides the bundled browser (CI/local Chrome).
+  const override = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || '';
+  try { browser = await chromium.launch({ headless: true, ...(override ? { executablePath: override } : {}) }); }
   catch (err) {
     // cached-browser revision mismatch fallback: use any cached chromium binary directly
     const base = path.join(process.env.HOME || '/root', '.cache/ms-playwright');
-    const cands = [];
+    const cands = override ? [override] : [];
     for (const d of (fs.existsSync(base) ? fs.readdirSync(base) : [])) {
       for (const rel of ['chrome-headless-shell-linux64/chrome-headless-shell', 'chrome-linux64/chrome']) {
         const p = path.join(base, d, rel);
@@ -676,7 +695,7 @@ async function pointWorkflow(page) {
     }
     if (!cands.length) throw err;
     console.log('NOTE playwright bundled launch failed (' + err.message.split('\n')[0] +
-      '); using cached binary ' + cands[0]);
+      '); using binary ' + cands[0]);
     browser = await chromium.launch({ headless: true, executablePath: cands[0] });
   }
   const context = await browser.newContext({ acceptDownloads: true, offline: true });
@@ -702,8 +721,10 @@ async function pointWorkflow(page) {
     return;
   }
 
-  LB_UNROT = JSON.parse(fs.readFileSync(LEVEL_UNROT, 'utf8'));
-  LB_ROT = JSON.parse(fs.readFileSync(LEVEL_ROT, 'utf8'));
+  if (!SKIP_LEVELBUG) {
+    LB_UNROT = JSON.parse(fs.readFileSync(LEVEL_UNROT, 'utf8'));
+    LB_ROT = JSON.parse(fs.readFileSync(LEVEL_ROT, 'utf8'));
+  }
   // ---- (c) DEMO
   await page.click('#btnDemo');
   await page.waitForTimeout(200);
@@ -751,25 +772,25 @@ async function pointWorkflow(page) {
   check('d. switch now unchecked', swOff === 'false', 'checked=' + swOff);
   await page.click('#btnProtractor');
   await page.waitForTimeout(150);
-  // ---- (e) WHEELBASE scaling
-  await page.fill('#wheelbaseInput', '950');
+  // ---- (e) SADDLE-DIAGONAL scaling
+  await page.fill('#diagonalInput', '631.660708');
   await page.waitForTimeout(120);
   const d9 = num(await page.textContent('#outD')), s9 = num(await page.textContent('#outS')), h9 = num(await page.textContent('#outH'));
   check('e. diagonal scales x0.95 (tol .2mm)', Math.abs(d9 - 664.9060083951716 * 0.95) < 0.2, 'got ' + d9 + ' want ~631.66');
   check('e. setback scales x0.95 (tol .2mm)', Math.abs(s9 - 140 * 0.95) < 0.2, 'got ' + s9 + ' want ~133.0');
   check('e. height scales x0.95 (tol .2mm)', Math.abs(h9 - 664.9060083951716 * 0.95) < 0.2, 'got ' + h9 + ' want ~631.7');
-  check('e. #calOut contains 950', /950/.test(await page.textContent('#calOut')), await page.textContent('#calOut'));
-  await page.fill('#wheelbaseInput', '1000');
+  check('e. #calOut contains entered 631.66', /631\.66/.test(await page.textContent('#calOut')), await page.textContent('#calOut'));
+  await page.fill('#diagonalInput', '664.9');
   await page.waitForTimeout(120);
   const dBack = num(await page.textContent('#outD'));
-  check('e. wheelbase restored to 1000 (#outD ~664.9)', Math.abs(dBack - 664.9) < 0.1, 'got ' + dBack);
+  check('e. diagonal restored to 664.9 (#outD ~664.9)', Math.abs(dBack - 664.9) < 0.1, 'got ' + dBack);
 
-  // ---- (f) EXPORT JSON (demo scene, wheelbase 1000)
+  // ---- (f) EXPORT JSON (demo scene, diagonal 664.9)
   const js = await exportJSONTo(page, DEMO_JSON);
   check('f. json version===6 && tool ok', js.version === 6 && js.tool === 'esta-photo-tool',
     JSON.stringify({ version: js.version, tool: js.tool }));
-  check('f. calibration block: wheelbase source, diagonalMm null',
-    !!js.calibration && js.calibration.source === 'wheelbase' && js.calibration.diagonalMm === null,
+  check('f. calibration block: diagonal source, diagonalMm 664.9',
+    !!js.calibration && js.calibration.source === 'diagonal' && js.calibration.diagonalMm === 664.9,
     JSON.stringify(js.calibration));
   check('f. four point objects with numeric x/y',
     ['rear','front','bb','saddle'].every(k => js.points && js.points[k] &&
@@ -834,6 +855,7 @@ async function pointWorkflow(page) {
   check('h. #warn has no error text', !BAD_WARN.test(imp.warn), 'warn="' + imp.warn + '"');
 
   // ---- (i) REAL PHOTO: empirical transform + 4 clicks + end-to-end math proof
+  if (!SYNTHETIC_ONLY) {
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(400);
   await loadPhoto(page);
@@ -894,6 +916,9 @@ async function pointWorkflow(page) {
     await page.waitForTimeout(80);
   }
   await page.waitForTimeout(250);
+  await page.click('#btnScaleDiagonal');
+  await page.fill('#diagonalInput', '650');
+  await page.waitForTimeout(150);
   const live = await page.evaluate(() => ({
     cal: document.getElementById('calOut').textContent,
     e: document.getElementById('outE').textContent,
@@ -914,14 +939,15 @@ async function pointWorkflow(page) {
   check('i. points within ~12 image px of intended',
     ['rear','front','bb','saddle'].every(k =>
       Math.hypot(real.points[k].x - LM[k].x, real.points[k].y - LM[k].y) < 12), dev.join(' | '));
-  const calR = G.calibration(real.points.rear, real.points.front, real.wheelbaseMm);
+  const calR = photoCal(real);
   const eRecomputed = G.eSTA(real.points.saddle, real.points.bb, calR);
   check('i. displayed eSTA == Node-recomputed from exported points (tol .1deg)',
     Math.abs(num(live.e) - eRecomputed) < 0.1, 'display=' + live.e + ' recomputed=' + eRecomputed.toFixed(4));
   check('i. json results.eSTA consistent (tol .15, r1-rounded)',
     Math.abs(real.results.eSTA - eRecomputed) < 0.15, 'json=' + real.results.eSTA + ' recomputed=' + eRecomputed.toFixed(4));
   console.log('i. real-photo eSTA=' + eRecomputed.toFixed(3) + ' deg, diagonal=' +
-    G.distanceMm(real.points.saddle, real.points.bb, calR).toFixed(1) + ' mm (wheelbase ' + real.wheelbaseMm + ' mm)');
+    G.distanceMm(real.points.saddle, real.points.bb, calR).toFixed(1) + ' mm (diagonal ' +
+    real.calibration.diagonalMm + ' mm)');
 
   // ---- (i2) REAL-PHOTO IMPORT ROUND-TRIP: reload, load photo, import the real JSON
   const REAL_JSON = DEMO_JSON.replace('esta-demo', 'esta-real');
@@ -985,6 +1011,9 @@ async function pointWorkflow(page) {
     await page.waitForTimeout(80);
   }
   await page.waitForTimeout(250);
+  await page.click('#btnScaleDiagonal');
+  await page.fill('#diagonalInput', '650');
+  await page.waitForTimeout(150);
   const liveK = await page.evaluate(() => ({
     cal: document.getElementById('calOut').textContent,
     e: document.getElementById('outE').textContent,
@@ -1010,16 +1039,18 @@ async function pointWorkflow(page) {
     'left roll=' + rollK + ' right roll=' + real.results.rollDeg + ' calOut="' + liveK.cal + '"');
   console.log('k. left-facing readouts: eSTA=' + liveK.e + ' diag=' + liveK.d + ' setback=' +
     liveK.s + ' height=' + liveK.h + ' | calOut="' + liveK.cal + '"');
+  }
 
   // ---- (m) INTERACTION FIDELITY: marker drag / arrow nudge / escape / wheel zoom /
   // drag-pan / loupe — closes the plan's manual-verify gaps (Tasks 4-7: "drag them,
   // nudge with arrows; positions stick under zoom/pan", "the px/mm figure updates
   // live"). Runs on the DEMO scene for determinism: image 1200x800, points
-  // rear(100,700) front(1100,700) bb(500,700) saddle(360,50), wheelbase 1000,
+  // rear(100,700) front(1100,700) bb(500,700) saddle(360,50), 664.9 mm diagonal,
   // readouts 77.8deg / 664.9 / 140.0 / 664.9 (height = diagonal, §11). The view
   // transform (z, tx, ty) is solved empirically from probe clicks, as in section (i).
   fs.writeFileSync(BLANK_JSON, JSON.stringify({
-    version: 1, tool: 'esta-photo-tool', photoName: 'demo', wheelbaseMm: 1000,
+    version: 6, tool: 'esta-photo-tool', photoName: 'demo', imageRotationDeg: 0,
+    calibration: { source: 'wheel', diagonalMm: null },
     points: { rear: null, front: null, bb: null, saddle: null },
     results: { eSTA: null, diagonalMm: null, setbackMm: null, heightMm: null, rollDeg: null }
   }, null, 2));
@@ -1056,15 +1087,15 @@ async function pointWorkflow(page) {
     dragErr < 1.5, 'expected (' + wantSaddle.x.toFixed(3) + ',' + wantSaddle.y.toFixed(3) +
     ') got (' + Em1.points.saddle.x.toFixed(3) + ',' + Em1.points.saddle.y.toFixed(3) +
     ') err=' + dragErr.toFixed(4) + ' img px');
-  const calM1 = G.calibration(Em1.points.rear, Em1.points.front, Em1.wheelbaseMm);
+  const calM1 = photoCal(Em1);
   const eExp1 = G.eSTA(Em1.points.saddle, Em1.points.bb, calM1);
   const dExp1 = G.distanceMm(Em1.points.saddle, Em1.points.bb, calM1);
   const eShow1 = num(await page.textContent('#outE')), dShow1 = num(await page.textContent('#outD'));
-  check('m. drag: #outE/#outD track the move — Node recompute from exported pts within .1deg/.2mm, changed from demo',
+  check('m. drag: #outE/#outD track the move — Node recompute from exported pts within .1deg/.2mm; eSTA changed, diagonal stays the calibration input',
     Math.abs(eShow1 - eExp1) < 0.1 && Math.abs(dShow1 - dExp1) < 0.2 &&
-    Math.abs(eShow1 - 77.8) > 0.05 && Math.abs(dShow1 - 664.9) > 0.2,
+    Math.abs(eShow1 - 77.8) > 0.05 && Math.abs(dShow1 - 664.9) < 0.2,
     'displayed ' + eShow1 + 'deg / ' + dShow1 + 'mm; Node-recomputed ' + eExp1.toFixed(3) + 'deg / ' +
-    dExp1.toFixed(3) + 'mm; demo baseline 77.8deg / 664.9mm');
+    dExp1.toFixed(3) + 'mm; demo baseline 77.8deg / diagonal 664.9mm');
   // drag it back to the original screen position
   await page.mouse.move(dropAt.x, dropAt.y);
   await page.mouse.down();
@@ -1083,25 +1114,25 @@ async function pointWorkflow(page) {
     'eSTA ' + back.e + ' diag ' + back.d + ' setback ' + back.s + ' height ' + back.h +
     ', saddle (' + Em2.points.saddle.x.toFixed(2) + ',' + Em2.points.saddle.y.toFixed(2) + ')');
 
-  // ---- m6: CALIBRATION — px/mm updates live when the rear axle marker moves
-  const rearScreen = { x: Em2.points.rear.x * Tm0.z + Tm0.tx + rectM.x,
-                       y: Em2.points.rear.y * Tm0.z + Tm0.ty + rectM.y };
+  // ---- m6: CALIBRATION — px/mm updates live when the calibration-defining BB point moves
+  // (diagonal mode: px/mm = |saddle−BB|px / saddle diagonal mm)
+  const bbScreen = { x: Em2.points.bb.x * Tm0.z + Tm0.tx + rectM.x,
+                     y: Em2.points.bb.y * Tm0.z + Tm0.ty + rectM.y };
   const calBefore = await page.textContent('#calOut');
-  await page.mouse.move(rearScreen.x, rearScreen.y);
+  await page.mouse.move(bbScreen.x, bbScreen.y);
   await page.mouse.down();
-  await page.mouse.move(rearScreen.x + 40 * Tm0.z, rearScreen.y, { steps: 3 });
+  await page.mouse.move(bbScreen.x + 40 * Tm0.z, bbScreen.y, { steps: 3 });
   await page.mouse.up();
   await page.waitForTimeout(120);
   const Em5 = await exportJSONTo(page, '/tmp/esta-m5.json');
   const calAfter = await page.textContent('#calOut');
-  const pxmmExp = Math.hypot(Em5.points.front.x - Em5.points.rear.x,
-                             Em5.points.front.y - Em5.points.rear.y) / Em5.wheelbaseMm;
+  const pxmmExp = G.len(G.sub(Em5.points.saddle, Em5.points.bb)) / Em5.calibration.diagonalMm;
   const pxmmShown = num((calAfter.match(/[\d.]+\s*px\/mm/) || [''])[0]);
-  const rearMoved = Em5.points.rear.x - Em2.points.rear.x;
-  check('m. calib: #calOut px/mm updates live after dragging rear marker +40 img px (Node recompute tol .001)',
-    Math.abs(rearMoved - 40) < 0.01 && Number.isFinite(pxmmShown) &&
+  const bbMoved = Em5.points.bb.x - Em2.points.bb.x;
+  check('m. calib: #calOut px/mm updates live after dragging BB marker +40 img px (Node recompute tol .001)',
+    Math.abs(bbMoved - 40) < 0.01 && Number.isFinite(pxmmShown) &&
     Math.abs(pxmmShown - pxmmExp) < 0.001 && calAfter !== calBefore,
-    'rear moved ' + rearMoved.toFixed(3) + ' px; #calOut "' + calBefore + '" -> "' + calAfter +
+    'BB moved ' + bbMoved.toFixed(3) + ' px; #calOut "' + calBefore + '" -> "' + calAfter +
     '"; expected ' + pxmmExp.toFixed(4) + ' px/mm, shown ' + pxmmShown);
 
   // ---- m7-m9: no implicit point placement; Escape dismisses the point menu.
@@ -1319,29 +1350,30 @@ async function pointWorkflow(page) {
   await page.click('#btnDemo');
   await page.waitForTimeout(200);
 
-  // p1: layout — wheelbase input moved into the Calibration panel; scale chips exist
+  // p1: layout — saddle-diagonal input and the two supported scale chips
   const layoutP = await page.evaluate(() => ({
-    inSidebar: document.getElementById('sidebar').contains(document.getElementById('wheelbaseInput')),
-    inToolbar: document.getElementById('toolbar').contains(document.getElementById('wheelbaseInput')),
-    wbType: document.getElementById('wheelbaseInput').type,
+    inSidebar: document.getElementById('sidebar').contains(document.getElementById('diagonalInput')),
+    inToolbar: document.getElementById('toolbar').contains(document.getElementById('diagonalInput')),
+    diagType: document.getElementById('diagonalInput').type,
     diagPlaceholder: document.getElementById('diagonalInput').placeholder,
-    wbChip: document.getElementById('btnScaleWheelbase').getAttribute('aria-pressed') === 'true',
-    diagChip: document.getElementById('btnScaleDiagonal').getAttribute('aria-pressed') === 'true' }));
-  check('p. #wheelbaseInput lives in the sidebar Calibration panel and is a number input',
-    layoutP.inSidebar && !layoutP.inToolbar && layoutP.wbType === 'number', JSON.stringify(layoutP));
-  check('p. scale toggles present, Wheelbase pressed by default, diagonal placeholder set',
-    layoutP.wbChip === true && layoutP.diagChip === false && layoutP.diagPlaceholder === 'e.g. 650',
-    JSON.stringify(layoutP));
+    wheelChip: document.getElementById('btnScaleWheel').getAttribute('aria-pressed') === 'true',
+    diagChip: document.getElementById('btnScaleDiagonal').getAttribute('aria-pressed') === 'true',
+    wbInput: !!document.getElementById('wheelbaseInput'),
+    wbChip: !!document.getElementById('btnScaleWheelbase') }));
+  check('p. #diagonalInput lives in the sidebar Calibration panel and is a number input',
+    layoutP.inSidebar && !layoutP.inToolbar && layoutP.diagType === 'number', JSON.stringify(layoutP));
+  check('p. scale toggles present, diagonal pressed for the demo, no wheelbase control, diagonal placeholder set',
+    layoutP.wheelChip === false && layoutP.diagChip === true && !layoutP.wbInput && !layoutP.wbChip &&
+    layoutP.diagPlaceholder === 'e.g. 650', JSON.stringify(layoutP));
 
-  // p2: demo self-check now exercises BOTH modes (wheelbase cross-check in diagonal mode)
+  // p2: demo self-check exercises diagonal calibration + wheelbase cross-check
   const checkOutP = await page.textContent('#checkOut');
-  check('p. demo #checkOut has three PASS incl. diagonal-mode wheelbase 1000.0 line, no FAIL',
-    (checkOutP.match(/PASS/g) || []).length >= 3 && !/FAIL/.test(checkOutP) &&
+  check('p. demo #checkOut has four PASS incl. diagonal-mode wheelbase 1000.0 line, no FAIL',
+    (checkOutP.match(/PASS/g) || []).length >= 4 && !/FAIL/.test(checkOutP) &&
     /wheelbase reads 1000\.0 mm/.test(checkOutP), checkOutP);
 
-  // p3: switch to diagonal mode, enter the fixture diagonal 664.9
-  const eWBDisplay = await page.textContent('#outE');   // wheelbase-mode eSTA display (pre-toggle)
-  await page.click('#btnScaleDiagonal');
+  // p3: diagonal mode is the demo default; enter the fixture diagonal 664.9
+  const eWBDisplay = await page.textContent('#outE');   // diagonal-mode eSTA display
   await setNumberField(page, 'diagonalInput', '664.9');
   const diagLive = await page.evaluate(() => ({
     cal: document.getElementById('calOut').textContent,
@@ -1353,9 +1385,9 @@ async function pointWorkflow(page) {
     ccAmber: document.getElementById('crossCheck').classList.contains('amber'),
     warn: document.getElementById('warn').textContent,
     diagChip: document.getElementById('btnScaleDiagonal').getAttribute('aria-pressed') === 'true',
-    wbChip: document.getElementById('btnScaleWheelbase').getAttribute('aria-pressed') === 'true' }));
+    wheelChip: document.getElementById('btnScaleWheel').getAttribute('aria-pressed') === 'true' }));
   check('p. diagonal mode: chips swapped (diagonal selected)',
-    diagLive.diagChip === true && diagLive.wbChip === false, JSON.stringify(diagLive));
+    diagLive.diagChip === true && diagLive.wheelChip === false, JSON.stringify(diagLive));
   const pxmmP = num((diagLive.cal.match(/[\d.]+(?=\s*px\/mm)/) || [''])[0]);
   check('p. diagonal mode: pxPerMm 1.0 (tol .001) in #calOut',
     Math.abs(pxmmP - 1.0) < 0.001, '#calOut="' + diagLive.cal + '" pxmm=' + pxmmP);
@@ -1368,46 +1400,71 @@ async function pointWorkflow(page) {
     diagLive.ccAmber === false, '#crossCheck="' + diagLive.cc + '"');
   check('p. diagonal mode: #warn clean', !BAD_WARN.test(diagLive.warn), 'warn="' + diagLive.warn + '"');
 
-  // p4: scale-invariance — eSTA identical under both modes; toggling back restores mm readouts.
-  // #outE renders at 1 dp, so assert the displayed value is byte-identical across modes
-  // (and numerically equal within display precision, .05 + rounding slack).
+  // p4: scale-invariance — eSTA is independent of the calibration mode; switching
+  // to wheel mode without rim circles degrades gracefully, switching back restores mm.
   const eWheelP = 77.84505830277777;
-  check('p. scale-invariance: eSTA display identical in diagonal vs wheelbase mode',
-    diagLive.e === eWBDisplay, 'diagonal="' + diagLive.e + '" wheelbase="' + eWBDisplay + '"');
-  check('p. scale-invariance: eSTA in diagonal mode == wheelbase-mode eSTA (tol .06deg)',
+  check('p. scale-invariance: eSTA display stable after re-entering the diagonal',
+    diagLive.e === eWBDisplay, 'now="' + diagLive.e + '" before="' + eWBDisplay + '"');
+  check('p. scale-invariance: eSTA in diagonal mode == fixture eSTA (tol .06deg)',
     Math.abs(num(diagLive.e) - eWheelP) < 0.06, 'eSTA=' + diagLive.e);
-  await page.click('#btnScaleWheelbase');
+  await page.click('#btnScaleWheel');
   await page.waitForTimeout(120);
-  const backWB = await page.evaluate(() => ({
+  const wheelP = await page.evaluate(() => ({
+    chip: document.getElementById('btnScaleWheel').getAttribute('aria-pressed') === 'true',
+    e: document.getElementById('outE').textContent,
+    d: document.getElementById('outD').textContent,
+    cc: document.getElementById('crossCheck').textContent,
+    warn: document.getElementById('warn').textContent }));
+  check('p. wheel mode without a rim: chip selected, mm readouts unavailable, prompt to calibrate a rim',
+    wheelP.chip === true && wheelP.e === '\u2014' && wheelP.d === '\u2014' &&
+    /calibrate at least one wheel rim/i.test(wheelP.warn), JSON.stringify(wheelP));
+  await page.click('#btnScaleDiagonal');
+  await page.waitForTimeout(120);
+  const backDiag = await page.evaluate(() => ({
     e: document.getElementById('outE').textContent,
     d: document.getElementById('outD').textContent,
     cc: document.getElementById('crossCheck').textContent }));
-  check('p. toggle back to Wheelbase: readouts 77.85 / 664.9 restored, cross-check now diagonal reads ~664.9',
-    Math.abs(num(backWB.e) - eWheelP) < 0.06 && Math.abs(num(backWB.d) - 664.9) < 0.1 &&
-    /diagonal reads 664\.9 mm/.test(backWB.cc), JSON.stringify(backWB));
+  check('p. toggle back to diagonal: readouts 77.85 / 664.9 restored, cross-check wheelbase reads ~1000',
+    Math.abs(num(backDiag.e) - eWheelP) < 0.06 && Math.abs(num(backDiag.d) - 664.9) < 0.1 &&
+    /wheelbase reads 1000\.0 mm/.test(backDiag.cc), JSON.stringify(backDiag));
 
-  // p5: amber cross-check — deliberately wrong diagonal 600 (delta ~9.8% > 2%)
-  await page.click('#btnScaleDiagonal');
-  await setNumberField(page, 'diagonalInput', '600');
+  // p5: amber cross-check — wheel calibration (rims) with a deliberately wrong
+  // saddle-diagonal reference 600 (reads ~664.9, delta ~10.8% > 2%).
+  const wheelR = (622 + 5.5 * 2) / 2;
+  const wheelAmber = {
+    version: 6, tool: 'esta-photo-tool', photoName: 'demo', imageRotationDeg: 0,
+    calibration: {
+      source: 'wheel', diagonalMm: 600, wheelBsdMm: 622, wheelGHeightMm: 5.5,
+      wheelCircle: { center: { ...js.points.rear }, radiusPx: wheelR },
+      frontWheelCircle: { center: { ...js.points.front }, radiusPx: wheelR },
+    },
+    points: js.points, results: js.results };
+  fs.writeFileSync('/tmp/esta-wheel-amber.json', JSON.stringify(wheelAmber, null, 2));
+  await page.setInputFiles('#importInput', '/tmp/esta-wheel-amber.json');
+  await page.waitForTimeout(250);
   const amberP = await page.evaluate(() => ({
     cc: document.getElementById('crossCheck').textContent,
-    ccAmber: document.getElementById('crossCheck').classList.contains('amber') }));
+    ccAmber: document.getElementById('crossCheck').classList.contains('amber'),
+    d: document.getElementById('outD').textContent,
+    warn: document.getElementById('warn').textContent }));
   const amberCC = num(amberP.cc);
-  check('p. wrong diagonal 600: #crossCheck amber + wheelbase reads ~902.4 mm',
-    amberP.ccAmber === true && /wheelbase reads 9\d\d\.\d mm/.test(amberP.cc) &&
-    Math.abs(amberCC - 902.4) < 0.5, '#crossCheck="' + amberP.cc + '"');
-  await setNumberField(page, 'diagonalInput', '664.9');   // restore
+  check('p. wrong diagonal 600 on a wheel calibration: #crossCheck amber + diagonal reads ~664.9 mm',
+    amberP.ccAmber === true && /diagonal reads 664\.9 mm/.test(amberP.cc) &&
+    Math.abs(amberCC - 664.9) < 0.5 && Math.abs(num(amberP.d) - 664.9) < 0.1 &&
+    !BAD_WARN.test(amberP.warn), JSON.stringify(amberP));
+  await page.setInputFiles('#importInput', DEMO_JSON);   // restore the diagonal demo
+  await page.waitForTimeout(250);
 
-  // p6: JSON export in diagonal mode carries the calibration block
+  // p6: JSON export in diagonal mode carries the calibration block, no wheelbase field
   const jsp = await exportJSONTo(page, '/tmp/esta-diag-export.json');
-  check('p. export v6: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm kept',
+  check('p. export v6: calibration {source:"diagonal", diagonalMm:664.9}, wheelbaseMm removed',
     jsp.version === 6 && !!jsp.calibration && jsp.calibration.source === 'diagonal' &&
-    jsp.calibration.diagonalMm === 664.9 && jsp.wheelbaseMm === 1000,
-    JSON.stringify({ version: jsp.version, calibration: jsp.calibration, wheelbaseMm: jsp.wheelbaseMm }));
+    jsp.calibration.diagonalMm === 664.9 && !('wheelbaseMm' in jsp),
+    JSON.stringify({ version: jsp.version, calibration: jsp.calibration,
+      hasWheelbase: 'wheelbaseMm' in jsp }));
 
-  // p7: import a v1 JSON (no calibration block) -> wheelbase mode, readouts restored.
-  // Pre-v4 fixture: heightMm 650.0 is the old vertical convention — the UI recomputes
-  // displays from the points (664.9), so never compare #outH against the file's heightMm.
+  // p7: import a v1 JSON that relies on the removed wheelbase calibration -> graceful
+  // degradation: no scale, rim/diagonal prompt, no crash. Wheelbase is not resurrected.
   const V1_JSON = '/tmp/esta-v1.json';
   fs.writeFileSync(V1_JSON, JSON.stringify({
     version: 1, tool: 'esta-photo-tool', photoName: 'demo', wheelbaseMm: 1000,
@@ -1422,13 +1479,13 @@ async function pointWorkflow(page) {
     s: document.getElementById('outS').textContent,
     h: document.getElementById('outH').textContent,
     warn: document.getElementById('warn').textContent,
-    wbChip: document.getElementById('btnScaleWheelbase').getAttribute('aria-pressed') === 'true',
+    wheelChip: document.getElementById('btnScaleWheel').getAttribute('aria-pressed') === 'true',
     diagVal: document.getElementById('diagonalInput').value }));
-  check('p. v1 import (no calibration block): readouts restored (height recomputed 664.9), Wheelbase mode, diagonal input cleared',
-    Math.abs(num(v1Imp.e) - 77.8) < 0.05 && Math.abs(num(v1Imp.d) - 664.9) < 0.05 &&
-    Math.abs(num(v1Imp.s) - 140.0) < 0.05 && Math.abs(num(v1Imp.h) - 664.9) < 0.05 &&
-    v1Imp.wbChip === true && v1Imp.diagVal === '' && !/failed|invalid/i.test(v1Imp.warn),
-    JSON.stringify(v1Imp));
+  check('p. v1 wheelbase import: unavailable scale, wheel mode, diagonal input cleared, recalibration notice',
+    v1Imp.e === '\u2014' && v1Imp.d === '\u2014' && v1Imp.s === '\u2014' && v1Imp.h === '\u2014' &&
+    v1Imp.wheelChip === true && v1Imp.diagVal === '' &&
+    /wheelbase calibration is no longer supported/i.test(v1Imp.warn) &&
+    !/failed|invalid/i.test(v1Imp.warn), JSON.stringify(v1Imp));
 
   // p8: import the diagonal-mode export (current schema) -> diagonal mode + value restored
   await page.setInputFiles('#importInput', '/tmp/esta-diag-export.json');
@@ -1483,9 +1540,13 @@ async function pointWorkflow(page) {
     let hits = 0;
     for (const sy of args.rows) {
       let hit = false;
-      for (let dx = -3; dx <= 3 && !hit; dx++) {
-        const d = ctx.getImageData(Math.round((args.sx + dx) * dpr), Math.round(sy * dpr), 1, 1).data;
-        if (d[2] - d[0] > 30 && d[2] - d[1] > 10 && d[2] > 120) hit = true;  // steel-blue-ish
+      // The BB vertical is dashed: scan a few px along the line at each row so a
+      // dash gap at the exact sample y cannot masquerade as a missing line.
+      for (let dy = -2; dy <= 2 && !hit; dy++) {
+        for (let dx = -3; dx <= 3 && !hit; dx++) {
+          const d = ctx.getImageData(Math.round((args.sx + dx) * dpr), Math.round((sy + dy) * dpr), 1, 1).data;
+          if (d[2] - d[0] > 30 && d[2] - d[1] > 10 && d[2] > 120) hit = true;  // steel-blue-ish
+        }
       }
       if (hit) hits++;
     }
@@ -1583,11 +1644,12 @@ async function pointWorkflow(page) {
   await page.setInputFiles('#importInput', '/tmp/esta-r-v1.json');
   await page.waitForTimeout(250);
   const v1R = await readTip();
-  const v1E = num(await page.textContent('#outE'));
+  const v1E = await page.textContent('#outE');
   const v1Warn = await page.textContent('#warn');
-  check('r. v1 import (no calibration/tip): readouts restored, tip back to em-dash, no failure text',
-    Math.abs(v1E - 77.8) < 0.05 && v1R.s === '\u2014' && v1R.unit === 'mm' &&
-    !/failed|invalid/i.test(v1Warn), JSON.stringify({ e: v1E, tip: v1R, warn: v1Warn }));
+  check('r. v1 import (no calibration/tip): no scale, tip em-dash, rim recalibration notice, no failure text',
+    /^\u2014$/.test(v1E.trim()) && v1R.s === '\u2014' && v1R.unit === 'mm' &&
+    /calibrate at least one wheel rim/i.test(v1Warn) && !/failed|invalid/i.test(v1Warn),
+    JSON.stringify({ e: v1E, tip: v1R, warn: v1Warn }));
 
   // r6: a pre-v4 (v3) file carrying the OLD vertical-height numbers still imports;
   // the UI recomputes all displays from the restored points (664.9 / 646.3) — do
@@ -2255,6 +2317,7 @@ async function pointWorkflow(page) {
     devDetail('x5', d5, X5c.points, wantRot3) + ' warn=' + JSON.stringify(x5Warn));
 
   // ---- (y) ROUND-10 level-import fixtures (plan §16): two exports of the
+  if (!SKIP_LEVELBUG) {
   // SAME user photo (PXL_20261020_172714014: 4080x3072; the level transform
   // is a pure rotation about (2040,1536), the image center). The import
   // mapping depends only on bitmap dimensions + stored angles, not pixels, so
@@ -2419,8 +2482,8 @@ async function pointWorkflow(page) {
   // ================= (z) ROUND-11: multi-bike tabs + local persistence (§17.5)
   // Fresh-storage start: wipe the tabs index/scenes + the IDB database, reload
   // -> the app's first-ever-load invariant, then build three tabs on three
-  // DIFFERENT synthetic photos (640x480 wheelbase, 800x400 diagonal+tip,
-  // 480x640 wheelbase) with fixture-exact numbers, prove persistence (IDB
+  // DIFFERENT synthetic photos (640x480 diagonal, 800x400 diagonal+tip,
+  // 480x640 diagonal) with fixture-exact numbers, prove persistence (IDB
   // direct read + localStorage mirror), rename/duplicate/delete semantics,
   // the leveled rotation round trip, strip input safety, both degradation
   // paths (open() failure + QuotaExceededError), and the zero-tab guard.
@@ -2431,7 +2494,8 @@ async function pointWorkflow(page) {
   const Z_PTS_C = { rear: { x: 120, y: 320 }, front: { x: 520, y: 320 },
                     bb: { x: 320, y: 320 }, saddle: { x: 260, y: 140 } };
   // Expectations computed with the typed geometry module from the fixtures.
-  // (axle 400px @1000mm -> 2.5 px/mm; B: |S-BB| 152.315px @620mm -> 4.0705 px/mm)
+  // (A: |S-BB| 189.737px, diagonal 474.342mm -> 0.4 px/mm; B: diagonal 620mm
+  // -> 4.0705 px/mm; C: same |S-BB|, diagonal 464.855mm -> ~0.408 px/mm)
   const Z_A = { e: 71.56505117707799, d: 474.3416490252569, s: 150 };
   const Z_B = { e: 66.80140948635182, d: 620, s: 244.22996511908391,
                 tipS: 40.704994186513986, tipH: 611.9302416858111 };
@@ -2440,18 +2504,18 @@ async function pointWorkflow(page) {
   const zKeys = (o, extra) => Object.assign({ rear: null, front: null, bb: null, saddle: null }, o, extra || {});
   fs.writeFileSync(ZA, JSON.stringify({
     version: 6, tool: 'esta-photo-tool', photoName: 'zphoto-a', imageRotationDeg: 0,
-    wheelbaseMm: 1000, calibration: { source: 'wheelbase', diagonalMm: null },
+    calibration: { source: 'diagonal', diagonalMm: Z_A.d },
     points: zKeys(Z_PTS_A),
     results: { eSTA: 71.6, diagonalMm: 474.3, setbackMm: 150.0, heightMm: 474.3, rollDeg: 0 } }, null, 2));
   fs.writeFileSync(ZB, JSON.stringify({
     version: 6, tool: 'esta-photo-tool', photoName: 'zphoto-b', imageRotationDeg: 0,
-    wheelbaseMm: 2035, calibration: { source: 'diagonal', diagonalMm: 620 },
+    calibration: { source: 'diagonal', diagonalMm: 620 },
     points: Object.assign(zKeys(Z_PTS_B), { headtube: null, bar: null }),
     results: { eSTA: 66.8, diagonalMm: 620.0, setbackMm: 244.2, heightMm: 620.0, rollDeg: 0,
                tipSetbackMm: 40.7, tipHeightMm: 611.9 } }, null, 2));
   fs.writeFileSync(ZC, JSON.stringify({
     version: 6, tool: 'esta-photo-tool', photoName: 'zphoto-c', imageRotationDeg: 0,
-    wheelbaseMm: 980, calibration: { source: 'wheelbase', diagonalMm: null },
+    calibration: { source: 'diagonal', diagonalMm: Z_C.d },
     points: zKeys(Z_PTS_C),
     results: { eSTA: 71.6, diagonalMm: 464.9, setbackMm: 147.0, heightMm: 464.9, rollDeg: 0 } }, null, 2));
 
@@ -2479,7 +2543,7 @@ async function pointWorkflow(page) {
   await page.setInputFiles('#importInput', ZA);
   await page.waitForTimeout(250);
   let zOut = await readOut(page);
-  check('z. tab A (640x480, wheelbase 1000): readouts eSTA 71.6 / diagonal 474.3 / setback 150.0 (tol .05/.1/.1)',
+  check('z. tab A (640x480, diagonal 474.3): readouts eSTA 71.6 / diagonal 474.3 / setback 150.0 (tol .05/.1/.1)',
     Math.abs(num(zOut.e) - Z_A.e) < 0.05 && Math.abs(num(zOut.d) - Z_A.d) < 0.1 &&
       Math.abs(num(zOut.s) - Z_A.s) < 0.1, JSON.stringify(zOut));
   zTabs = await readTabStrip(page);
@@ -2516,7 +2580,7 @@ async function pointWorkflow(page) {
   await page.setInputFiles('#importInput', ZC);
   await page.waitForTimeout(250);
   zOut = await readOut(page);
-  check('z. tab C (480x640, wheelbase 980): SAME eSTA as A (71.6) but distinct calibration numbers — diagonal 464.9 / setback 147.0 (tol .05/.1)',
+  check('z. tab C (480x640, diagonal 464.9): SAME eSTA as A (71.6) but distinct calibration numbers — diagonal 464.9 / setback 147.0 (tol .05/.1)',
     Math.abs(num(zOut.e) - Z_C.e) < 0.05 && Math.abs(num(zOut.d) - Z_C.d) < 0.1 &&
       Math.abs(num(zOut.s) - Z_C.s) < 0.1 && num(zOut.d) !== num(zOut.d) + 1 &&
       Math.abs(num(zOut.d) - Z_A.d) > 5, JSON.stringify(zOut));
@@ -2888,11 +2952,11 @@ async function pointWorkflow(page) {
   // probes on the live canvas — not by reading the hook's layout back.
   const wFold = r => (r > 90 ? r - 180 : r <= -90 ? r + 180 : r);
   const wSceneCal = (scene) => {
-    const c = G.calibration(scene.points.rear, scene.points.front, scene.wheelbaseMm);
+    const c = G.calibration(scene.points.rear, scene.points.front, 1);
     const up = c.up.y > 0 ? { x: -c.up.x, y: -c.up.y } : c.up;
     const out = { mmPerPx: c.mmPerPx, pxPerMm: c.pxPerMm, forward: c.forward, up,
                   rollDeg: wFold(c.rollDeg) };
-    if (scene.calibration.source === 'diagonal') {          // the §8.1 diagonal override
+    if (scene.calibration.source === 'diagonal') {          // saddle-diagonal scale source
       out.mmPerPx = scene.calibration.diagonalMm /
         G.len(G.sub(scene.points.saddle, scene.points.bb));
       out.pxPerMm = 1 / out.mmPerPx;
@@ -2992,17 +3056,18 @@ async function pointWorkflow(page) {
     eSTA: e, diagonalMm: d, setbackMm: s, heightMm: d, rollDeg: roll,
     tipSetbackMm: ts, tipHeightMm: th, headtubeStackMm: hts, headtubeReachMm: htr,
     barStackMm: bs, barReachMm: br });
+  const W_A_DIAG = G.len(G.sub(W_A_IMG.saddle, W_A_IMG.bb)) / 2;   // 2 px/mm
   const W_SCENE_A = { version: 6, tool: 'esta-photo-tool', photoName: 'wphoto-a',
-    imageRotationDeg: 0, wheelbaseMm: 1000,
-    calibration: { source: 'wheelbase', diagonalMm: null },
+    imageRotationDeg: 0,
+    calibration: { source: 'diagonal', diagonalMm: W_A_DIAG },
     points: W_A_IMG, results: wRes(77.8, 664.9, 140, 0, 90, 646.3, 540, 380, 610, 470) };
   const W_SCENE_C = { version: 6, tool: 'esta-photo-tool', photoName: 'wphoto-c',
-    imageRotationDeg: 0, wheelbaseMm: 1000,
+    imageRotationDeg: 0,
     calibration: { source: 'diagonal', diagonalMm: 640 },
     points: W_C_IMG, results: wRes(73.7, 640, 180, 2.4, 260, 644.7, 520, 320, 600, 560) };
   const W_SCENE_D = { version: 6, tool: 'esta-photo-tool', photoName: 'wphoto-d',
-    imageRotationDeg: 0, wheelbaseMm: 1000,
-    calibration: { source: 'wheelbase', diagonalMm: null },
+    imageRotationDeg: 0,
+    calibration: { source: 'wheel', diagonalMm: null },
     points: W_D_IMG, results: wRes(null, null, null, null, null, null, null, null, null, null) };
   fs.writeFileSync(WA, JSON.stringify(W_SCENE_A, null, 2));
   fs.writeFileSync(WC, JSON.stringify(W_SCENE_C, null, 2));
@@ -3493,10 +3558,13 @@ async function pointWorkflow(page) {
   await page.waitForTimeout(200);
   check('w. protractor switch works again after compare (canvas pixels change)',
     wPh0 !== wPh1, wPh0 + ' vs ' + wPh1);
+  }
 
-  await chartDraftWorkflows(page);
-  await chartAndMigrationWorkflows(page);
-  await rootStorageAndDecodeWorkflows(page);
+  if (!SYNTHETIC_ONLY) {
+    await chartDraftWorkflows(page);
+    await chartAndMigrationWorkflows(page);
+    await rootStorageAndDecodeWorkflows(page);
+  }
 
   // ---- (a) console/page errors over the WHOLE run; (j) summary
   check('a. zero console errors', consoleErrors.length === 0, consoleErrors.join(' || '));

@@ -149,7 +149,9 @@ async function heapMB(page, cdp) {
   fs.mkdirSync(DL, { recursive: true });
 
   // ---- browser --------------------------------------------------------------
-  let exe = null;
+  // PLAYWRIGHT_CHROMIUM_EXECUTABLE overrides the bundled browser (CI/local Chrome).
+  let exe = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || null;
+  if (exe && !fs.existsSync(exe)) throw new Error('PLAYWRIGHT_CHROMIUM_EXECUTABLE not found: ' + exe);
   if (!exe) {
     const base = path.join(process.env.HOME || '/root', '.cache/ms-playwright');
     for (const d of (fs.existsSync(base) ? fs.readdirSync(base) : [])) {
@@ -158,8 +160,12 @@ async function heapMB(page, cdp) {
         if (fs.existsSync(p)) exe = p;
       }
     }
-    if (!exe) throw new Error('no cached chromium binary found under ' + base);
   }
+  if (!exe) {
+    const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+    if (fs.existsSync(chrome)) exe = chrome;
+  }
+  if (!exe) throw new Error('no chromium binary found; set PLAYWRIGHT_CHROMIUM_EXECUTABLE');
   const browser = await chromium.launch({ headless: true, executablePath: exe,
                                           args: ['--enable-precise-memory-info'] });
   const context = await browser.newContext({ acceptDownloads: true, offline: true });
@@ -222,6 +228,11 @@ async function heapMB(page, cdp) {
       await page.waitForTimeout(80);
     }
     await page.waitForTimeout(250);
+    // Photo calibration no longer accepts a wheelbase; scale from the saddle diagonal
+    // (mm readouts; eSTA itself is scale-independent).
+    await page.click('#btnScaleDiagonal');
+    await page.fill('#diagonalInput', '650');
+    await page.waitForTimeout(200);
     done('big-points');
     await sampleHeap('after 42 MP point placement');
 
