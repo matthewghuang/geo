@@ -2,7 +2,7 @@ import type { PointKey, Calibration, Point } from "../domain/types";
 import { POINT_KEYS } from "../domain/types";
 import type { AppStore, AppSnapshot } from "../app/store";
 import * as Geom from "../domain/geometry";
-import { estimatedAxlePoint, fitWheelCircle, wheelOuterDiameterMm } from "../domain/measurements";
+import { estimatedAxlePoint, fitWheelCircle, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM, wheelOuterDiameterMm } from "../domain/measurements";
 import { publishGhost } from "../app/browser-hooks";
 import { circle, fan, fmt1, fmtTheta, FONT, Label, line, paintLabels, shape, stroke } from "./draw";
 export type { Label } from "./draw";
@@ -156,7 +156,8 @@ function drawOneWheel(
     if (!active && axleMarker) {
       const offsetPx = Geom.len(Geom.sub(axleMarker, estAxle));
       if (offsetPx >= 2) {
-        const offsetMm = cal ? Geom.distanceMm(axleMarker, estAxle, cal) : null;
+        const hubZ = prefix === "Front" ? FRONT_AXLE_OFFSET_MM : REAR_AXLE_OFFSET_MM;
+        const offsetMm = cal ? Geom.distanceMm(axleMarker, estAxle, cal, hubZ, hubZ) : null;
         const warn = offsetMm != null ? offsetMm > 5 : offsetPx > 8;
         const lineColor = warn ? "#f59e0b" : color;
         line(ctx, axleMarker, estAxle, { color: lineColor, width: (1.5 * L) / z, dash: [(4 * L) / z, (3 * L) / z] });

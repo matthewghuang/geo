@@ -662,7 +662,8 @@ ok('wheelAxleCheck reports offset between placed axle markers and rim centers', 
   }, calW)!;
   assert.equal(okCheck.warn, false);
 });
-ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (35mm) hub offsets', () => {
+ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (52mm) hub offsets', () => {
+  assert.equal(M.FRONT_AXLE_OFFSET_MM, 52);
   const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   // Project 3D bike point (X, Y, Z_toward_camera)
@@ -693,5 +694,46 @@ ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (35mm) hub of
   assert.ok(check.front!.mm! < 3, `expected front hub offset < 3 mm, got ${check.front!.mm}`);
   assert.equal(check.warn, false);
 });
-
+ok('2D homography corrects out-of-plane Z offsets for BB (75mm), rear (75mm), and front (52mm) markers', () => {
+  assert.equal(M.BB_SPINDLE_OFFSET_MM, 75);
+  const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj3d = (X: number, Y: number, Z = 0) => {
+    const x1 = (X - 500) * cy - Z * sy;
+    const y1 = Y;
+    const z1 = -(X - 500) * sy - Z * cy;
+    const y2 = y1 * cp - z1 * sp;
+    const z2 = y1 * sp + z1 * cp + z0;
+    return { x: 600 + (f * x1) / z2, y: 500 - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 45, 90, 135, 180, 225, 270, 315];
+  const rearFit = M.fitWheelCircle(angs.map((d) => proj3d(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
+  const frontFit = M.fitWheelCircle(angs.map((d) => proj3d(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
+  const pts = photoPoints();
+  pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
+  pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
+  pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM);
+  pts.saddle = proj3d(260, 580, 0); // setback = 140, height = 650
+  pts.headtube = proj3d(820, 530, 0); // reach = 420, stack = 600
+  const scene: SceneCalibrationInput = {
+    points: pts,
+    wheelbaseMm: 1000,
+    imageSize: { width: 1200, height: 1000 },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
+  };
+  const res = M.currentResults(scene)!;
+  approx(res.q.setback, 140, 1.5);
+  approx(res.q.height, 650, 1.5);
+  approx(res.e, Math.atan2(650, 140) * 180 / Math.PI, 0.2);
+  const ht = M.stackReachResults(scene, 'headtube')!;
+  approx(ht.reach, 420, 1.5);
+  approx(ht.stack, 600, 1.5);
+  const geo = M.photoGeometryResults(scene);
+  approx(geo.bbDropMm!, 70, 1.5);
+  approx(geo.chainstayMm!, Math.hypot(400, 70), 1.5);
+  approx(geo.frontCentreMm!, Math.hypot(600, 70), 1.5);
+  const cc = M.crossCheckData(scene)!;
+  approx(cc.reads, 1000, 1.5);
+});
 console.log('\n' + passed + ' tests passed');

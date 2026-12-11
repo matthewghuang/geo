@@ -28,18 +28,40 @@ function pointMm(p: Point, cal: Calibration): { x: number; y: number } {
   const s = Math.max(1e-6, px.sRear + (px.sFront - px.sRear) * t);
   return { x: u / s, y: v / s };
 }
-function unprojectHomography(p: Point, cal: Calibration): { x: number; y: number } {
+function unprojectHomography(p: Point, cal: Calibration, zMm = 0): { x: number; y: number } {
   const h = cal.homography!;
   const dx = p.x - h.cx, dy = p.y - h.cy;
   const u = dx * cal.forward.x + dy * cal.forward.y;
   const v = dx * cal.up.x + dy * cal.up.y;
-  const m = h.invH;
+  let m = h.invH;
+  if (zMm !== 0) {
+    const H = invert3x3(h.invH);
+    if (H) {
+      const h3 = h.h3;
+      const Hz = [
+        H[0], H[1], H[2] - h3[0] * zMm,
+        H[3], H[4], H[5] - h3[1] * zMm,
+        H[6], H[7], H[8] - h3[2] * zMm,
+      ];
+      const invHz = invert3x3(Hz);
+      if (invHz) m = invHz;
+    }
+  }
   const w = m[6] * u + m[7] * v + m[8];
   return { x: (m[0] * u + m[1] * v + m[2]) / w, y: (m[3] * u + m[4] * v + m[5]) / w };
 }
-export function project(p: Point, bb: Point, cal: Calibration): Projection {
+export function unprojectPoint(p: Point, cal: Calibration, zMm = 0): { x: number; y: number } | null {
+  if (cal.homography) return unprojectHomography(p, cal, zMm);
+  if (cal.parallax) {
+    const raw = pointMm(p, cal);
+    const xRear = cal.parallax.uRear / cal.parallax.sRear;
+    return { x: raw.x - xRear, y: raw.y };
+  }
+  return null;
+}
+export function project(p: Point, bb: Point, cal: Calibration, zP = 0, zBb = 0): Projection {
   if (cal.homography) {
-    const a = unprojectHomography(p, cal), b = unprojectHomography(bb, cal);
+    const a = unprojectHomography(p, cal, zP), b = unprojectHomography(bb, cal, zBb);
     const h = a.x - b.x, v = a.y - b.y;
     return { h, v, setback: -h, height: v };
   }
@@ -54,14 +76,14 @@ export function project(p: Point, bb: Point, cal: Calibration): Projection {
   return { h, v, setback: -h, height: v };
 }
 
-export function distanceMm(p: Point, bb: Point, cal: Calibration): number {
-  const q = project(p, bb, cal);
+export function distanceMm(p: Point, bb: Point, cal: Calibration, zP = 0, zBb = 0): number {
+  const q = project(p, bb, cal, zP, zBb);
   return Math.hypot(q.h, q.v);
 }
 
 // eSTA in degrees: angle from horizontal (rearward) up to BB->saddle point.
-export function eSTA(saddle: Point, bb: Point, cal: Calibration): number {
-  const q = project(saddle, bb, cal);
+export function eSTA(saddle: Point, bb: Point, cal: Calibration, zSaddle = 0, zBb = 0): number {
+  const q = project(saddle, bb, cal, zSaddle, zBb);
   return Math.atan2(q.height, q.setback) * DEG;
 }
 
