@@ -144,9 +144,7 @@ export function wheelCalibrationWarning(
 }
 export const REAR_AXLE_OFFSET_MM = 75;
 export const FRONT_AXLE_OFFSET_MM = 52;
-export const BB_SPINDLE_OFFSET_MM = 75;
 export function pointZOffsetMm(key: PointKey): number {
-  if (key === "bb") return BB_SPINDLE_OFFSET_MM;
   if (key === "rear") return REAR_AXLE_OFFSET_MM;
   if (key === "front") return FRONT_AXLE_OFFSET_MM;
   return 0;
@@ -275,7 +273,7 @@ export function crossCheckData(scene: SceneCalibrationInput, preCal?: Calibratio
   if (scene.calibration.source === "wheel") {
     const ref = scene.calibration.diagonalMm;
     if (ref != null && ref > 0) {
-      const reads = Geom.distanceMm(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+      const reads = Geom.distanceMm(p.saddle, p.bb, cal);
       if (!Number.isFinite(reads)) return null;
       const delta = reads - ref;
       return { label: "diagonal", reads, ref, delta, pct: (delta / ref) * 100 };
@@ -290,7 +288,7 @@ export function crossCheckData(scene: SceneCalibrationInput, preCal?: Calibratio
 export function currentResults(scene: SceneCalibrationInput, preCal?: Calibration | null): { e: number; d: number; q: Projection; roll: number; cal: Calibration } | null {
   const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.saddle) return null;
-  const q = Geom.project(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const q = Geom.project(p.saddle, p.bb, cal);
   const d = Math.hypot(q.h, q.v);
   return Number.isFinite(d) ? { e: Math.atan2(q.height, q.setback) * DEG, d, q, roll: cal.rollDeg, cal } : null;
 }
@@ -298,7 +296,7 @@ export function currentResults(scene: SceneCalibrationInput, preCal?: Calibratio
 export function tipResults(scene: SceneCalibrationInput, preCal?: Calibration | null): (Projection & { dist: number }) | null {
   const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.tip) return null;
-  const q = Geom.project(p.tip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const q = Geom.project(p.tip, p.bb, cal);
   const dist = Math.hypot(q.h, q.v);
   return Number.isFinite(dist) ? { ...q, dist } : null;
 }
@@ -306,7 +304,7 @@ export function tipResults(scene: SceneCalibrationInput, preCal?: Calibration | 
 export function stackReachResults(scene: SceneCalibrationInput, key: "headtube" | "bar", preCal?: Calibration | null): { stack: number; reach: number } | null {
   const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p[key]) return null;
-  const q = Geom.project(p[key], p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const q = Geom.project(p[key], p.bb, cal);
   return Number.isFinite(q.height) && Number.isFinite(q.setback) ? { stack: q.height, reach: -q.setback } : null;
 }
 
@@ -321,20 +319,20 @@ export function photoGeometryResults(scene: SceneCalibrationInput, preCal?: Cali
   if (!cal) return { ...EMPTY_GEOMETRY };
   const finite = (n: number) => Number.isFinite(n) ? n : null;
   const deg = (dy: number, dx: number) => finite(Math.atan2(dy, dx) * DEG);
-  const dist = (a: Point | null, b: Point | null, zA = 0, zB = 0) => {
+  const dist = (a: Point | null, b: Point | null, zA = 0) => {
     if (!a || !b) return null;
-    const mm = Geom.distanceMm(a, b, cal, zA, zB);
+    const mm = Geom.distanceMm(a, b, cal, zA);
     return mm > 0 ? finite(mm) : null;
   };
   const r: PhotoGeometryResults = {
     ...EMPTY_GEOMETRY,
-    frontCentreMm: dist(p.front, p.bb, FRONT_AXLE_OFFSET_MM, BB_SPINDLE_OFFSET_MM),
-    chainstayMm: dist(p.rear, p.bb, REAR_AXLE_OFFSET_MM, BB_SPINDLE_OFFSET_MM),
-    seatTubeLengthMm: dist(p.seattop, p.bb, 0, BB_SPINDLE_OFFSET_MM),
-    forkLengthMm: dist(p.front, p.headbottom, FRONT_AXLE_OFFSET_MM, 0),
+    frontCentreMm: dist(p.front, p.bb, FRONT_AXLE_OFFSET_MM),
+    chainstayMm: dist(p.rear, p.bb, REAR_AXLE_OFFSET_MM),
+    seatTubeLengthMm: dist(p.seattop, p.bb),
+    forkLengthMm: dist(p.front, p.headbottom, FRONT_AXLE_OFFSET_MM),
     headTubeLengthMm: dist(p.headtube, p.headbottom),
   };
-  if (p.rear && p.bb) r.bbDropMm = finite(Geom.project(p.rear, p.bb, cal, REAR_AXLE_OFFSET_MM, BB_SPINDLE_OFFSET_MM).height);
+  if (p.rear && p.bb) r.bbDropMm = finite(Geom.project(p.rear, p.bb, cal, REAR_AXLE_OFFSET_MM).height);
   if (p.headtube && p.headbottom) {
     const a = Geom.project(p.headbottom, p.headtube, cal), dx = a.h, dy = -a.height, length = Math.hypot(dx, dy);
     if (length > 0) {
@@ -347,11 +345,11 @@ export function photoGeometryResults(scene: SceneCalibrationInput, preCal?: Cali
     }
   }
   if (p.seattop && p.bb) {
-    const seat = Geom.project(p.seattop, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+    const seat = Geom.project(p.seattop, p.bb, cal);
     if (Math.hypot(seat.setback, seat.height) > 0)
       r.effectiveSeatTubeAngleDeg = deg(seat.height, seat.setback);
     if (p.headtube && seat.height !== 0) {
-      const head = Geom.project(p.headtube, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+      const head = Geom.project(p.headtube, p.bb, cal);
       const intersectionH = seat.h * head.height / seat.height, dx = head.h - intersectionH;
       if (Number.isFinite(intersectionH) && Number.isFinite(dx))
         r.effectiveTopTubeMm = finite(Math.abs(dx));
@@ -367,14 +365,14 @@ export function photoGeometryResults(scene: SceneCalibrationInput, preCal?: Cali
 export function ghostData(scene: SceneCalibrationInput, theta: number, preCal?: Calibration | null): GhostData | null {
   const cal = preCal === undefined ? getCal(scene) : preCal, p = scene.points;
   if (!cal || !p.bb || !p.saddle || !p.tip) return null;
-  const now80 = Geom.project(p.saddle, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
-  const nowTip = Geom.project(p.tip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const now80 = Geom.project(p.saddle, p.bb, cal);
+  const nowTip = Geom.project(p.tip, p.bb, cal);
   const Rmm = Math.hypot(now80.h, now80.v);
   if (!Number.isFinite(Rmm) || !Number.isFinite(nowTip.setback)) return null;
-  const g80 = Geom.pointAtAngle(p.bb, cal, theta, Rmm, BB_SPINDLE_OFFSET_MM);
+  const g80 = Geom.pointAtAngle(p.bb, cal, theta, Rmm);
   let gtip: Point | null = null;
   if (cal.homography || cal.parallax) {
-    const bbW = Geom.unprojectPoint(p.bb, cal, BB_SPINDLE_OFFSET_MM);
+    const bbW = Geom.unprojectPoint(p.bb, cal);
     if (bbW) {
       const rad = theta / DEG;
       const g80X = bbW.x - Rmm * Math.cos(rad);
@@ -386,8 +384,8 @@ export function ghostData(scene: SceneCalibrationInput, theta: number, preCal?: 
     const off = Geom.sub(p.tip, p.saddle);
     gtip = { x: g80.x + off.x, y: g80.y + off.y };
   }
-  const q80 = Geom.project(g80, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
-  const qTip = Geom.project(gtip, p.bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+  const q80 = Geom.project(g80, p.bb, cal);
+  const qTip = Geom.project(gtip, p.bb, cal);
   if (!Number.isFinite(q80.setback) || !Number.isFinite(qTip.setback)) return null;
   return {
     theta, g80, gtip, setback80: q80.setback, setbackTip: qTip.setback,

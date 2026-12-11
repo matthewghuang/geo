@@ -1,7 +1,6 @@
 import type { CompareModel, CompareBike, Point, PointKey } from "../domain/types";
 import * as Geom from "../domain/geometry";
-import { BB_SPINDLE_OFFSET_MM } from "../domain/measurements";
-import { worldToRectified } from "../domain/rectify";
+import { rawToRectified } from "../domain/rectify";
 import { chartSegments } from "./chart-renderer";
 import type { AppSnapshot, AppStore } from "../app/store";
 import { compareModel } from "../domain/comparison";
@@ -103,9 +102,8 @@ function paintPhotos(ctx: CanvasRenderingContext2D, model: CompareModel, store: 
     if (!photo || !bike.cal || !bb) continue;
     ready++;
     if (photo.rect) {
-      const bbW = Geom.unprojectPoint(bb, bike.cal, BB_SPINDLE_OFFSET_MM);
-      if (!bbW) continue;
-      const bbRect = worldToRectified(bbW.x, bbW.y, photo.rect);
+      const bbRect = rawToRectified(bb, photo.rect);
+      if (!bbRect) continue;
       const s = model.PX / photo.rect.scale;
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(1, snapshot.compare.opacity));

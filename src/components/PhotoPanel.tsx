@@ -211,7 +211,7 @@ export function PhotoPanel(props: StoreProps) {
         )}
       </div>
       <div id="calOut">{calText}</div>
-      <div className="caption">Axle and BB markers target the camera-facing hub/spindle end. Perspective reads assume Z offsets of 75 mm for the rear axle and BB spindle and 52 mm for the front axle.</div>
+      <div className="caption">Click the camera-facing hub ends and the exterior crank spindle. Perspective correction uses axle offsets of 75 mm rear and 52 mm front. The crank spindle point is used as clicked.</div>
       <div id="levelRow">
         <Button id="btnLevel" variant="ghost"
           disabled={locked || !(store.runtime.img && cal && Math.abs(cal.rollDeg) > 0.05) || (editor.flattenImage && !!cal?.homography)}

@@ -72,7 +72,7 @@ The sidebar's **Calibration** panel has a **Scale from** selector:
 
 The axle clicks are **always** required — they define the horizontal datum regardless of which scale source is active.
 
-**Perspective correction.** Calibrate both rims to account for differences in apparent wheel size. With at least five well-spaced points on each rim, the tool can fit a 2D correction. Select **Flatten perspective** to apply it to the photo in the editor, Compare overlays, and PNG exports. Place the axle and BB markers on the camera-facing hub and spindle ends. The 2D correction assumes they are 75 mm in front of the bike centerplane for the rear hub and BB and 52 mm for the front hub.
+**Perspective correction.** Calibrate both rims to account for differences in apparent wheel size. With at least five well-spaced points on each rim, the tool can fit a 2D correction. Select **Flatten perspective** to apply it to the photo in the editor, Compare overlays, and PNG exports. Place axle markers on the camera-facing hub ends. The 2D correction assumes offsets of 75 mm for the rear hub and 52 mm for the front hub. Place the BB marker on the exterior crank spindle. Measurements and Compare use that point without a spindle offset.
 
 **Cross-check.** In wheel mode, enter a known saddle diagonal to compare it with the measured diagonal. The line turns amber when they differ by more than 2%. Without a diagonal reference, the line shows the inferred wheelbase. Perspective correction can change eSTA as well as distances.
 

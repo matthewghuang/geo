@@ -687,8 +687,7 @@ ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (52mm) hub of
   assert.ok(check.front!.mm! < 3, `expected front hub offset < 3 mm, got ${check.front!.mm}`);
   assert.equal(check.warn, false);
 });
-ok('2D homography corrects out-of-plane Z offsets for BB (75mm), rear (75mm), and front (52mm) markers', () => {
-  assert.equal(M.BB_SPINDLE_OFFSET_MM, 75);
+ok('2D homography uses the clicked BB datum and still corrects the axle offsets', () => {
   const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const proj3d = (X: number, Y: number, Z = 0) => {
@@ -706,7 +705,7 @@ ok('2D homography corrects out-of-plane Z offsets for BB (75mm), rear (75mm), an
   const pts = photoPoints();
   pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
   pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
-  pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM);
+  pts.bb = proj3d(400, -70);
   pts.saddle = proj3d(260, 580, 0); // setback = 140, height = 650
   pts.headtube = proj3d(820, 530, 0); // reach = 420, stack = 600
   const scene: SceneCalibrationInput = {
@@ -746,7 +745,7 @@ ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and
   const pts = photoPoints();
   pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
   pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
-  pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM);
+  pts.bb = proj3d(400, -70);
   pts.saddle = proj3d(260, 580, 0);
   pts.tip = proj3d(380, 590, 0);
   const scene: SceneCalibrationInput = {
@@ -755,7 +754,7 @@ ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
   };
   const res = M.currentResults(scene)!;
-  const hit = G.pointAtAngle(pts.bb, res.cal, res.e, res.d, M.BB_SPINDLE_OFFSET_MM);
+  const hit = G.pointAtAngle(pts.bb, res.cal, res.e, res.d);
   approx(hit.x, pts.saddle.x, 0.2);
   approx(hit.y, pts.saddle.y, 0.2);
   const ghost = M.ghostData(scene, res.e)!;
@@ -889,7 +888,7 @@ ok('2D homography is crop-invariant and does not drop axles when bike is in lowe
     const pts = photoPoints();
     pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM, cropDy);
     pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM, cropDy);
-    pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM, cropDy);
+    pts.bb = proj3d(400, -70, 0, cropDy);
     pts.saddle = proj3d(260, 580, 0, cropDy);
     return {
       points: pts, imageSize: { width: imgW, height: imgH },
@@ -1093,7 +1092,7 @@ ok('wheel calibration cross-checks saddle diagonal when provided and ignores leg
   if (legacyDiag.ok) assert.equal(legacyDiag.scene.calibration.source, 'diagonal');
 });
 
-ok('compareModel eSTA matches values.eSTA and currentResults under 2D homography with BB Z-offset', () => {
+ok('Compare eSTA and saddle setback use the clicked BB datum under 2D homography', () => {
   const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const proj3d = (X: number, Y: number, Z = 0) => {
@@ -1108,7 +1107,7 @@ ok('compareModel eSTA matches values.eSTA and currentResults under 2D homography
   const pts = photoPoints();
   pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
   pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
-  pts.bb = proj3d(400, -70, M.BB_SPINDLE_OFFSET_MM);
+  pts.bb = proj3d(400, -70);
   pts.saddle = proj3d(260, 580, 0);
   const scene = buildScene({
     points: pts, imageSize: { width: 1200, height: 1000 },
@@ -1121,6 +1120,7 @@ ok('compareModel eSTA matches values.eSTA and currentResults under 2D homography
     { included: null, reference: null, overlay: false, opacity: 0.5, alignMode: 'axle' },
   );
   const bike = model.bikes[0];
+  approx(bike.values!.setbackMm!, 140, 1.5);
   approx(bike.values!.eSTA!, res.e, 1e-9);
   approx(bike.eSTA!, bike.values!.eSTA!, 1e-9);
 });
@@ -1147,7 +1147,7 @@ ok('unprojectPoint returns null past the homography vanishing line and project a
   // Point far past the vanishing line (w < 0)
   const behind = { x: 600, y: -1e6 };
   assert.strictEqual(G.unprojectPoint(behind, calH, 0), null);
-  const q = G.project(behind, pts.bb, calH, 0, M.BB_SPINDLE_OFFSET_MM);
+  const q = G.project(behind, pts.bb, calH);
   assert.ok(!Number.isFinite(q.height) && !Number.isFinite(q.setback));
   pts.saddle = behind;
   assert.equal(M.currentResults(input, calH), null);

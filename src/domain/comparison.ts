@@ -1,5 +1,5 @@
 import * as Geom from "./geometry";
-import { BB_SPINDLE_OFFSET_MM, photoGeometryResults, pointZOffsetMm, sceneCalibration } from "./measurements";
+import { photoGeometryResults, pointZOffsetMm, sceneCalibration } from "./measurements";
 import { POINT_KEYS } from "./types";
 import type {
   BikeScene, Calibration, CompareBike, CompareModel, CompareSettings, CompareValues, PersistedTabRecord, Points,
@@ -19,7 +19,7 @@ const localPoints = (points: Points, bb: NonNullable<Points["bb"]>, cal: Calibra
   Object.fromEntries(KEYS.map(key => {
     const p = points[key];
     if (!p) return [key, null];
-    const q = Geom.project(p, bb, cal, pointZOffsetMm(key), BB_SPINDLE_OFFSET_MM);
+    const q = Geom.project(p, bb, cal, pointZOffsetMm(key));
     return [key, Number.isFinite(q.setback) && Number.isFinite(q.height)
       ? { x: -q.setback, y: q.height } : null];
   })) as Points;

@@ -2,7 +2,7 @@ import type { PointKey, Calibration, Point, WheelCircle } from "../domain/types"
 import { POINT_KEYS } from "../domain/types";
 import type { AppStore, AppSnapshot } from "../app/store";
 import * as Geom from "../domain/geometry";
-import { BB_SPINDLE_OFFSET_MM, estimatedAxlePoint, fitWheelCircle, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM, wheelOuterDiameterMm } from "../domain/measurements";
+import { estimatedAxlePoint, fitWheelCircle, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM, wheelOuterDiameterMm } from "../domain/measurements";
 import { publishGhost } from "../app/browser-hooks";
 import { rawToRectified, worldToRectified, type RectifyTransform } from "../domain/rectify";
 import { activeRectify, getRectifiedImage } from "./rectify";
@@ -62,33 +62,25 @@ export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: 
 }
 function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
   const bb = s.editor.points.bb!, ppm = cal.pxPerMm;
-  const bb0 = Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM);
   const top = Math.max(60, (s.measurements.result?.q.height ?? 0) + 60, (s.measurements.tip?.height ?? 0) + 60);
   let a: Point | null = null, b: Point | null = null;
   if (cal.homography || cal.parallax) {
-    const bbW = Geom.unprojectPoint(bb, cal, BB_SPINDLE_OFFSET_MM);
+    const bbW = Geom.unprojectPoint(bb, cal);
     if (bbW) {
       a = rect ? worldToRectified(bbW.x, bbW.y - 350, rect) : Geom.worldToImage(bbW.x, bbW.y - 350, cal, 0);
       b = rect ? worldToRectified(bbW.x, bbW.y + top, rect) : Geom.worldToImage(bbW.x, bbW.y + top, cal, 0);
     }
   }
-  a ??= mapPt({ x: bb0.x - cal.up.x * 350 * ppm, y: bb0.y - cal.up.y * 350 * ppm }, rect);
-  b ??= mapPt({ x: bb0.x + cal.up.x * top * ppm, y: bb0.y + cal.up.y * top * ppm }, rect);
+  a ??= mapPt({ x: bb.x - cal.up.x * 350 * ppm, y: bb.y - cal.up.y * 350 * ppm }, rect);
+  b ??= mapPt({ x: bb.x + cal.up.x * top * ppm, y: bb.y + cal.up.y * top * ppm }, rect);
   line(ctx, a, b, { color: BBV_COLOR, width: (1.2 * o.L) / o.zoom, dash: [(6 * o.L) / o.zoom, (5 * o.L) / o.zoom] });
-  if (cal.homography && Geom.len(Geom.sub(bb, bb0)) >= 2) {
-    const bbD = mapPt(bb, rect), bb0D = mapPt(bb0, rect);
-    line(ctx, bbD, bb0D, { color: BBV_COLOR, width: (1.2 * o.L) / o.zoom, dash: [(3 * o.L) / o.zoom, (3 * o.L) / o.zoom] });
-    circle(ctx, bb0D, (2.5 * o.L) / o.zoom, { fill: BBV_COLOR });
-  }
   labels.push({ x: b.x, y: b.y, text: "BB vertical", color: "#cfe1f0", outline: "#274055", size: 10, dx: 6, dy: 10 });
 }
 function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
   const bb = s.editor.points.bb!, L = o.L, z = o.zoom;
-  const bbW = rect ? Geom.unprojectPoint(bb, cal, BB_SPINDLE_OFFSET_MM) : null;
+  const bbW = rect ? Geom.unprojectPoint(bb, cal) : null;
   if (rect && !bbW) return;
-  const bb0D = rect && bbW
-    ? worldToRectified(bbW.x, bbW.y, rect)
-    : mapPt(Geom.centerplanePoint(bb, cal, BB_SPINDLE_OFFSET_MM), rect);
+  const bb0D = mapPt(bb, rect);
   const Rmm = s.measurements.result?.d ?? null;
   const rawAxleSpanMm = s.editor.points.rear && s.editor.points.front
     ? Geom.distanceMm(s.editor.points.front, s.editor.points.rear, cal, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM)
@@ -100,7 +92,7 @@ function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cali
       const t = (a * Math.PI) / 180, c = Math.cos(t), sn = Math.sin(t);
       return worldToRectified(bbW.x - r * c, bbW.y + r * sn, rect);
     }
-    return mapPt(Geom.pointAtAngle(bb, cal, a, r, BB_SPINDLE_OFFSET_MM), rect);
+    return Geom.pointAtAngle(bb, cal, a, r);
   };
   fan(ctx, labels, bb0D, at, {
     from: 60, to: 90, rayR: rayMm, rayW: (1 * L) / z, extW: (1.2 * L) / z, labelR: rayMm * 1.17,
@@ -184,7 +176,6 @@ function drawGhostSaddle(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
 function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration | null, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
   if (!cal) return;
   const p = s.editor.points;
-  const bb0 = p.bb ? Geom.centerplanePoint(p.bb, cal, BB_SPINDLE_OFFSET_MM) : null;
   const guide = (a: Point | null, b: Point | null, color: string, label: string) => {
     if (!a || !b) return;
     const aD = mapPt(a, rect), bD = mapPt(b, rect);
@@ -192,15 +183,15 @@ function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
     labels.push({ x: (aD.x + bD.x) / 2, y: (aD.y + bD.y) / 2, text: label, color });
   };
   guide(p.headtube, p.headbottom, "#0f766e", "Head axis");
-  guide(bb0, p.seattop, "#65a30d", "Seat axis");
+  guide(p.bb, p.seattop, "#65a30d", "Seat axis");
   guide(p.toprear, p.topfront, "#ea580c", "Top tube");
   const top = p.headtube, bb = p.bb, seat = p.seattop;
   if (!top || !bb || !seat) return;
   let end: Point | null = null;
   if (cal.homography || cal.parallax) {
-    const bbW = Geom.unprojectPoint(bb, cal, BB_SPINDLE_OFFSET_MM);
-    const seatQ = Geom.project(seat, bb, cal, 0, BB_SPINDLE_OFFSET_MM);
-    const headQ = Geom.project(top, bb, cal, 0, BB_SPINDLE_OFFSET_MM);
+    const bbW = Geom.unprojectPoint(bb, cal);
+    const seatQ = Geom.project(seat, bb, cal);
+    const headQ = Geom.project(top, bb, cal);
     if (bbW && Math.abs(seatQ.height) > 1e-8) {
       const ix = bbW.x + (seatQ.h * headQ.height) / seatQ.height;
       if (Number.isFinite(ix)) {
