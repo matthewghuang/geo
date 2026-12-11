@@ -202,7 +202,7 @@ export function createEditorCommands(store: AppStore) {
       if (!editable()) return;
       store.update((s) => {
         s.editor.scaleSource = source;
-        if (source !== "wheel") { s.editor.wheelCalPoints = null; s.editor.wheelCalTarget = null; }
+        if (source !== "wheel") { s.editor.wheelCalPoints = null; s.editor.wheelCalTarget = null; s.editor.wheelCalSelected = null; }
         s.warning = "";
       }, true);
     },
@@ -242,26 +242,83 @@ export function createEditorCommands(store: AppStore) {
       store.update((s) => {
         s.editor.scaleSource = "wheel";
         s.editor.wheelCalTarget = target;
-        s.editor.wheelCalPoints = [];
+        const existing = target === "front" ? s.editor.frontWheelCircle?.points : s.editor.wheelCircle?.points;
+        s.editor.wheelCalPoints = existing?.length ? existing.map((pt) => ({ x: pt.x, y: pt.y })) : [];
+        s.editor.wheelCalSelected = null;
         resetPointMenu(s);
         s.warning = "";
       });
     },
     cancelWheelCalibration() {
-      store.update((s) => { s.editor.wheelCalPoints = null; s.editor.wheelCalTarget = null; });
+      store.update((s) => { s.editor.wheelCalPoints = null; s.editor.wheelCalTarget = null; s.editor.wheelCalSelected = null; });
     },
     addWheelCalPoint(point: Point) {
       if (!editable()) return;
       store.update((s) => {
         if (s.editor.wheelCalPoints === null) return;
-        s.editor.wheelCalPoints = [...s.editor.wheelCalPoints, { x: point.x, y: point.y }];
+        const next = [...s.editor.wheelCalPoints, { x: point.x, y: point.y }];
+        s.editor.wheelCalPoints = next;
+        s.editor.wheelCalSelected = next.length - 1;
+      });
+    },
+    selectWheelCalPoint(index: number | null) {
+      if (!editable()) return;
+      store.update((s) => {
+        const pts = s.editor.wheelCalPoints;
+        if (!pts || index == null || index < 0 || index >= pts.length) s.editor.wheelCalSelected = null;
+        else s.editor.wheelCalSelected = index;
+      });
+    },
+    moveWheelCalPoint(index: number, point: Point) {
+      if (!editable()) return;
+      store.update((s) => {
+        const pts = s.editor.wheelCalPoints;
+        if (!pts || index < 0 || index >= pts.length) return;
+        const next = pts.slice();
+        next[index] = { x: point.x, y: point.y };
+        s.editor.wheelCalPoints = next;
+        s.editor.wheelCalSelected = index;
+      });
+    },
+    nudgeWheelCalPoint(dx: number, dy: number) {
+      if (!editable() || (dx === 0 && dy === 0)) return;
+      store.update((s) => {
+        const pts = s.editor.wheelCalPoints, idx = s.editor.wheelCalSelected;
+        if (!pts || idx == null || idx < 0 || idx >= pts.length) return;
+        const cur = pts[idx];
+        const next = pts.slice();
+        next[idx] = { x: cur.x + dx, y: cur.y + dy };
+        s.editor.wheelCalPoints = next;
+      });
+    },
+    deleteWheelCalPoint(index?: number) {
+      if (!editable()) return;
+      store.update((s) => {
+        const pts = s.editor.wheelCalPoints;
+        const idx = index ?? s.editor.wheelCalSelected;
+        if (!pts || idx == null || idx < 0 || idx >= pts.length) return;
+        const next = pts.filter((_, i) => i !== idx);
+        s.editor.wheelCalPoints = next;
+        s.editor.wheelCalSelected = next.length ? Math.min(idx, next.length - 1) : null;
+      });
+    },
+    clearWheelCalPoints() {
+      if (!editable()) return;
+      store.update((s) => {
+        if (s.editor.wheelCalPoints === null) return;
+        s.editor.wheelCalPoints = [];
+        s.editor.wheelCalSelected = null;
       });
     },
     undoWheelCalPoint() {
       if (!editable()) return;
       store.update((s) => {
         if (!s.editor.wheelCalPoints?.length) return;
-        s.editor.wheelCalPoints = s.editor.wheelCalPoints.slice(0, -1);
+        const next = s.editor.wheelCalPoints.slice(0, -1);
+        s.editor.wheelCalPoints = next;
+        if (s.editor.wheelCalSelected != null && s.editor.wheelCalSelected >= next.length) {
+          s.editor.wheelCalSelected = next.length ? next.length - 1 : null;
+        }
       });
     },
     finishWheelCalibration() {
@@ -277,6 +334,7 @@ export function createEditorCommands(store: AppStore) {
         else s.editor.wheelCircle = fitted;
         s.editor.wheelCalPoints = null;
         s.editor.wheelCalTarget = null;
+        s.editor.wheelCalSelected = null;
         s.warning = "";
       }, true);
     },

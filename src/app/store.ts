@@ -22,7 +22,7 @@ export interface EditorState {
   diagonalMm: number | null; diagonalRaw: string;
   wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
   wheelGHeightMm: number | null; wheelGHeightRaw: string;
-  wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null; wheelCalTarget: WheelTarget | null;
+  wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null; wheelCalTarget: WheelTarget | null; wheelCalSelected: number | null;
   imageSize: { width: number; height: number } | null; focalLength35mm: number | null;
   parallaxGrid: boolean; rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
 }
@@ -77,7 +77,10 @@ export interface AppCommands {
   setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void;
   setWheelPreset(preset: WheelPreset): void; setWheelBsd(raw: string): void; setWheelGHeight(raw: string): void;
   startWheelCalibration(target: WheelTarget): void; cancelWheelCalibration(): void;
-  addWheelCalPoint(point: Point): void; undoWheelCalPoint(): void; finishWheelCalibration(): void;
+  addWheelCalPoint(point: Point): void; selectWheelCalPoint(index: number | null): void;
+  moveWheelCalPoint(index: number, point: Point): void; nudgeWheelCalPoint(dx: number, dy: number): void;
+  deleteWheelCalPoint(index?: number): void; clearWheelCalPoints(): void;
+  undoWheelCalPoint(): void; finishWheelCalibration(): void;
   setParallaxGrid(on: boolean): void;
   loadPhoto(file: File): void;
   rotateScene(deg: number): void; levelScene(): void; resetRotation(): void; importJSON(file: File | string): void;
@@ -160,7 +163,7 @@ function initialState(): AppSnapshot {
     points: emptyPoints(), selected: null, wheelbaseMm: 1000, wheelbaseRaw: "1000", scaleSource: "wheelbase",
     diagonalMm: null, diagonalRaw: "",
     wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelGHeightMm: WHEEL_G_HEIGHT_MM, wheelGHeightRaw: String(WHEEL_G_HEIGHT_MM),
-    wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null,
+    wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, wheelCalSelected: null,
     imageSize: null, focalLength35mm: null, parallaxGrid: false, rotationDeg: 0, photoName: "", chartScene: null,
   };
   return {

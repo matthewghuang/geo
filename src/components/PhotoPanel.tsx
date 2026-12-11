@@ -161,6 +161,11 @@ export function PhotoPanel(props: StoreProps) {
                     onClick={commands.undoWheelCalPoint}>
                     Undo
                   </Button>
+                  <Button id="btnClearWheelCal" variant="ghost"
+                    disabled={locked || !editor.wheelCalPoints?.length}
+                    onClick={commands.clearWheelCalPoints}>
+                    Clear
+                  </Button>
                   <Button id="btnCalibrateWheel" variant="ghost"
                     disabled={locked}
                     onClick={commands.cancelWheelCalibration}>
@@ -171,7 +176,7 @@ export function PhotoPanel(props: StoreProps) {
             </div>
             {wheelCalActive && (
               <div id="wheelCalHint" className="cal-hint">
-                {`Click 3+ points along the ${editor.wheelCalTarget ?? "rear"} outer rim (5+ per wheel for full 2D perspective fix). ${editor.wheelCalPoints!.length} placed.`}
+                {`Click ${editor.wheelCalTarget ?? "rear"} outer rim to add, drag points to adjust, drag canvas to pan (${editor.wheelCalPoints!.length} placed; 5+ spread ≥150° per wheel for 2D fix).`}
               </div>
             )}
             {cal?.homography ? (

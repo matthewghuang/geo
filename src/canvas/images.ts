@@ -12,7 +12,7 @@ import { publishPhotoSequence } from "../app/browser-hooks";
 export { norm180 } from "../domain/scenes";
 const locked = (s: AppSnapshot) => s.compare.active || !!s.editor.chartScene || s.chartForm.open;
 function resetEditor(d: AppSnapshot, patch: Partial<AppSnapshot["editor"]>): void {
-  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, imageSize: null, focalLength35mm: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
+  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, wheelCalSelected: null, imageSize: null, focalLength35mm: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
   d.warning = ""; d.selfCheck = "";
 }
 function rotated(img: SceneBitmap, iw: number, ih: number, deg: number, scale: number,
@@ -110,6 +110,7 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
     if (scene.calibration.focalLength35mm != null) d.editor.focalLength35mm = scene.calibration.focalLength35mm;
     d.editor.wheelCalPoints = null;
     d.editor.wheelCalTarget = null;
+    d.editor.wheelCalSelected = null;
     d.editor.selected = null; d.menu.tool = false; d.menu.point = null; d.warning = result.notice;
   });
   return true;
@@ -221,6 +222,7 @@ export function rotateScene(store: AppStore, deg: number, preserveHistory = fals
     d.editor.frontWheelCircle = frontWheelCircle;
     d.editor.wheelCalPoints = null;
     d.editor.wheelCalTarget = null;
+    d.editor.wheelCalSelected = null;
     d.editor.rotationDeg = norm180(d.editor.rotationDeg + deg);
     d.menu.tool = false; d.menu.point = null;
   }, true);
@@ -259,6 +261,7 @@ export function resetRotation(store: AppStore): void {
     d.editor.frontWheelCircle = snap.frontWheelCircle;
     d.editor.wheelCalPoints = null;
     d.editor.wheelCalTarget = null;
+    d.editor.wheelCalSelected = null;
     d.editor.imageSize = bitmapSize(snap.img);
     d.editor.rotationDeg = norm180(snap.rotationDeg);
     d.menu.tool = false; d.menu.point = null;

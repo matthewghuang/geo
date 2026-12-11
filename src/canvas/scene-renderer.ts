@@ -188,7 +188,7 @@ function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
   labels.push({ x: (top.x + end.x) / 2, y: (top.y + end.y) / 2, text: "Effective TT", color: "#84cc16" });
 }
 function drawOneWheel(
-  ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[],
+  ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null,
   wc: WheelCircle | null,
   rimPts: Point[] | null,
   axleMarker: Point | null,
@@ -198,9 +198,11 @@ function drawOneWheel(
   fillRgb: string,
   prefix: string,
   diamMm: number | null,
+  selectedIdx: number | null = null,
+  z = o.zoom,
 ) {
   if (!wc && !rimPts?.length) return;
-  const L = o.L, z = o.zoom, arm = (8 * L) / z;
+  const L = o.L, arm = (8 * L) / z;
   if (wc) {
     const { center, radiusPx } = wc;
     const estAxle = !active ? estimatedAxlePoint(prefix === "Front" ? "front" : "rear", wc, cal) : center;
@@ -223,7 +225,7 @@ function drawOneWheel(
         const lineColor = warn ? "#f59e0b" : color;
         line(ctx, axleMarker, estAxle, { color: lineColor, width: (1.5 * L) / z, dash: [(4 * L) / z, (3 * L) / z] });
         const deltaText = offsetMm != null ? `Δ ${fmt1(offsetMm)} mm` : `Δ ${fmt1(offsetPx)} px`;
-        labels.push({ x: (axleMarker.x + estAxle.x) / 2, y: (axleMarker.y + estAxle.y) / 2, text: deltaText, color: lineColor, dx: 0, dy: -8, size: 10 });
+        labels?.push({ x: (axleMarker.x + estAxle.x) / 2, y: (axleMarker.y + estAxle.y) / 2, text: deltaText, color: lineColor, dx: 0, dy: -8, size: 10 });
       }
     }
     if (radiusPx > 0) {
@@ -262,17 +264,20 @@ function drawOneWheel(
       }
       const ovalText = !cal?.homography && wc.ovalizationPct != null ? ` · oval ${fmt1(wc.ovalizationPct)}%` : "";
       const labelText = `${prefix} Ø ${fmt1(radiusPx * 2)} px` + (diamMm ? ` (${diamMm} mm)` : "") + ovalText;
-      labels.push({ x: center.x, y: center.y - radiusPx, text: labelText, color, dx: 0, dy: -10 });
+      labels?.push({ x: center.x, y: center.y - radiusPx, text: labelText, color, dx: 0, dy: -10 });
     }
   }
   if (rimPts?.length) {
     rimPts.forEach((pt, i) => {
       circle(ctx, pt, (3.5 * L) / z, { fill: active ? color : `rgba(${fillRgb}, 0.7)`, stroke: "#ffffff", width: (1 * L) / z });
-      if (active) labels.push({ x: pt.x, y: pt.y, text: String(i + 1), color, dx: 7, dy: -7, size: 10 });
+      if (active && selectedIdx === i) {
+        circle(ctx, pt, (8 * L) / z, { stroke: color, width: (1.2 * L) / z, dash: [(3 * L) / z, (3 * L) / z] });
+      }
+      if (active) labels?.push({ x: pt.x, y: pt.y, text: String(i + 1), color, dx: 7, dy: -7, size: 10 });
     });
   }
 }
-function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, cal: Calibration | null, labels: Label[]) {
+function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, cal: Calibration | null, labels: Label[] | null, z = o.zoom) {
   const activePts = s.editor.wheelCalPoints;
   const activeTarget = activePts !== null ? (s.editor.wheelCalTarget ?? "rear") : null;
   const diamMm = s.editor.wheelBsdMm && s.editor.wheelBsdMm > 0 && s.editor.wheelGHeightMm != null && s.editor.wheelGHeightMm >= 0
@@ -286,6 +291,7 @@ function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSn
     rearActive ? activePts : (showCommitted ? s.editor.wheelCircle?.points ?? null : null),
     s.editor.points.rear, cal,
     rearActive, "#2563eb", "37, 99, 235", "Rear", diamMm,
+    rearActive ? s.editor.wheelCalSelected : null, z,
   );
   drawOneWheel(
     ctx, o, labels,
@@ -293,6 +299,7 @@ function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSn
     frontActive ? activePts : (showCommitted ? s.editor.frontWheelCircle?.points ?? null : null),
     s.editor.points.front, cal,
     frontActive, "#0891b2", "8, 145, 178", "Front", diamMm,
+    frontActive ? s.editor.wheelCalSelected : null, z,
   );
 }
 function drawParallaxGrid(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, labels: Label[]) {
@@ -370,6 +377,7 @@ function drawLoupe(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot
   const lz = o.zoom * LOUPE_ZOOM;
   ctx.translate(cx, cy); ctx.scale(lz, lz); ctx.translate(-imgPt.x, -imgPt.y);
   ctx.drawImage(runtime.img, 0, 0);
+  drawWheelCircle(ctx, o, s, s.measurements.cal, null, lz);
   drawMarkers(ctx, o, null, s, lz);
   ctx.restore();
   ctx.save();

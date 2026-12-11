@@ -7,7 +7,7 @@ export interface AppRuntime {
   restoringPhoto: boolean; levelSnap: { img: SceneBitmap; points: Points; rotationDeg: number; wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null } | null;
   view: { zoom: number; x: number; y: number }; pendingFit: boolean;
   canvas: HTMLCanvasElement | null; wrapper: HTMLElement | null; pointer: { x: number; y: number; inside: boolean };
-  drag: { mode: "pan" | "marker"; key?: PointKey; x: number; y: number; startX: number; startY: number } | null;
+  drag: { mode: "pan" | "marker" | "wheelPoint"; key?: PointKey; wheelIdx?: number; x: number; y: number; startX: number; startY: number } | null;
   spaceDown: boolean; pointDrag: { tabId: string; entry: PointHistoryEntry } | null; redraw: () => void;
   generation: number; started: boolean; disposed: boolean; overlays: Map<string, OverlayPhoto>;
   overlayBusy: boolean; logicalWidth: number; logicalHeight: number; dpr: number; photoSeq: number;

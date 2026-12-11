@@ -172,4 +172,35 @@ ok("undo history is capped at 100 entries and ignored when no photo or in compar
   assert.deepEqual(store.getSnapshot().editor.points.rear, { x: 210, y: 700 });
 });
 
+ok("wheel calibration preloads existing rim points and supports move, nudge, delete, and clear", () => {
+  const { store } = setupPhotoStore();
+  store.commands.startWheelCalibration("rear");
+  store.commands.addWheelCalPoint({ x: 300, y: 400 });
+  store.commands.addWheelCalPoint({ x: 500, y: 200 });
+  store.commands.addWheelCalPoint({ x: 700, y: 400 });
+  store.commands.finishWheelCalibration();
+  assert.equal(store.getSnapshot().editor.wheelCircle?.points?.length, 3);
+
+  // Recalibrate preloads prior rim points instead of wiping them
+  store.commands.startWheelCalibration("rear");
+  assert.equal(store.getSnapshot().editor.wheelCalPoints?.length, 3);
+  assert.equal(store.getSnapshot().editor.wheelCalSelected, null);
+
+  // Select, move, nudge, and delete individual point
+  store.commands.selectWheelCalPoint(1);
+  assert.equal(store.getSnapshot().editor.wheelCalSelected, 1);
+  store.commands.moveWheelCalPoint(1, { x: 510, y: 205 });
+  assert.deepEqual(store.getSnapshot().editor.wheelCalPoints?.[1], { x: 510, y: 205 });
+  store.commands.nudgeWheelCalPoint(-5, 3);
+  assert.deepEqual(store.getSnapshot().editor.wheelCalPoints?.[1], { x: 505, y: 208 });
+  store.commands.deleteWheelCalPoint();
+  assert.equal(store.getSnapshot().editor.wheelCalPoints?.length, 2);
+  assert.deepEqual(store.getSnapshot().editor.wheelCalPoints?.[1], { x: 700, y: 400 });
+
+  // Clear wipes all active rim points
+  store.commands.clearWheelCalPoints();
+  assert.deepEqual(store.getSnapshot().editor.wheelCalPoints, []);
+  assert.equal(store.getSnapshot().editor.wheelCalSelected, null);
+});
+
 console.log(`All ${passed} point-undo tests passed.`);

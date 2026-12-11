@@ -29,7 +29,7 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     draft.menu.x = point.x; draft.menu.y = point.y; draft.menu.point = image;
   });
   let candidate: {
-    pointerId: number; start: Point; image: Point; hit: PointKey | null;
+    pointerId: number; start: Point; image: Point; hit: PointKey | null; wheelHit: number | null;
     viewX: number; viewY: number; spacePan: boolean;
   } | null = null;
   on(canvas, "pointerdown", (event) => {
@@ -41,23 +41,31 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
       commands.closeMenus(); candidate = null; return;
     }
     const locked = snapshot.compare.active || !!snapshot.editor.chartScene;
-    if (!locked && !runtime.spaceDown && snapshot.editor.wheelCalPoints !== null) {
-      commands.addWheelCalPoint(imagePosition(point));
-      return;
-    }
+    const wheelCal = !locked && !runtime.spaceDown && snapshot.editor.wheelCalPoints !== null;
     let hit: PointKey | null = null;
-    if (!locked && !runtime.spaceDown) {
+    let wheelHit: number | null = null;
+    if (wheelCal) {
+      const pts = snapshot.editor.wheelCalPoints!;
+      for (let i = pts.length - 1; i >= 0; i--) {
+        const pt = pts[i];
+        if (Math.hypot(pt.x * runtime.view.zoom + runtime.view.x - point.x, pt.y * runtime.view.zoom + runtime.view.y - point.y) <= 8) {
+          wheelHit = i; break;
+        }
+      }
+      if (wheelHit !== null) commands.selectWheelCalPoint(wheelHit);
+    } else if (!locked && !runtime.spaceDown) {
       for (const key of HIT_ORDER) {
         const marker = snapshot.editor.points[key];
         if (marker && Math.hypot(marker.x * runtime.view.zoom + runtime.view.x - point.x, marker.y * runtime.view.zoom + runtime.view.y - point.y) <= 8) {
           hit = key; break;
         }
       }
+      if (hit) commands.selectPoint(hit);
     }
-    if (hit) commands.selectPoint(hit);
     candidate = {
       pointerId: event.pointerId, start: point, image: imagePosition(point),
       hit: locked || runtime.spaceDown ? null : hit,
+      wheelHit: locked || runtime.spaceDown ? null : wheelHit,
       viewX: runtime.view.x, viewY: runtime.view.y, spacePan: runtime.spaceDown,
     };
     try { canvas.setPointerCapture(event.pointerId); } catch { /* Capture can be unavailable. */ }
@@ -70,14 +78,21 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     if (pending && pending.pointerId === event.pointerId) {
       if (!runtime.drag && Math.hypot(point.x - pending.start.x, point.y - pending.start.y) >= 4) {
         const snapshot = store.getSnapshot();
-        const markerDrag = !!pending.hit && !snapshot.compare.active && !snapshot.editor.chartScene && !runtime.spaceDown;
+        const canEdit = !snapshot.compare.active && !snapshot.editor.chartScene && !runtime.spaceDown;
+        const wheelDrag = pending.wheelHit !== null && canEdit && snapshot.editor.wheelCalPoints !== null;
+        const markerDrag = !wheelDrag && !!pending.hit && canEdit;
         if (markerDrag) commands.beginPointDrag();
         runtime.drag = {
-          mode: markerDrag ? "marker" : "pan", ...(markerDrag ? { key: pending.hit! } : {}),
+          mode: wheelDrag ? "wheelPoint" : markerDrag ? "marker" : "pan",
+          ...(wheelDrag ? { wheelIdx: pending.wheelHit! } : {}),
+          ...(markerDrag ? { key: pending.hit! } : {}),
           x: pending.start.x, y: pending.start.y, startX: pending.viewX, startY: pending.viewY,
         };
       }
-      if (runtime.drag?.mode === "marker" && runtime.drag.key) commands.movePoint(runtime.drag.key, imagePosition(point));
+      if (runtime.drag?.mode === "wheelPoint" && runtime.drag.wheelIdx != null)
+        commands.moveWheelCalPoint(runtime.drag.wheelIdx, imagePosition(point));
+      else if (runtime.drag?.mode === "marker" && runtime.drag.key)
+        commands.movePoint(runtime.drag.key, imagePosition(point));
       else if (runtime.drag?.mode === "pan") {
         runtime.view.x = pending.viewX + point.x - pending.start.x;
         runtime.view.y = pending.viewY + point.y - pending.start.y;
@@ -93,9 +108,13 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     runtime.drag = null;
     if (dragMode === "marker") commands.endPointDrag();
     const snapshot = store.getSnapshot();
-    if (!cancelled && !dragged && !pending.spacePan && !snapshot.compare.active && !snapshot.editor.chartScene && runtime.img)
-      openMenu(pending.start, pending.image);
-    else store.redraw();
+    if (!cancelled && !dragged && !pending.spacePan && !snapshot.compare.active && !snapshot.editor.chartScene && runtime.img) {
+      if (snapshot.editor.wheelCalPoints !== null) {
+        if (pending.wheelHit === null) commands.addWheelCalPoint(pending.image);
+      } else {
+        openMenu(pending.start, pending.image);
+      }
+    } else store.redraw();
   };
   on(canvas, "pointerup", (event) => finish(event, false));
   on(canvas, "pointercancel", (event) => finish(event, true));
@@ -150,16 +169,25 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
       commands.finishWheelCalibration();
       return;
     }
-    if (event.key === "Backspace" && store.getSnapshot().editor.wheelCalPoints !== null) {
+    if ((event.key === "Backspace" || event.key === "Delete") && store.getSnapshot().editor.wheelCalPoints !== null) {
       if (focusIn("input, textarea, select")) return;
       event.preventDefault();
-      commands.undoWheelCalPoint();
+      const snap = store.getSnapshot().editor;
+      if (snap.wheelCalSelected !== null) commands.deleteWheelCalPoint();
+      else commands.undoWheelCalPoint();
       return;
     }
     const snapshot = store.getSnapshot();
-    if (focusIn(CONTROL) || snapshot.compare.active || snapshot.editor.chartScene || !snapshot.editor.selected || !snapshot.editor.points[snapshot.editor.selected]) return;
+    if (focusIn(CONTROL) || snapshot.compare.active || snapshot.editor.chartScene) return;
     const dir = DIRS[event.key];
     if (!dir) return;
+    if (snapshot.editor.wheelCalPoints !== null && snapshot.editor.wheelCalSelected !== null) {
+      event.preventDefault();
+      const step = event.shiftKey ? 5 : 1;
+      commands.nudgeWheelCalPoint(dir[0] * step, dir[1] * step);
+      return;
+    }
+    if (!snapshot.editor.selected || !snapshot.editor.points[snapshot.editor.selected]) return;
     event.preventDefault();
     const step = event.shiftKey ? 5 : 1;
     commands.nudgeSelected(dir[0] * step, dir[1] * step);
