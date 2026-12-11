@@ -4,6 +4,7 @@ import * as G from '../src/domain/geometry';
 import * as M from '../src/domain/measurements';
 import { cmpValues } from '../src/domain/comparison';
 import { buildScene, normalizePhotoScene } from '../src/domain/scenes';
+import { buildRectifyTransform, rawToRectified, rectifiedToRaw, worldToRectified, warpRGBA } from '../src/domain/rectify';
 import { readExifFocalLength35mm, focalLengthPxFrom35mm } from '../src/domain/exif';
 import type { Point, Points, SceneCalibrationInput } from '../src/domain/types';
 
@@ -918,6 +919,156 @@ ok('2D homography is crop-invariant and does not drop axles when bike is in lowe
   const resL = M.currentResults(lowerThird)!;
   approx(resL.q.height, 650, 1.5);
   approx(resL.q.setback, 140, 1.5);
+});
+ok('buildRectifyTransform returns null without 2D homography', () => {
+  assert.strictEqual(buildRectifyTransform(cal, { width: 1600, height: 1000 }), null);
+  assert.strictEqual(buildRectifyTransform(null, { width: 1600, height: 1000 }), null);
+});
+
+ok('2D rectification un-ovalizes both wheels, auto-levels axles, and round-trips coordinates', () => {
+  const imgW = 1600, imgH = 1000, f = 1400, z0 = 2600;
+  const yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180, roll = 7 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+  const proj = (X: number, Y: number, Z = 0): Point => {
+    const x1 = (X - 500) * cy - Z * sy, y1 = Y, z1 = -(X - 500) * sy - Z * cy;
+    const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
+    const u = (f * x1) / z2, v = -(f * y2) / z2;
+    return { x: imgW / 2 + u * cr - v * sr, y: imgH / 2 + u * sr + v * cr };
+  };
+  const diamMm = M.wheelOuterDiameterMm(622), R = diamMm / 2;
+  const angs = [0, 60, 120, 180, 240, 300];
+  const rearPts = angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180)));
+  const frontPts = angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180)));
+  const rearWc = M.fitWheelCircle(rearPts)!, frontWc = M.fitWheelCircle(frontPts)!;
+  const pts = photoPoints();
+  pts.rear = proj(0, 0); pts.front = proj(1000, 0); pts.bb = proj(400, -70); pts.saddle = proj(260, 580);
+  const cal2d = M.sceneCalibration({
+    points: pts, wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
+  })!;
+  assert.ok(cal2d.homography, 'expected 2D homography');
+  const rect = buildRectifyTransform(cal2d, { width: imgW, height: imgH })!;
+  assert.ok(rect && rect.width > 100 && rect.height > 100);
+  assert.strictEqual(rect.dir, 1);
+  // Axles are auto-leveled horizontally
+  const rRear = rawToRectified(pts.rear, rect)!;
+  const rFront = rawToRectified(pts.front, rect)!;
+  approx(rRear.y, rFront.y, 1.0);
+  assert.ok(rFront.x > rRear.x, 'right-facing bike stays right-facing');
+  // Both wheels become exact circles of identical radius R * rect.scale
+  const expectedR = R * rect.scale;
+  for (const pt of rearPts) {
+    const rp = rawToRectified(pt, rect)!;
+    approx(Math.hypot(rp.x - rRear.x, rp.y - rRear.y), expectedR, 1.5);
+  }
+  for (const pt of frontPts) {
+    const rp = rawToRectified(pt, rect)!;
+    approx(Math.hypot(rp.x - rFront.x, rp.y - rFront.y), expectedR, 1.5);
+  }
+  // Round-trip raw -> rect -> raw and consistency with worldToRectified
+  for (const raw of [pts.rear, pts.front, pts.bb, pts.saddle]) {
+    const rp = rawToRectified(raw, rect)!;
+    const back = rectifiedToRaw(rp, rect)!;
+    approx(back.x, raw.x, 1e-6);
+    approx(back.y, raw.y, 1e-6);
+    const w = G.unprojectPoint(raw, cal2d, 0)!;
+    const fromW = worldToRectified(w.x, w.y, rect);
+    approx(fromW.x, rp.x, 1e-6);
+    approx(fromW.y, rp.y, 1e-6);
+  }
+});
+
+ok('2D rectification preserves left-facing bike orientation without mirroring', () => {
+  const imgW = 1600, imgH = 1000, f = 1400, z0 = 2600;
+  const yaw = -15 * Math.PI / 180, pitch = 10 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const projLeft = (X: number, Y: number): Point => {
+    const x1 = -(X - 500) * cy, y1 = Y, z1 = (X - 500) * sy;
+    const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
+    return { x: imgW / 2 + (f * x1) / z2, y: imgH / 2 - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 60, 120, 180, 240, 300];
+  const rearWc = M.fitWheelCircle(angs.map((d) => projLeft(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const frontWc = M.fitWheelCircle(angs.map((d) => projLeft(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const pts = photoPoints();
+  pts.rear = projLeft(0, 0); pts.front = projLeft(1000, 0);
+  const cal2d = M.sceneCalibration({
+    points: pts, wheelbaseMm: 1000, imageSize: { width: imgW, height: imgH },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
+  })!;
+  const rect = buildRectifyTransform(cal2d, { width: imgW, height: imgH })!;
+  assert.strictEqual(rect.dir, -1);
+  const rRear = rawToRectified(pts.rear, rect)!;
+  const rFront = rawToRectified(pts.front, rect)!;
+  assert.ok(rFront.x < rRear.x, 'left-facing bike stays left-facing');
+  approx(rRear.y, rFront.y, 1.0);
+});
+
+ok('warpRGBA un-ovalizes painted perspective rim pixels into round equal-sized circles', () => {
+  const sw = 400, sh = 260, f = 360, z0 = 2600;
+  const yaw = 18 * Math.PI / 180, pitch = 14 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj = (X: number, Y: number): Point => {
+    const x1 = (X - 500) * cy, y1 = Y, z1 = -(X - 500) * sy;
+    const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
+    return { x: sw / 2 + (f * x1) / z2, y: sh / 2 - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 60, 120, 180, 240, 300];
+  const rearWc = M.fitWheelCircle(angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const frontWc = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const pts = photoPoints(); pts.rear = proj(0, 0); pts.front = proj(1000, 0);
+  const cal2d = M.sceneCalibration({
+    points: pts, wheelbaseMm: 1000, imageSize: { width: sw, height: sh },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
+  })!;
+  const rect = buildRectifyTransform(cal2d, { width: sw, height: sh })!;
+  const src = new Uint8ClampedArray(sw * sh * 4);
+  for (let i = 3; i < src.length; i += 4) src[i] = 255;
+  for (let deg = 0; deg < 360; deg += 1) {
+    const p = proj(R * Math.cos(deg * Math.PI / 180), R * Math.sin(deg * Math.PI / 180));
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const ix = Math.round(p.x) + dx, iy = Math.round(p.y) + dy;
+        if (ix >= 0 && ix < sw && iy >= 0 && iy < sh) {
+          src[(iy * sw + ix) * 4] = 255;
+        }
+      }
+    }
+  }
+  const dst = new Uint8ClampedArray(rect.width * rect.height * 4);
+  warpRGBA(src, sw, sh, dst, rect.width, rect.height, rect, { width: sw, height: sh });
+  const expectedR = R * rect.scale;
+  let count = 0, minR = Infinity, maxR = 0;
+  for (let y = 0; y < rect.height; y++) {
+    for (let x = 0; x < rect.width; x++) {
+      const idx = (y * rect.width + x) * 4;
+      if (dst[idx] > 180 && dst[idx + 3] > 200) {
+        const r = Math.hypot(x - rect.ox, y - rect.oy);
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+        count++;
+      }
+    }
+  }
+  assert.ok(count > 100, `expected painted rim pixels in warped image, got ${count}`);
+  approx((minR + maxR) / 2, expectedR, 2.0);
+  assert.ok(maxR - minR < 6, `warped rim should be round and narrow, got radial spread ${(maxR - minR).toFixed(2)} px`);
+});
+
+ok('scene serialization preserves flattenImage flag', () => {
+  const scene = buildScene({
+    points: photoPoints(), wheelbaseMm: 1000, imageSize: { width: 1600, height: 1000 },
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, flattenImage: true },
+    photoName: 'bike', rotationDeg: 0,
+  });
+  assert.strictEqual(scene.version, 6);
+  assert.strictEqual(scene.calibration.flattenImage, true);
+  const norm = normalizePhotoScene(scene, { hasPhoto: true, photoName: 'bike', rotationDeg: 0, width: 1600, height: 1000, wheelbaseMm: 1000 });
+  assert.strictEqual(norm.ok, true);
+  if (norm.ok) assert.strictEqual(norm.scene.calibration.flattenImage, true);
 });
 
 console.log('\n' + passed + ' tests passed');

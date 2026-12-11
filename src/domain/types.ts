@@ -26,7 +26,7 @@ export interface SceneCalibrationInput {
   points: Points; wheelbaseMm: number; imageSize?: { width: number; height: number } | null; calibration: {
     source: ScaleSource; diagonalMm: number | null;
     wheelBsdMm?: number | null; wheelGHeightMm?: number | null; focalLength35mm?: number | null;
-    wheelCircle?: WheelCircle | null; frontWheelCircle?: WheelCircle | null;
+    wheelCircle?: WheelCircle | null; frontWheelCircle?: WheelCircle | null; flattenImage?: boolean;
   };
 }
 export interface SceneResults {

@@ -76,6 +76,7 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
                 ? { ellipse: { ...input.calibration.frontWheelCircle.ellipse } } : {}),
             },
           } : {}),
+      ...(input.calibration.flattenImage ? { flattenImage: true } : {}),
     },
     points,
     results: {
@@ -159,6 +160,7 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
       ...(f35 !== undefined && Number.isFinite(f35) && f35 >= 8 && f35 <= 2000 ? { focalLength35mm: f35 } : {}),
       wheelCircle,
       frontWheelCircle,
+      ...(cal.flattenImage === true ? { flattenImage: true } : {}),
     },
     photoName: context.photoName, rotationDeg: context.rotationDeg,
   }) as PhotoSceneV6;
