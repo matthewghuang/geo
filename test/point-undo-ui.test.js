@@ -116,11 +116,14 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     const measureTube = page.getByRole('button', { name: 'Measure head tube', exact: true });
     const selectEnds = page.getByRole('button', { name: 'Select tube ends', exact: true });
     const length = page.locator('#outHeadTubeLength .val');
+    const liveAngle = page.getByText(/^Live head angle:/);
     await measureTube.click();
+    assert.equal(await liveAngle.innerText(), 'Live head angle: 73.0°');
     await selectEnds.click();
     await page.mouse.click(box.x + box.width * 0.7, box.y + box.height * 0.3);
     await page.getByText('Click the bottom of the head tube.', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
+    assert.equal(await liveAngle.count(), 0);
     assert.deepEqual((await exportScene()).points, baseline.points, 'cancel leaves both points intact');
 
     await measureTube.click();
@@ -148,13 +151,16 @@ if (!fs.existsSync(entry)) throw new Error('Build missing: run npm run build bef
     await drag(hx, hy, hx + 30, hy);
     const axisX = hx + 30;
     await drag(handleX + 30, handleY, axisX, hy - half);
+    assert.equal(await liveAngle.innerText(), 'Live head angle: 90.0°');
     await selectEnds.click();
+    assert.equal(await liveAngle.innerText(), 'Live head angle: 90.0°');
     const topY = Math.round(hy - 40);
     await page.mouse.click(axisX + 20, topY);
     await page.mouse.click(axisX + 20, topY);
     assert.equal((await length.innerText()).trim(), '—', 'coincident clicks do not finish the measurement');
     await page.mouse.click(axisX - 20, topY + 100);
     await measureTube.waitFor();
+    assert.equal(await liveAngle.count(), 0);
     const measured = await exportScene();
     assert.ok(Math.abs(measured.points.headtube.x - measured.points.headbottom.x) * zoom < 2);
     assert.ok(Math.abs((measured.points.headbottom.y - measured.points.headtube.y) * zoom - 100) < 2);

@@ -4,6 +4,8 @@ import { calibrationInput } from "../app/store";
 import type { WheelPreset } from "../domain/types";
 import { arcComponents, len, sub } from "../domain/geometry";
 import { Button, Input, Label, Slider, Toggle } from "./ui";
+import { guideAngleDeg } from "../canvas/head-tube-guide";
+import { activeRectify } from "../canvas/rectify";
 export function PhotoPanel(props: StoreProps) {
   const { store, snapshot } = props;
   const { editor, protractor, compare } = snapshot;
@@ -11,6 +13,9 @@ export function PhotoPanel(props: StoreProps) {
   const data = snapshot.measurements;
   const { cal, result, tip, ht, bar, cross, ghost, frame } = data;
   const p = editor.points;
+  const guide = snapshot.headTubeGuide;
+  const liveHeadAngle = guide
+    ? guideAngleDeg(guide, cal, p.rear, p.front, activeRectify(snapshot, store.runtime.img)) : null;
   const locked = compare.active || !!editor.chartScene;
   const wheelGHeightValid = editor.wheelGHeightMm != null && Number.isFinite(editor.wheelGHeightMm) && editor.wheelGHeightMm >= 0;
   const wheelDiamMm = editor.wheelBsdMm && editor.wheelBsdMm > 0 && wheelGHeightValid
@@ -295,6 +300,7 @@ export function PhotoPanel(props: StoreProps) {
           <div className="caption" role="status">{snapshot.headTubeGuide.picking
             ? snapshot.headTubeGuide.top ? "Click the bottom of the head tube." : "Click the top of the head tube."
             : "Drag the line to move it. Drag either handle to rotate it."}</div>
+          <div>Live head angle: {liveHeadAngle == null ? "—" : `${fmt(liveHeadAngle)}°`}</div>
           {!snapshot.headTubeGuide.picking && <Button onClick={() => store.update((d) => {
             if (d.headTubeGuide) d.headTubeGuide = { ...d.headTubeGuide, picking: true };
           })}>Select tube ends</Button>}
