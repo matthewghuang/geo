@@ -26,10 +26,14 @@ export function PhotoPanel(props: StoreProps) {
   const wheelOvalWarn = wheelCalibrationWarning(wheelCalActive ? null : cal, maxOval);
   const axleCheck = editor.scaleSource === "wheel" ? wheelAxleCheck(calibrationInput(editor), cal) : null;
   const hasAnyWheel = !!(editor.wheelCircle || editor.frontWheelCircle);
+  const referencePx = p.referenceStart && p.referenceEnd ? len(sub(p.referenceEnd, p.referenceStart)) : 0;
+  const referenceOffset = Number(editor.referenceOffsetRaw), referenceDistance = Number(editor.referenceDistanceRaw);
   const calText = cal && p.rear && p.front
     ? (editor.scaleSource === "diagonal"
         ? `${editor.diagonalMm} mm (saddle diagonal) = ${p.saddle && p.bb ? fmt(len(sub(p.saddle, p.bb))) : "—"} px`
-        : (editor.wheelCircle && editor.frontWheelCircle
+        : editor.scaleSource === "reference"
+          ? `${editor.referenceLengthRaw} mm (reference) = ${fmt(referencePx)} px`
+          : (editor.wheelCircle && editor.frontWheelCircle
             ? `${wheelDiamMm} mm (rear Ø ${fmt(editor.wheelCircle.radiusPx * 2)} / front Ø ${fmt(editor.frontWheelCircle.radiusPx * 2)} px)`
             : `${wheelDiamMm} mm (rim outer Ø) = ${editor.wheelCircle ? fmt(editor.wheelCircle.radiusPx * 2) : editor.frontWheelCircle ? fmt(editor.frontWheelCircle.radiusPx * 2) : "—"} px`)) +
       ` → ${cal.pxPerMm.toFixed(3)} px/mm · roll ${fmt(cal.rollDeg)}°`
@@ -38,6 +42,13 @@ export function PhotoPanel(props: StoreProps) {
     data.error,
     !cal && !data.error && editor.scaleSource === "diagonal" && p.rear && p.front &&
       !(editor.diagonalMm && editor.diagonalMm > 0) ? "enter the saddle diagonal to scale" : "",
+    editor.scaleSource === "reference" && (
+      referenceOffset !== 0 && (!Number.isFinite(referenceDistance) || referenceDistance <= 0)
+        ? "enter the camera-to-reference distance for a nonzero Z offset"
+        : referenceOffset !== 0 && referenceDistance + referenceOffset <= 0
+          ? "Z offset places the bike plane at or behind the camera"
+          : p.referenceStart && p.referenceEnd && !referencePx ? "place the reference endpoints apart"
+            : editor.referenceLengthRaw && !(Number(editor.referenceLengthRaw) > 0) ? "enter a positive reference length" : ""),
     !cal && !data.error && editor.scaleSource === "wheel" && p.rear && p.front &&
       (!editor.wheelBsdMm || !(editor.wheelBsdMm > 0) ? "enter a valid wheel BSD"
         : !wheelGHeightValid ? "enter a valid rim G height"
@@ -83,6 +94,10 @@ export function PhotoPanel(props: StoreProps) {
           onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("diagonal"); }}>
           Saddle diagonal (BB→80 mm point)
         </Toggle>
+        <Toggle pressed={editor.scaleSource === "reference"} disabled={locked}
+          onPressedChange={(pressed) => { if (pressed) commands.setScaleSource("reference"); }}>
+          Known length
+        </Toggle>
       </div>
       <div id="calFields">
         <div>
@@ -91,6 +106,26 @@ export function PhotoPanel(props: StoreProps) {
             value={editor.diagonalRaw} disabled={locked}
             onChange={(event) => commands.setDiagonal(event.currentTarget.value)} />
         </div>
+        {editor.scaleSource === "reference" && (
+          <div>
+            <p className="cal-formula">Click each end on the photo and choose Reference start or Reference end.
+              Use a reference parallel to the image plane. Place both axle markers to set the horizontal datum.</p>
+            <Label htmlFor="referenceLength">Reference length (mm)</Label>
+            <Input id="referenceLength" type="number" min="0" step="any" value={editor.referenceLengthRaw} disabled={locked}
+              onChange={(event) => commands.setReferenceInput("referenceLengthRaw", event.currentTarget.value)} />
+            <Label htmlFor="referenceOffset">Z offset (mm)</Label>
+            <Input id="referenceOffset" type="number" step="any" value={editor.referenceOffsetRaw} disabled={locked}
+              onChange={(event) => commands.setReferenceInput("referenceOffsetRaw", event.currentTarget.value)} />
+            <p className="cal-formula">Positive means the reference is closer to the camera than the bike centre plane.</p>
+            {referenceOffset !== 0 && (
+              <div>
+                <Label htmlFor="referenceDistance">Camera to reference (mm)</Label>
+                <Input id="referenceDistance" type="number" min="0" step="any" value={editor.referenceDistanceRaw} disabled={locked}
+                  onChange={(event) => commands.setReferenceInput("referenceDistanceRaw", event.currentTarget.value)} />
+              </div>
+            )}
+          </div>
+        )}
         {editor.scaleSource === "wheel" && (
           <div id="wheelCalSection">
             <Label htmlFor="wheelPresetSelect">wheel size (BSD + {wheelGHeightValid ? editor.wheelGHeightMm! * 2 : WHEEL_G_HEIGHT_MM * 2} mm rim G height)</Label>

@@ -28,12 +28,42 @@ const photoPoints = (): Points => ({
   bar: null, headbottom: { x: 850, y: 300 },
   seattop: { x: 350, y: 100 }, toprear: { x: 350, y: 100 },
   topfront: { x: 800, y: 100 },
+  referenceStart: null, referenceEnd: null,
 });
 const photoScene = (points = photoPoints(), source: 'wheel' | 'diagonal' = 'wheel'): SceneCalibrationInput => ({
   points,
   calibration: source === 'diagonal'
     ? { source: 'diagonal', diagonalMm: 1000 }
     : { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: { center: points.rear ?? rear, radiusPx: 316.5 } },
+});
+
+ok('known-length reference sets the scale and corrects signed depth', () => {
+  const start = { x: 20, y: 30 }, end = { x: 80, y: 110 };
+  const scene = {
+    points: { ...photoPoints(), referenceStart: start, referenceEnd: end },
+    calibration: { source: 'reference' as const, diagonalMm: null, referenceLengthMm: 200, referenceOffsetMm: 0, referenceDistanceMm: null as number | null },
+  };
+  const scale = () => M.photoGeometryResults(scene).chainstayMm;
+  approx(scale()!, 800);
+  scene.calibration.referenceOffsetMm = 100;
+  assert.equal(scale(), null);
+  scene.calibration.referenceDistanceMm = 1000;
+  approx(scale()!, 880);
+  scene.calibration.referenceOffsetMm = -100;
+  approx(scale()!, 720);
+
+  const exported = buildScene({ ...scene, photoName: 'bike.jpg', rotationDeg: 0 });
+  const imported = normalizePhotoScene(exported, { hasPhoto: false, allowNoPhoto: true, photoName: 'bike', rotationDeg: 0 });
+  assert.ok(imported.ok);
+  assert.deepEqual(imported.scene.points.referenceStart, start);
+  assert.deepEqual(imported.scene.points.referenceEnd, end);
+  approx(M.photoGeometryResults(imported.scene).chainstayMm!, 720);
+
+  scene.calibration.referenceOffsetMm = -1000;
+  assert.equal(scale(), null);
+  scene.calibration.referenceOffsetMm = 0;
+  scene.points.referenceEnd = start;
+  assert.equal(scale(), null);
 });
 
 ok('derived photo dimensions use the axle datum and tube endpoints', () => {
@@ -116,6 +146,7 @@ ok('photo geometry is invariant under rotated left-facing calibration', () => {
     bar: transform(original.bar), headbottom: transform(original.headbottom),
     seattop: transform(original.seattop), toprear: transform(original.toprear),
     topfront: transform(original.topfront),
+    referenceStart: null, referenceEnd: null,
   };
   const rearLeft = transform(rear)!, frontLeft = transform(front)!;
   transformed.rear = rearLeft;

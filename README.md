@@ -65,12 +65,13 @@ To measure head angle and head-tube length from a photo, choose **Measure head t
 
 Missing or coincident points, parallel-axis geometry where no unique top-tube intersection exists, and unavailable calibration produce an em dash rather than a guessed value. These optional points are not required for the initial photo workflow. The handlebar reference is specifically the centre of the bar inside the stem clamp.
 
-## Calibration — scale from a wheel rim or the saddle diagonal
+## Calibration — scale from a wheel rim, saddle diagonal, or known length
 
 The sidebar's **Calibration** panel has a **Scale from** selector:
 
 - **Wheel diameter** (default) — choose a bead seat diameter (BSD) or enter a custom value. The tool uses the outer rim diameter: BSD plus twice the rim G height (5.5 mm by default). Select **Calibrate rear** or **Calibrate front**, then click at least three points on the outer rim. Spread the points around the rim.
 - **Saddle diagonal (BB→80 mm point)** — enter the tape-measured distance in **Saddle diagonal (mm)**. The tool uses the distance between the BB and saddle markers to set the scale.
+- **Known length** — click each end of a known-length segment on the photo and select **Reference start** or **Reference end**. Enter its length in millimetres. Use a segment parallel to the image plane, with both ends at the same depth. For a reference outside the bike centre plane, enter its **Z offset** (positive toward the camera) and the **Camera to reference** distance. This adjusts scale for depth in a side-on photo; it does not correct camera yaw or pitch.
 
 The axle clicks are **always** required — they define the horizontal datum regardless of which scale source is active.
 

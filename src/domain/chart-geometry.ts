@@ -92,6 +92,7 @@ export function build(input: unknown): ChartSceneV7 {
     tip: null,
     bar: barStack == null || barReach == null ? null : { x: barReach, y: -barStack },
     headbottom: null, seattop: null, toprear: null, topfront: null,
+    referenceStart: null, referenceEnd: null,
   };
   const frame: ChartSceneV7["frame"] = {
     seatTop: g.seatTubeLengthMm == null ? null : {

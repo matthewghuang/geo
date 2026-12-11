@@ -25,6 +25,15 @@ export const stripExt = (name: unknown): string => String(name || "").replace(/\
 export const safeName = (name: unknown): string => String(name || "").replace(/[\\/:*?"<>|]+/g, "-") || "photo";
 const isChartScene = (data: unknown) => record(data).source === "geometry-chart";
 
+function referenceFields(cal: Record<string, unknown>) {
+  const length = Number(cal.referenceLengthMm), offset = Number(cal.referenceOffsetMm), distance = Number(cal.referenceDistanceMm);
+  return {
+    ...(Number.isFinite(length) && length > 0 ? { referenceLengthMm: length } : {}),
+    ...(Number.isFinite(offset) && offset !== 0 ? { referenceOffsetMm: offset } : {}),
+    ...(Number.isFinite(distance) && distance > 0 ? { referenceDistanceMm: distance } : {}),
+  };
+}
+
 export function buildScene(input: PhotoSceneInput, chart?: null, name?: string): PhotoSceneV6;
 export function buildScene(input: PhotoSceneInput, chart: ChartSceneV7, name?: string): ChartSceneV7;
 export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, name?: string): BikeScene;
@@ -45,8 +54,9 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
     ...(input.imageSize && input.imageSize.width > 0 && input.imageSize.height > 0
       ? { imageSize: { width: input.imageSize.width, height: input.imageSize.height } } : {}),
     calibration: {
-      source: input.calibration.source === "diagonal" ? "diagonal" : "wheel",
+      source: input.calibration.source,
       diagonalMm: input.calibration.diagonalMm != null && input.calibration.diagonalMm > 0 ? input.calibration.diagonalMm : null,
+      ...referenceFields(input.calibration),
       ...(input.calibration.wheelBsdMm != null && input.calibration.wheelBsdMm > 0
         ? { wheelBsdMm: input.calibration.wheelBsdMm } : {}),
       ...(input.calibration.wheelGHeightMm != null && Number.isFinite(input.calibration.wheelGHeightMm) && input.calibration.wheelGHeightMm >= 0
@@ -157,8 +167,10 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
     points,
     ...(imageSize ? { imageSize } : {}),
     calibration: {
-      source: cal.source === "diagonal" || (cal.source === "wheelbase" && Number.isFinite(dm) && dm > 0) ? "diagonal" : "wheel",
+      source: cal.source === "reference" ? "reference"
+        : cal.source === "diagonal" || (cal.source === "wheelbase" && Number.isFinite(dm) && dm > 0) ? "diagonal" : "wheel",
       diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null,
+      ...referenceFields(cal),
       wheelBsdMm: Number.isFinite(wbsd) && wbsd > 0 ? wbsd : null,
       ...(wg !== undefined && Number.isFinite(wg) && wg >= 0 ? { wheelGHeightMm: wg } : {}),
       ...(f35 !== undefined && Number.isFinite(f35) && f35 >= 8 && f35 <= 2000 ? { focalLength35mm: f35 } : {}),

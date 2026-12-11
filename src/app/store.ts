@@ -21,6 +21,7 @@ import type { HeadTubeGuide } from "../canvas/head-tube-guide";
 export interface EditorState {
   points: Points; selected: PointKey | null; scaleSource: ScaleSource;
   diagonalMm: number | null; diagonalRaw: string;
+  referenceLengthRaw: string; referenceOffsetRaw: string; referenceDistanceRaw: string;
   wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
   wheelGHeightMm: number | null; wheelGHeightRaw: string;
   wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null; wheelCalTarget: WheelTarget | null; wheelCalSelected: number | null;
@@ -44,6 +45,8 @@ function measurements(editor: EditorState, theta: number): MeasurementCache {
 }
 function sameScene(a: EditorState, b: EditorState): boolean {
   return a.scaleSource === b.scaleSource && a.diagonalMm === b.diagonalMm
+    && a.referenceLengthRaw === b.referenceLengthRaw && a.referenceOffsetRaw === b.referenceOffsetRaw
+    && a.referenceDistanceRaw === b.referenceDistanceRaw
     && a.wheelBsdMm === b.wheelBsdMm && a.wheelGHeightMm === b.wheelGHeightMm && a.wheelCircle === b.wheelCircle && a.frontWheelCircle === b.frontWheelCircle
     && a.imageSize?.width === b.imageSize?.width && a.imageSize?.height === b.imageSize?.height && a.focalLength35mm === b.focalLength35mm
     && Object.keys(a.points).every((key) => a.points[key as PointKey] === b.points[key as PointKey]);
@@ -78,6 +81,7 @@ export interface AppCommands {
   beginPointDrag(): void; endPointDrag(): void; nudgeSelected(dx: number, dy: number): void;
   deleteSelected(): void; clearPoints(): void; undoPoint(): void;
   setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void;
+  setReferenceInput(field: "referenceLengthRaw" | "referenceOffsetRaw" | "referenceDistanceRaw", raw: string): void;
   setWheelPreset(preset: WheelPreset): void; setWheelBsd(raw: string): void; setWheelGHeight(raw: string): void;
   startWheelCalibration(target: WheelTarget): void; cancelWheelCalibration(): void;
   addWheelCalPoint(point: Point): void; selectWheelCalPoint(index: number | null): void;
@@ -109,11 +113,15 @@ export function emptyPoints(): Points {
   return Object.fromEntries(POINT_KEYS.map((key) => [key, null])) as unknown as Points;
 }
 export function calibrationInput(editor: EditorState) {
+  const numberOrNull = (raw: string) => raw.trim() && Number.isFinite(Number(raw)) ? Number(raw) : null;
   return {
     points: editor.points,
     ...(editor.imageSize ? { imageSize: editor.imageSize } : {}),
     calibration: {
       source: editor.scaleSource, diagonalMm: editor.diagonalMm,
+      referenceLengthMm: numberOrNull(editor.referenceLengthRaw),
+      referenceOffsetMm: Number(editor.referenceOffsetRaw),
+      referenceDistanceMm: numberOrNull(editor.referenceDistanceRaw),
       wheelBsdMm: editor.wheelBsdMm, wheelGHeightMm: editor.wheelGHeightMm,
       ...(editor.focalLength35mm != null ? { focalLength35mm: editor.focalLength35mm } : {}),
       wheelCircle: editor.wheelCircle, frontWheelCircle: editor.frontWheelCircle,
@@ -166,6 +174,7 @@ function initialState(): AppSnapshot {
   const editor: EditorState = {
     points: emptyPoints(), selected: null, scaleSource: "wheel",
     diagonalMm: null, diagonalRaw: "",
+    referenceLengthRaw: "", referenceOffsetRaw: "0", referenceDistanceRaw: "",
     wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelGHeightMm: WHEEL_G_HEIGHT_MM, wheelGHeightRaw: String(WHEEL_G_HEIGHT_MM),
     wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, wheelCalSelected: null,
     imageSize: null, focalLength35mm: null, parallaxGrid: false, flattenImage: false, rotationDeg: 0, photoName: "", chartScene: null,

@@ -262,6 +262,7 @@ export function ToolMenu({ store, snapshot }: StoreProps) {
         items[next]?.focus();
       }}>
       {pointOptions.map((point) => {
+        if (editor.scaleSource !== "reference" && (point.key === "referenceStart" || point.key === "referenceEnd")) return null;
         const placed = !!editor.points[point.key];
         return (
           <Button variant="ghost" key={point.key} className="tmi" data-step={point.key}

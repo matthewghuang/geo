@@ -1,10 +1,11 @@
 export interface Point { x: number; y: number }
 export const POINT_KEYS = [
   "rear", "front", "bb", "saddle", "tip", "headtube", "bar", "headbottom", "seattop", "toprear", "topfront",
+  "referenceStart", "referenceEnd",
 ] as const;
 export type PointKey = (typeof POINT_KEYS)[number];
 export type Points = Record<PointKey, Point | null>;
-export type ScaleSource = "diagonal" | "wheel";
+export type ScaleSource = "diagonal" | "wheel" | "reference";
 export type WheelPreset = "700c" | "650b" | "26" | "custom";
 export type WheelTarget = "rear" | "front";
 export interface WheelEllipse { rx: number; ry: number; angleRad: number }
@@ -25,6 +26,7 @@ export interface Projection { h: number; v: number; setback: number; height: num
 export interface SceneCalibrationInput {
   points: Points; imageSize?: { width: number; height: number } | null; calibration: {
     source: ScaleSource; diagonalMm: number | null;
+    referenceLengthMm?: number | null; referenceOffsetMm?: number; referenceDistanceMm?: number | null;
     wheelBsdMm?: number | null; wheelGHeightMm?: number | null; focalLength35mm?: number | null;
     wheelCircle?: WheelCircle | null; frontWheelCircle?: WheelCircle | null; flattenImage?: boolean;
   };

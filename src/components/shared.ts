@@ -8,6 +8,7 @@ export const pointOptions: readonly { key: PointKey; label: string }[] = [
   { key: "bar", label: "Bar clamp centre" }, { key: "headbottom", label: "Head tube bottom" },
   { key: "seattop", label: "Seat tube top" }, { key: "toprear", label: "Top tube rear" },
   { key: "topfront", label: "Top tube front" },
+  { key: "referenceStart", label: "Reference start" }, { key: "referenceEnd", label: "Reference end" },
 ];
 export function isChoosing({ store, snapshot }: StoreProps): boolean {
   const tab = snapshot.tabs.find((item) => item.id === snapshot.activeId);

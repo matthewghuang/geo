@@ -1,5 +1,5 @@
 import type { AppStore, AppSnapshot } from "../app/store";
-import { emptyPoints, resumeChartForm } from "../app/store";
+import { calibrationInput, emptyPoints, resumeChartForm } from "../app/store";
 import { clearPointHistory } from "../app/editor";
 import { bitmapSize, invalidateDecodes, type SceneBitmap } from "../app/runtime";
 import type { CompareModel, Points } from "../domain/types";
@@ -18,6 +18,9 @@ function resetCalibration(d: AppSnapshot): void {
   d.editor.scaleSource = "wheel";
   d.editor.diagonalMm = null;
   d.editor.diagonalRaw = "";
+  d.editor.referenceLengthRaw = "";
+  d.editor.referenceOffsetRaw = "0";
+  d.editor.referenceDistanceRaw = "";
   d.editor.wheelPreset = DEFAULT_WHEEL_PRESET.id;
   d.editor.wheelBsdMm = DEFAULT_WHEEL_PRESET.bsdMm;
   d.editor.wheelBsdRaw = String(DEFAULT_WHEEL_PRESET.bsdMm);
@@ -130,6 +133,9 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
     d.editor.scaleSource = scene.calibration.source;
     d.editor.diagonalMm = scene.calibration.diagonalMm;
     d.editor.diagonalRaw = scene.calibration.diagonalMm == null ? "" : String(scene.calibration.diagonalMm);
+    d.editor.referenceLengthRaw = String(scene.calibration.referenceLengthMm ?? "");
+    d.editor.referenceOffsetRaw = String(scene.calibration.referenceOffsetMm ?? 0);
+    d.editor.referenceDistanceRaw = String(scene.calibration.referenceDistanceMm ?? "");
     const bsd = scene.calibration.wheelBsdMm ?? null;
     if (bsd != null && bsd > 0) {
       const preset = WHEEL_PRESETS.find((p) => p.bsdMm === bsd);
@@ -268,16 +274,7 @@ export function rotateScene(store: AppStore, deg: number, preserveHistory = fals
 export function levelScene(store: AppStore): void {
   const s = store.getSnapshot(), r = store.runtime;
   if (!r.img || locked(s)) return;
-  const cal = getCal({
-    points: s.editor.points,
-    ...(s.editor.imageSize ? { imageSize: s.editor.imageSize } : {}),
-    calibration: {
-      source: s.editor.scaleSource, diagonalMm: s.editor.diagonalMm,
-      wheelBsdMm: s.editor.wheelBsdMm, wheelGHeightMm: s.editor.wheelGHeightMm,
-      ...(s.editor.focalLength35mm != null ? { focalLength35mm: s.editor.focalLength35mm } : {}),
-      wheelCircle: s.editor.wheelCircle, frontWheelCircle: s.editor.frontWheelCircle,
-    },
-  });
+  const cal = getCal(calibrationInput(s.editor));
   if (!cal) return;
   r.levelSnap = {
     img: r.img, points: structuredClone(s.editor.points),

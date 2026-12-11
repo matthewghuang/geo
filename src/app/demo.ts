@@ -50,6 +50,7 @@ export function runDemo(store: AppStore): void {
       rear: { x: 100, y: 700 }, front: { x: 1100, y: 700 }, bb: { x: 500, y: 700 },
       saddle: { x: 360, y: 50 }, tip: { x: 410, y: 60 }, headtube: { x: 880, y: 160 },
       bar: { x: 970, y: 90 }, headbottom: null, seattop: null, toprear: null, topfront: null,
+      referenceStart: null, referenceEnd: null,
     };
     Object.assign(draft.editor, {
       scaleSource: "diagonal" as const,

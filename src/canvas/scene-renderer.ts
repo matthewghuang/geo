@@ -19,10 +19,12 @@ const COLORS: Record<PointKey, string> = {
   rear: "#3b82f6", front: "#3b82f6", bb: "#dc2626", saddle: "#16a34a",
   tip: "#ef7d1a", headtube: "#0d9488", bar: "#c026d3", headbottom: "#0f766e",
   seattop: "#65a30d", toprear: "#ea580c", topfront: "#f97316",
+  referenceStart: "#a855f7", referenceEnd: "#a855f7",
 };
 const LBL2: Record<PointKey, string> = {
   rear: "RE", front: "FR", bb: "BB", saddle: "SD", tip: "TIP", headtube: "HT",
   bar: "HB", headbottom: "HBOT", seattop: "ST", toprear: "TTR", topfront: "TTF",
+  referenceStart: "REF A", referenceEnd: "REF B",
 };
 const PRESETS = [74, 76, 78, 80, 82];
 const BBV_COLOR = "#4682b4";
@@ -56,6 +58,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: 
   if (s.protractor.on && cal && bb) drawProtractor(ctx, o, cal, bb, s, labels, activeRect);
   if (s.protractor.on && cal && bb && pts.saddle && pts.tip) drawGhostSaddle(ctx, o, cal, s, labels, store, activeRect);
   drawWheelCircle(ctx, o, s, cal, labels, o.zoom, activeRect);
+  if (s.editor.scaleSource === "reference" && pts.referenceStart && pts.referenceEnd) {
+    line(ctx, mapPt(pts.referenceStart, activeRect), mapPt(pts.referenceEnd, activeRect),
+      { color: COLORS.referenceStart, width: 2 * o.L / o.zoom });
+  }
   if (cal?.homography && bb && pts.bb) {
     drawCenterline(ctx, o, labels, mapPt(bb, activeRect), mapPt(pts.bb, activeRect), COLORS.bb, "BB centerline", o.zoom);
   }

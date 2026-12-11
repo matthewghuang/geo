@@ -205,6 +205,20 @@ export function sceneCalibration(scene: SceneCalibrationInput | ChartSceneV7): C
   const cal = Geom.calibration(p.rear, p.front, 1);
   const up = cal.up.y > 0 ? { x: -cal.up.x, y: -cal.up.y } : cal.up;
   const rollDeg = foldRoll(cal.rollDeg);
+  if (scene.calibration.source === "reference") {
+    const { referenceLengthMm: length, referenceOffsetMm: offset = 0, referenceDistanceMm: distance } = scene.calibration;
+    if (!p.referenceStart || !p.referenceEnd || length == null || !Number.isFinite(length) || length <= 0) return null;
+    const pixels = Geom.len(Geom.sub(p.referenceEnd, p.referenceStart));
+    if (!(pixels > 0) || !Number.isFinite(offset)) return null;
+    let mmPerPx = length / pixels;
+    if (offset !== 0) {
+      if (distance == null || !Number.isFinite(distance) || distance <= 0 || distance + offset <= 0) return null;
+      // Positive Z puts the reference closer to the camera than the bike plane.
+      mmPerPx *= (distance + offset) / distance;
+    }
+    if (!(mmPerPx > 0) || !Number.isFinite(1 / mmPerPx)) return null;
+    return { mmPerPx, pxPerMm: 1 / mmPerPx, forward: cal.forward, up, rollDeg };
+  }
   if (scene.calibration.source === "diagonal") {
     const diag = Number(scene.calibration.diagonalMm);
     if (!(diag > 0) || !p.bb || !p.saddle) return null;

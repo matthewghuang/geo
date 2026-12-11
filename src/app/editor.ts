@@ -232,6 +232,9 @@ export function createEditorCommands(store: AppStore) {
         else s.warning = "saddle diagonal must be a number > 0";
       }, valid);
     },
+    setReferenceInput(field: "referenceLengthRaw" | "referenceOffsetRaw" | "referenceDistanceRaw", raw: string) {
+      if (editable()) store.update((s) => { s.editor[field] = raw; s.warning = ""; }, true);
+    },
     setScaleSource(source: ScaleSource) {
       if (!editable()) return;
       store.update((s) => {
