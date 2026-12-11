@@ -81,10 +81,27 @@ export function sceneCalibration(scene: SceneCalibrationInput): Calibration | nu
   }
   if (scene.calibration.source === "wheel") {
     const bsd = Number(scene.calibration.wheelBsdMm);
-    const circle = scene.calibration.wheelCircle;
-    if (!(bsd > 0) || !circle || !(circle.radiusPx > 0)) return null;
+    const rear = scene.calibration.wheelCircle;
+    const front = scene.calibration.frontWheelCircle;
+    const hasRear = !!(rear && rear.radiusPx > 0);
+    const hasFront = !!(front && front.radiusPx > 0);
+    if (!(bsd > 0) || (!hasRear && !hasFront)) return null;
     const diamMm = wheelOuterDiameterMm(bsd);
-    const diamPx = circle.radiusPx * 2;
+    if (hasRear && hasFront) {
+      const sRear = (rear!.radiusPx * 2) / diamMm;
+      const sFront = (front!.radiusPx * 2) / diamMm;
+      const pxPerMm = (sRear + sFront) / 2;
+      const df = Geom.sub(front!.center, rear!.center);
+      const uFront = df.x * cal.forward.x + df.y * cal.forward.y;
+      const avgR = (rear!.radiusPx + front!.radiusPx) / 2;
+      const parallaxPct = (Math.abs(front!.radiusPx - rear!.radiusPx) / avgR) * 100;
+      const parallax = uFront > 1
+        ? { origin: rear!.center, uRear: 0, uFront, sRear, sFront, parallaxPct }
+        : undefined;
+      return { mmPerPx: 1 / pxPerMm, pxPerMm, forward: cal.forward, up, rollDeg, ...(parallax ? { parallax } : {}) };
+    }
+    const single = hasRear ? rear! : front!;
+    const diamPx = single.radiusPx * 2;
     return { mmPerPx: diamMm / diamPx, pxPerMm: diamPx / diamMm, forward: cal.forward, up, rollDeg };
   }
   return { mmPerPx: cal.mmPerPx, pxPerMm: cal.pxPerMm, forward: cal.forward, up, rollDeg };
@@ -102,7 +119,8 @@ export function crossCheckData(scene: SceneCalibrationInput): CrossCheck | null 
   const axlePx = Geom.len(Geom.sub(p.front, p.rear)), sBB = Geom.len(Geom.sub(p.saddle, p.bb));
   if (!(axlePx > 0 && sBB > 0)) return null;
   if (scene.calibration.source === "diagonal" || scene.calibration.source === "wheel") {
-    const reads = axlePx * cal.mmPerPx, delta = reads - scene.wheelbaseMm;
+    const reads = cal.parallax ? Geom.distanceMm(p.front, p.rear, cal) : axlePx * cal.mmPerPx;
+    const delta = reads - scene.wheelbaseMm;
     return { label: "wheelbase", reads, ref: scene.wheelbaseMm, delta, pct: scene.wheelbaseMm ? delta / scene.wheelbaseMm * 100 : null };
   }
   const reads = sBB * cal.mmPerPx, ref = scene.calibration.diagonalMm;

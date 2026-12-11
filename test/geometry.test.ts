@@ -343,5 +343,51 @@ ok('wheelOvalizationWarning flags moderate and strong fisheye distortion', () =>
   assert.equal(high.level, 'high');
   assert.match(high.message, /fisheye/i);
 });
+ok('dual-wheel calibration corrects perspective parallax in measurements', () => {
+  const f = 1000, z0 = 2000, sinPsi = 0.2, cosPsi = Math.sqrt(1 - sinPsi * sinPsi);
+  const proj = (X: number, Y: number) => {
+    const z = z0 - X * sinPsi;
+    return { x: 200 + (f * X * cosPsi) / z, y: 700 - (f * Y) / z };
+  };
+  const diamMm = M.wheelOuterDiameterMm(622); // 633 mm
+  const rRearPx = (diamMm / 2) * (f / z0);
+  const rFrontPx = (diamMm / 2) * (f / (z0 - 1000 * sinPsi));
+  const pts = photoPoints();
+  pts.rear = proj(0, 0);
+  pts.front = proj(1000, 0);
+  pts.bb = proj(400, -70);
+  pts.saddle = proj(260, 580); // 140 mm behind BB, 650 mm above BB
+  const scene: SceneCalibrationInput = {
+    points: pts,
+    wheelbaseMm: 1000,
+    calibration: {
+      source: 'wheel',
+      diagonalMm: null,
+      wheelBsdMm: 622,
+      wheelCircle: { center: pts.rear, radiusPx: rRearPx },
+      frontWheelCircle: { center: pts.front, radiusPx: rFrontPx },
+    },
+  };
+  const calDual = M.sceneCalibration(scene)!;
+  assert.ok(calDual.parallax, 'expected parallax calibration');
+  assert.ok(calDual.parallax!.parallaxPct > 10 && calDual.parallax!.parallaxPct < 11);
+  const q = G.project(pts.saddle, pts.bb, calDual);
+  approx(q.height, 650, 0.1);
+  approx(q.setback, 140 * cosPsi, 0.1);
+
+  // Round-trip frontWheelCircle through buildScene / normalizePhotoScene
+  const built = buildScene({ ...scene, photoName: 'bike.jpg', rotationDeg: 0 });
+  assert.ok(built.calibration.frontWheelCircle);
+  approx(built.calibration.frontWheelCircle!.radiusPx, rFrontPx, 1e-6);
+  const imported = normalizePhotoScene(built, {
+    hasPhoto: false, allowNoPhoto: true, photoName: 'bike',
+    rotationDeg: 0, wheelbaseMm: 1000,
+  });
+  assert.equal(imported.ok, true);
+  if (imported.ok) {
+    assert.ok(imported.scene.calibration.frontWheelCircle);
+    approx(imported.scene.calibration.frontWheelCircle!.radiusPx, rFrontPx, 1e-6);
+  }
+});
 
 console.log('\n' + passed + ' tests passed');

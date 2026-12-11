@@ -19,7 +19,21 @@ export function calibration(rear: Point, front: Point, wheelbaseMm: number): Cal
 
 // Project a point into bike-frame mm coordinates relative to the BB.
 // h: + toward the front wheel; v: + upward. setback = -h.
+function pointMm(p: Point, cal: Calibration): { x: number; y: number } {
+  const px = cal.parallax!;
+  const d = sub(p, px.origin);
+  const u = d.x * cal.forward.x + d.y * cal.forward.y;
+  const v = d.x * cal.up.x + d.y * cal.up.y;
+  const t = (u - px.uRear) / (px.uFront - px.uRear);
+  const s = Math.max(1e-6, px.sRear + (px.sFront - px.sRear) * t);
+  return { x: u / s, y: v / s };
+}
 export function project(p: Point, bb: Point, cal: Calibration): Projection {
+  if (cal.parallax) {
+    const a = pointMm(p, cal), b = pointMm(bb, cal);
+    const h = a.x - b.x, v = a.y - b.y;
+    return { h, v, setback: -h, height: v };
+  }
   const d = sub(p, bb);
   const h = (d.x * cal.forward.x + d.y * cal.forward.y) * cal.mmPerPx;
   const v = (d.x * cal.up.x + d.y * cal.up.y) * cal.mmPerPx;

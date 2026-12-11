@@ -6,13 +6,20 @@ export type PointKey = (typeof POINT_KEYS)[number];
 export type Points = Record<PointKey, Point | null>;
 export type ScaleSource = "wheelbase" | "diagonal" | "wheel";
 export type WheelPreset = "700c" | "650b" | "26" | "custom";
+export type WheelTarget = "rear" | "front";
 export interface WheelCircle { center: Point; radiusPx: number; points?: Point[]; ovalizationPct?: number | null }
-export interface Calibration { mmPerPx: number; pxPerMm: number; forward: Point; up: Point; rollDeg: number }
+export interface ParallaxCalibration {
+  origin: Point; uRear: number; uFront: number; sRear: number; sFront: number; parallaxPct: number;
+}
+export interface Calibration {
+  mmPerPx: number; pxPerMm: number; forward: Point; up: Point; rollDeg: number;
+  parallax?: ParallaxCalibration;
+}
 export interface Projection { h: number; v: number; setback: number; height: number }
 export interface SceneCalibrationInput {
   points: Points; wheelbaseMm: number; calibration: {
     source: ScaleSource; diagonalMm: number | null;
-    wheelBsdMm?: number | null; wheelCircle?: WheelCircle | null;
+    wheelBsdMm?: number | null; wheelCircle?: WheelCircle | null; frontWheelCircle?: WheelCircle | null;
   };
 }
 export interface SceneResults {

@@ -4,7 +4,7 @@ export interface PointHistoryEntry { points: Points; selected: PointKey | null }
 export interface OverlayPhoto { blob: Blob; cnv: HTMLCanvasElement; iw: number; ih: number; rotationDeg: number }
 export interface AppRuntime {
   img: SceneBitmap | null; originalImg: SceneBitmap | null; originalBlob: Blob | null;
-  restoringPhoto: boolean; levelSnap: { img: SceneBitmap; points: Points; rotationDeg: number; wheelCircle: WheelCircle | null } | null;
+  restoringPhoto: boolean; levelSnap: { img: SceneBitmap; points: Points; rotationDeg: number; wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null } | null;
   view: { zoom: number; x: number; y: number }; pendingFit: boolean;
   canvas: HTMLCanvasElement | null; wrapper: HTMLElement | null; pointer: { x: number; y: number; inside: boolean };
   drag: { mode: "pan" | "marker"; key?: PointKey; x: number; y: number; startX: number; startY: number } | null;

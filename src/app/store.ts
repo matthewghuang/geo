@@ -1,6 +1,6 @@
 import type {
   BikeScene, ChartSceneV7, CompareSettings, FitField, Point, PointKey, Points, PhotoGeometryResults, ScaleSource, TabRecord,
-  WheelCircle, WheelPreset,
+  WheelCircle, WheelPreset, WheelTarget,
 } from "../domain/types";
 import { POINT_KEYS } from "../domain/types";
 import { buildScene } from "../domain/scenes";
@@ -21,7 +21,7 @@ export interface EditorState {
   points: Points; selected: PointKey | null; wheelbaseMm: number; wheelbaseRaw: string; scaleSource: ScaleSource;
   diagonalMm: number | null; diagonalRaw: string;
   wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
-  wheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null;
+  wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null; wheelCalTarget: WheelTarget | null;
   rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
 }
 export interface MeasurementCache {
@@ -41,7 +41,7 @@ function measurements(editor: EditorState, theta: number): MeasurementCache {
 }
 function sameScene(a: EditorState, b: EditorState): boolean {
   return a.wheelbaseMm === b.wheelbaseMm && a.scaleSource === b.scaleSource && a.diagonalMm === b.diagonalMm
-    && a.wheelBsdMm === b.wheelBsdMm && a.wheelCircle === b.wheelCircle
+    && a.wheelBsdMm === b.wheelBsdMm && a.wheelCircle === b.wheelCircle && a.frontWheelCircle === b.frontWheelCircle
     && Object.keys(a.points).every((key) => a.points[key as PointKey] === b.points[key as PointKey]);
 }
 function sameEditor(a: EditorState, b: EditorState): boolean {
@@ -73,7 +73,7 @@ export interface AppCommands {
   deleteSelected(): void; clearPoints(): void; undoPoint(): void; setWheelbase(raw: string): void;
   setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void;
   setWheelPreset(preset: WheelPreset): void; setWheelBsd(raw: string): void;
-  startWheelCalibration(): void; cancelWheelCalibration(): void;
+  startWheelCalibration(target: WheelTarget): void; cancelWheelCalibration(): void;
   addWheelCalPoint(point: Point): void; undoWheelCalPoint(): void; finishWheelCalibration(): void;
   loadPhoto(file: File): void;
   rotateScene(deg: number): void; levelScene(): void; resetRotation(): void; importJSON(file: File | string): void;
@@ -103,7 +103,7 @@ export function calibrationInput(editor: EditorState) {
     points: editor.points, wheelbaseMm: editor.wheelbaseMm,
     calibration: {
       source: editor.scaleSource, diagonalMm: editor.diagonalMm,
-      wheelBsdMm: editor.wheelBsdMm, wheelCircle: editor.wheelCircle,
+      wheelBsdMm: editor.wheelBsdMm, wheelCircle: editor.wheelCircle, frontWheelCircle: editor.frontWheelCircle,
     },
   };
 }
@@ -152,7 +152,7 @@ function initialState(): AppSnapshot {
   const editor: EditorState = {
     points: emptyPoints(), selected: null, wheelbaseMm: 1000, wheelbaseRaw: "1000", scaleSource: "wheelbase",
     diagonalMm: null, diagonalRaw: "",
-    wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelCircle: null, wheelCalPoints: null,
+    wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null,
     rotationDeg: 0, photoName: "", chartScene: null,
   };
   return {

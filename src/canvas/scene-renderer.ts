@@ -125,14 +125,18 @@ function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
   });
   labels.push({ x: top.x + (cal.forward.x * delta) / 2, y: top.y + (cal.forward.y * delta) / 2, text: "Effective TT", color: "#84cc16" });
 }
-function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, labels: Label[]) {
-  const activePts = s.editor.wheelCalPoints;
-  const active = activePts !== null;
-  const wc = active ? fitWheelCircle(activePts) : (s.editor.scaleSource === "wheel" ? s.editor.wheelCircle : null);
-  const rimPts = active ? activePts : (s.editor.scaleSource === "wheel" ? s.editor.wheelCircle?.points ?? null : null);
+function drawOneWheel(
+  ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[],
+  wc: { center: Point; radiusPx: number; ovalizationPct?: number | null } | null,
+  rimPts: Point[] | null,
+  active: boolean,
+  color: string,
+  fillRgb: string,
+  prefix: string,
+  diamMm: number | null,
+) {
   if (!wc && !rimPts?.length) return;
   const L = o.L, z = o.zoom, arm = (8 * L) / z;
-  const color = "#2563eb";
   if (wc) {
     const { center, radiusPx } = wc;
     line(ctx, { x: center.x - arm, y: center.y }, { x: center.x + arm, y: center.y }, { color, width: (1.5 * L) / z });
@@ -140,23 +144,42 @@ function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSn
     circle(ctx, center, (2.5 * L) / z, { fill: color });
     if (radiusPx > 0) {
       circle(ctx, center, radiusPx, {
-        fill: active ? "rgba(37, 99, 235, 0.14)" : "rgba(37, 99, 235, 0.08)",
+        fill: active ? `rgba(${fillRgb}, 0.14)` : `rgba(${fillRgb}, 0.08)`,
         stroke: color,
         width: (active ? 2 : 1.5) * L / z,
         dash: active ? undefined : [(6 * L) / z, (4 * L) / z],
       });
-      const diamMm = s.editor.wheelBsdMm && s.editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(s.editor.wheelBsdMm) : null;
       const ovalText = wc.ovalizationPct != null ? ` · oval ${fmt1(wc.ovalizationPct)}%` : "";
-      const labelText = (diamMm ? `Ø ${fmt1(radiusPx * 2)} px (${diamMm} mm)` : `Ø ${fmt1(radiusPx * 2)} px`) + ovalText;
+      const labelText = `${prefix} Ø ${fmt1(radiusPx * 2)} px` + (diamMm ? ` (${diamMm} mm)` : "") + ovalText;
       labels.push({ x: center.x, y: center.y - radiusPx, text: labelText, color, dx: 0, dy: -10 });
     }
   }
   if (rimPts?.length) {
     rimPts.forEach((pt, i) => {
-      circle(ctx, pt, (3.5 * L) / z, { fill: active ? "#2563eb" : "rgba(37, 99, 235, 0.7)", stroke: "#ffffff", width: (1 * L) / z });
+      circle(ctx, pt, (3.5 * L) / z, { fill: active ? color : `rgba(${fillRgb}, 0.7)`, stroke: "#ffffff", width: (1 * L) / z });
       if (active) labels.push({ x: pt.x, y: pt.y, text: String(i + 1), color, dx: 7, dy: -7, size: 10 });
     });
   }
+}
+function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, labels: Label[]) {
+  const activePts = s.editor.wheelCalPoints;
+  const activeTarget = activePts !== null ? (s.editor.wheelCalTarget ?? "rear") : null;
+  const diamMm = s.editor.wheelBsdMm && s.editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(s.editor.wheelBsdMm) : null;
+  const showCommitted = s.editor.scaleSource === "wheel";
+  const rearActive = activeTarget === "rear";
+  const frontActive = activeTarget === "front";
+  drawOneWheel(
+    ctx, o, labels,
+    rearActive ? fitWheelCircle(activePts!) : (showCommitted ? s.editor.wheelCircle : null),
+    rearActive ? activePts : (showCommitted ? s.editor.wheelCircle?.points ?? null : null),
+    rearActive, "#2563eb", "37, 99, 235", "Rear", diamMm,
+  );
+  drawOneWheel(
+    ctx, o, labels,
+    frontActive ? fitWheelCircle(activePts!) : (showCommitted ? s.editor.frontWheelCircle : null),
+    frontActive ? activePts : (showCommitted ? s.editor.frontWheelCircle?.points ?? null : null),
+    frontActive, "#0891b2", "8, 145, 178", "Front", diamMm,
+  );
 }
 function drawMarkers(ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null, s: AppSnapshot, z = o.zoom) {
   const L = o.L;

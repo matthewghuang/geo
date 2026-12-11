@@ -14,13 +14,21 @@ export function PhotoPanel(props: StoreProps) {
   const wheelDiamMm = editor.wheelBsdMm && editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(editor.wheelBsdMm) : null;
   const wheelCalActive = editor.wheelCalPoints !== null;
   const wheelDraftFit = wheelCalActive ? fitWheelCircle(editor.wheelCalPoints!) : null;
-  const activeWheelCircle = wheelCalActive ? wheelDraftFit : editor.wheelCircle;
-  const wheelOvalWarn = wheelOvalizationWarning(activeWheelCircle?.ovalizationPct);
+  const ovalCandidates = wheelCalActive
+    ? [wheelDraftFit?.ovalizationPct]
+    : [editor.wheelCircle?.ovalizationPct, editor.frontWheelCircle?.ovalizationPct];
+  const maxOval = ovalCandidates.reduce<number | null>(
+    (best, val) => (val != null && Number.isFinite(val) && (best == null || val > best) ? val : best), null,
+  );
+  const wheelOvalWarn = wheelOvalizationWarning(maxOval);
+  const hasAnyWheel = !!(editor.wheelCircle || editor.frontWheelCircle);
   const calText = cal && p.rear && p.front
     ? (editor.scaleSource === "diagonal"
         ? `${editor.diagonalMm} mm (saddle diagonal) = ${p.saddle && p.bb ? fmt(len(sub(p.saddle, p.bb))) : "—"} px`
         : editor.scaleSource === "wheel"
-          ? `${wheelDiamMm} mm (rim outer Ø) = ${editor.wheelCircle ? fmt(editor.wheelCircle.radiusPx * 2) : "—"} px`
+          ? (editor.wheelCircle && editor.frontWheelCircle
+              ? `${wheelDiamMm} mm (rear Ø ${fmt(editor.wheelCircle.radiusPx * 2)} / front Ø ${fmt(editor.frontWheelCircle.radiusPx * 2)} px)`
+              : `${wheelDiamMm} mm (rim outer Ø) = ${editor.wheelCircle ? fmt(editor.wheelCircle.radiusPx * 2) : editor.frontWheelCircle ? fmt(editor.frontWheelCircle.radiusPx * 2) : "—"} px`)
           : `${editor.wheelbaseMm} mm = ${fmt(len(sub(p.front, p.rear)))} px`) +
       ` → ${cal.pxPerMm.toFixed(3)} px/mm · roll ${fmt(cal.rollDeg)}°`
     : "—";
@@ -29,7 +37,7 @@ export function PhotoPanel(props: StoreProps) {
     !cal && !data.error && editor.scaleSource === "diagonal" && p.rear && p.front &&
       !(editor.diagonalMm && editor.diagonalMm > 0) ? "enter the saddle diagonal to scale" : "",
     !cal && !data.error && editor.scaleSource === "wheel" && p.rear && p.front &&
-      (!wheelDiamMm ? "enter a valid wheel BSD" : !editor.wheelCircle ? "click Calibrate to fit the rim circle" : ""),
+      (!wheelDiamMm ? "enter a valid wheel BSD" : !hasAnyWheel ? "calibrate at least one wheel rim" : ""),
     result && (result.e < 60 || result.e > 90) ? "check points" : "",
     result && result.q.setback < 20 ? "saddle forward of BB?" : "",
     !Number.isFinite(Number(editor.wheelbaseRaw)) || !(Number(editor.wheelbaseRaw) > 0) ? "enter a valid wheelbase" : "",
@@ -115,11 +123,18 @@ export function PhotoPanel(props: StoreProps) {
             </div>
             <div id="wheelCalRow">
               {!wheelCalActive ? (
-                <Button id="btnCalibrateWheel"
-                  disabled={locked || !store.runtime.img}
-                  onClick={commands.startWheelCalibration}>
-                  Calibrate
-                </Button>
+                <>
+                  <Button id="btnCalibrateRearWheel"
+                    disabled={locked || !store.runtime.img}
+                    onClick={() => commands.startWheelCalibration("rear")}>
+                    {editor.wheelCircle ? "Recalibrate rear" : "Calibrate rear"}
+                  </Button>
+                  <Button id="btnCalibrateFrontWheel"
+                    disabled={locked || !store.runtime.img}
+                    onClick={() => commands.startWheelCalibration("front")}>
+                    {editor.frontWheelCircle ? "Recalibrate front" : "Calibrate front"}
+                  </Button>
+                </>
               ) : (
                 <>
                   <Button id="btnFinishWheelCal"
@@ -142,7 +157,12 @@ export function PhotoPanel(props: StoreProps) {
             </div>
             {wheelCalActive && (
               <div id="wheelCalHint" className="cal-hint">
-                {`Click 3+ points along the outer rim (4+ recommended for fisheye check). ${editor.wheelCalPoints!.length} placed.`}
+                {`Click 3+ points along the ${editor.wheelCalTarget ?? "rear"} outer rim (4+ recommended for fisheye check). ${editor.wheelCalPoints!.length} placed.`}
+              </div>
+            )}
+            {cal?.parallax && (
+              <div id="wheelParallaxInfo" className="cal-formula">
+                {`Parallax: ${fmt(cal.parallax.parallaxPct)}% (${cal.parallax.sFront > cal.parallax.sRear ? "front closer" : cal.parallax.sRear > cal.parallax.sFront ? "rear closer" : "level"}) — perspective correction active`}
               </div>
             )}
             {wheelOvalWarn && (

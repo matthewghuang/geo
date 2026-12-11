@@ -1,6 +1,6 @@
 import type { AppSnapshot, AppStore } from "./store";
 import { emptyPoints, compareSettings } from "./store";
-import { POINT_KEYS, type BikeScene, type PhotoRecord, type Point, type PointKey, type Points, type ScaleSource, type WheelPreset } from "../domain/types";
+import { POINT_KEYS, type BikeScene, type PhotoRecord, type Point, type PointKey, type Points, type ScaleSource, type WheelPreset, type WheelTarget } from "../domain/types";
 import { fitWheelCircle, WHEEL_PRESETS } from "../domain/measurements";
 import type { PointHistoryEntry } from "./runtime";
 import { importScene, stripExt } from "../domain/scenes";
@@ -202,7 +202,7 @@ export function createEditorCommands(store: AppStore) {
       if (!editable()) return;
       store.update((s) => {
         s.editor.scaleSource = source;
-        if (source !== "wheel") s.editor.wheelCalPoints = null;
+        if (source !== "wheel") { s.editor.wheelCalPoints = null; s.editor.wheelCalTarget = null; }
         s.warning = "";
       }, true);
     },
@@ -228,17 +228,18 @@ export function createEditorCommands(store: AppStore) {
         else { s.editor.wheelBsdMm = null; s.warning = "wheel BSD must be a number > 0"; }
       }, valid);
     },
-    startWheelCalibration() {
+    startWheelCalibration(target: WheelTarget) {
       if (!editable() || !store.runtime.img) return;
       store.update((s) => {
         s.editor.scaleSource = "wheel";
+        s.editor.wheelCalTarget = target;
         s.editor.wheelCalPoints = [];
         resetPointMenu(s);
         s.warning = "";
       });
     },
     cancelWheelCalibration() {
-      store.update((s) => { s.editor.wheelCalPoints = null; });
+      store.update((s) => { s.editor.wheelCalPoints = null; s.editor.wheelCalTarget = null; });
     },
     addWheelCalPoint(point: Point) {
       if (!editable()) return;
@@ -256,13 +257,17 @@ export function createEditorCommands(store: AppStore) {
     },
     finishWheelCalibration() {
       if (!editable()) return;
-      const pts = store.getSnapshot().editor.wheelCalPoints;
+      const snap = store.getSnapshot().editor;
+      const pts = snap.wheelCalPoints;
       if (!pts) return;
       const fitted = fitWheelCircle(pts);
       if (!fitted) return;
+      const target = snap.wheelCalTarget ?? "rear";
       store.update((s) => {
-        s.editor.wheelCircle = fitted;
+        if (target === "front") s.editor.frontWheelCircle = fitted;
+        else s.editor.wheelCircle = fitted;
         s.editor.wheelCalPoints = null;
+        s.editor.wheelCalTarget = null;
         s.warning = "";
       }, true);
     },

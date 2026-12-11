@@ -11,7 +11,7 @@ import { publishPhotoSequence } from "../app/browser-hooks";
 export { norm180 } from "../domain/scenes";
 const locked = (s: AppSnapshot) => s.compare.active || !!s.editor.chartScene || s.chartForm.open;
 function resetEditor(d: AppSnapshot, patch: Partial<AppSnapshot["editor"]>): void {
-  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, wheelCalPoints: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
+  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
   d.warning = ""; d.selfCheck = "";
 }
 function rotated(img: SceneBitmap, iw: number, ih: number, deg: number, scale: number,
@@ -101,7 +101,9 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
       d.editor.wheelBsdRaw = String(bsd);
     }
     d.editor.wheelCircle = scene.calibration.wheelCircle ?? null;
+    d.editor.frontWheelCircle = scene.calibration.frontWheelCircle ?? null;
     d.editor.wheelCalPoints = null;
+    d.editor.wheelCalTarget = null;
     d.editor.selected = null; d.menu.tool = false; d.menu.point = null; d.warning = result.notice;
   });
   return true;
@@ -190,19 +192,20 @@ export function rotateScene(store: AppStore, deg: number, preserveHistory = fals
     const dx = pt.x - size.width / 2, dy = pt.y - size.height / 2;
     return { x: size.width / 2 + dx * cs - dy * sn, y: size.height / 2 + dx * sn + dy * cs };
   };
-  let wheelCircle = s.editor.wheelCircle;
-  if (wheelCircle) {
-    wheelCircle = {
-      ...wheelCircle,
-      center: rotPt(wheelCircle.center),
-      ...(wheelCircle.points ? { points: wheelCircle.points.map(rotPt) } : {}),
-    };
-  }
+  const rotCircle = (wc: typeof s.editor.wheelCircle) => wc ? {
+    ...wc,
+    center: rotPt(wc.center),
+    ...(wc.points ? { points: wc.points.map(rotPt) } : {}),
+  } : null;
+  const wheelCircle = rotCircle(s.editor.wheelCircle);
+  const frontWheelCircle = rotCircle(s.editor.frontWheelCircle);
   store.update((d) => {
     if (!preserveHistory) clearPointHistory(d, d.activeId);
     d.editor.points = points;
     d.editor.wheelCircle = wheelCircle;
+    d.editor.frontWheelCircle = frontWheelCircle;
     d.editor.wheelCalPoints = null;
+    d.editor.wheelCalTarget = null;
     d.editor.rotationDeg = norm180(d.editor.rotationDeg + deg);
     d.menu.tool = false; d.menu.point = null;
   }, true);
@@ -214,13 +217,15 @@ export function levelScene(store: AppStore): void {
     points: s.editor.points, wheelbaseMm: s.editor.wheelbaseMm,
     calibration: {
       source: s.editor.scaleSource, diagonalMm: s.editor.diagonalMm,
-      wheelBsdMm: s.editor.wheelBsdMm, wheelCircle: s.editor.wheelCircle,
+      wheelBsdMm: s.editor.wheelBsdMm, wheelCircle: s.editor.wheelCircle, frontWheelCircle: s.editor.frontWheelCircle,
     },
   });
   if (!cal) return;
   r.levelSnap = {
     img: r.img, points: structuredClone(s.editor.points),
-    rotationDeg: s.editor.rotationDeg, wheelCircle: s.editor.wheelCircle ? structuredClone(s.editor.wheelCircle) : null,
+    rotationDeg: s.editor.rotationDeg,
+    wheelCircle: s.editor.wheelCircle ? structuredClone(s.editor.wheelCircle) : null,
+    frontWheelCircle: s.editor.frontWheelCircle ? structuredClone(s.editor.frontWheelCircle) : null,
   };
   rotateScene(store, -cal.rollDeg);
 }
@@ -233,7 +238,9 @@ export function resetRotation(store: AppStore): void {
     clearPointHistory(d, d.activeId);
     d.editor.points = snap.points;
     d.editor.wheelCircle = snap.wheelCircle;
+    d.editor.frontWheelCircle = snap.frontWheelCircle;
     d.editor.wheelCalPoints = null;
+    d.editor.wheelCalTarget = null;
     d.editor.rotationDeg = norm180(snap.rotationDeg);
     d.menu.tool = false; d.menu.point = null;
   }, true);

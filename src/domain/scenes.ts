@@ -55,6 +55,17 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
                 ? { ovalizationPct: input.calibration.wheelCircle.ovalizationPct } : {}),
             },
           } : {}),
+      ...(input.calibration.frontWheelCircle && input.calibration.frontWheelCircle.radiusPx > 0
+        ? {
+            frontWheelCircle: {
+              center: { ...input.calibration.frontWheelCircle.center },
+              radiusPx: input.calibration.frontWheelCircle.radiusPx,
+              ...(input.calibration.frontWheelCircle.points?.length
+                ? { points: input.calibration.frontWheelCircle.points.map((pt) => ({ x: pt.x, y: pt.y })) } : {}),
+              ...(input.calibration.frontWheelCircle.ovalizationPct != null
+                ? { ovalizationPct: input.calibration.frontWheelCircle.ovalizationPct } : {}),
+            },
+          } : {}),
     },
     points,
     results: {
@@ -89,10 +100,11 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
     return [key, { x: width / 2 + dx * cs - dy * sn, y: height / 2 + dx * sn + dy * cs }];
   })) as PhotoSceneV6["points"];
   const wb = Number(src.wheelbaseMm), cal = record(src.calibration), dm = Number(cal.diagonalMm);
-  const wbsd = Number(cal.wheelBsdMm), rawCircle = record(cal.wheelCircle), rawCenter = record(rawCircle.center);
-  const cx = Number(rawCenter.x), cy = Number(rawCenter.y), cr = Number(rawCircle.radiusPx);
-  let wheelCircle: PhotoSceneV6["calibration"]["wheelCircle"] = null;
-  if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cr) && cr > 0) {
+  const wbsd = Number(cal.wheelBsdMm);
+  const parseWheelCircle = (rawVal: unknown): PhotoSceneV6["calibration"]["wheelCircle"] => {
+    const rawCircle = record(rawVal), rawCenter = record(rawCircle.center);
+    const cx = Number(rawCenter.x), cy = Number(rawCenter.y), cr = Number(rawCircle.radiusPx);
+    if (!(Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cr) && cr > 0)) return null;
     const rotPt = (x: number, y: number): Point => {
       if (!rotate) return { x, y };
       const dx = x - width / 2, dy = y - height / 2;
@@ -105,13 +117,15 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
         }).filter((item): item is Point => item !== null)
       : undefined;
     const oval = Number(rawCircle.ovalizationPct);
-    wheelCircle = {
+    return {
       center: rotPt(cx, cy),
       radiusPx: cr,
       ...(rawPts && rawPts.length ? { points: rawPts } : {}),
       ...(Number.isFinite(oval) ? { ovalizationPct: oval } : {}),
     };
-  }
+  };
+  const wheelCircle = parseWheelCircle(cal.wheelCircle);
+  const frontWheelCircle = parseWheelCircle(cal.frontWheelCircle);
   const scene = buildScene({
     points, wheelbaseMm: Number.isFinite(wb) && wb > 0 ? wb : context.wheelbaseMm,
     calibration: {
@@ -119,6 +133,7 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
       diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null,
       wheelBsdMm: Number.isFinite(wbsd) && wbsd > 0 ? wbsd : null,
       wheelCircle,
+      frontWheelCircle,
     },
     photoName: context.photoName, rotationDeg: context.rotationDeg,
   }) as PhotoSceneV6;
