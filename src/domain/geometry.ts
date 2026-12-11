@@ -94,10 +94,12 @@ export function worldToImage(X: number, Y: number, cal: Calibration, Z = 0): Poi
   if (cal.parallax) {
     const px = cal.parallax;
     const k = (px.sFront - px.sRear) / (px.uFront - px.uRear);
-    const denom = 1 - k * X;
+    const s0 = px.sRear - k * px.uRear;
+    const Xabs = X + px.uRear / px.sRear;
+    const denom = 1 - k * Xabs;
     if (!(denom > 1e-4)) return null;
-    const u = (px.sRear * X) / denom;
-    const s = px.sRear + k * u;
+    const u = (s0 * Xabs) / denom;
+    const s = s0 + k * u;
     if (!(s > 1e-6)) return null;
     const v = Y * s;
     return {

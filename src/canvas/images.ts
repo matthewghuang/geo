@@ -11,7 +11,7 @@ import { publishPhotoSequence } from "../app/browser-hooks";
 export { norm180 } from "../domain/scenes";
 const locked = (s: AppSnapshot) => s.compare.active || !!s.editor.chartScene || s.chartForm.open;
 function resetEditor(d: AppSnapshot, patch: Partial<AppSnapshot["editor"]>): void {
-  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
+  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null, imageSize: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
   d.warning = ""; d.selfCheck = "";
 }
 function rotated(img: SceneBitmap, iw: number, ih: number, deg: number, scale: number,
@@ -105,6 +105,7 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
     d.editor.wheelGHeightRaw = String(gHeight);
     d.editor.wheelCircle = scene.calibration.wheelCircle ?? null;
     d.editor.frontWheelCircle = scene.calibration.frontWheelCircle ?? null;
+    d.editor.imageSize = r.img ? bitmapSize(r.img) : (scene.imageSize ?? null);
     d.editor.wheelCalPoints = null;
     d.editor.wheelCalTarget = null;
     d.editor.selected = null; d.menu.tool = false; d.menu.point = null; d.warning = result.notice;
@@ -122,9 +123,10 @@ export function installBitmap(store: AppStore, img: SceneBitmap, blob: Blob | nu
   r.levelSnap = null; r.drag = null; r.pointDrag = null;
   const photoName = stripExt(name);
   const pending = before.tabs.find((t) => t.id === id)?.pendingScene;
+  const size = bitmapSize(img);
   store.update((s) => {
     if (!preserveHistory) clearPointHistory(s, id);
-    resetEditor(s, { photoName });
+    resetEditor(s, { photoName, imageSize: size.width > 0 && size.height > 0 ? size : null });
     s.menu.tool = false; s.menu.point = null;
     const tab = s.tabs.find((t) => t.id === id);
     if (tab) {
@@ -218,6 +220,7 @@ export function levelScene(store: AppStore): void {
   if (!r.img || locked(s)) return;
   const cal = getCal({
     points: s.editor.points, wheelbaseMm: s.editor.wheelbaseMm,
+    ...(s.editor.imageSize ? { imageSize: s.editor.imageSize } : {}),
     calibration: {
       source: s.editor.scaleSource, diagonalMm: s.editor.diagonalMm,
       wheelBsdMm: s.editor.wheelBsdMm, wheelGHeightMm: s.editor.wheelGHeightMm, wheelCircle: s.editor.wheelCircle, frontWheelCircle: s.editor.frontWheelCircle,
@@ -244,6 +247,7 @@ export function resetRotation(store: AppStore): void {
     d.editor.frontWheelCircle = snap.frontWheelCircle;
     d.editor.wheelCalPoints = null;
     d.editor.wheelCalTarget = null;
+    d.editor.imageSize = bitmapSize(snap.img);
     d.editor.rotationDeg = norm180(snap.rotationDeg);
     d.menu.tool = false; d.menu.point = null;
   }, true);

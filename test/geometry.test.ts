@@ -386,6 +386,7 @@ ok('dual-wheel calibration corrects perspective parallax in measurements', () =>
   const scene: SceneCalibrationInput = {
     points: pts,
     wheelbaseMm: 1000,
+    imageSize: { width: 400, height: 1400 },
     calibration: {
       source: 'wheel',
       diagonalMm: null,
@@ -414,6 +415,52 @@ ok('dual-wheel calibration corrects perspective parallax in measurements', () =>
     assert.ok(imported.scene.calibration.frontWheelCircle);
     approx(imported.scene.calibration.frontWheelCircle!.radiusPx, rFrontPx, 1e-6);
   }
+});
+ok('1D parallax anchors horizontal projection at image center to avoid first-order scale bias', () => {
+  // Camera aimed at bike midpoint (X = 500, Y = 0) in a 1200x1000 image
+  const f = 1000, z0 = 2000, sinPsi = 0.2, cosPsi = Math.sqrt(1 - sinPsi * sinPsi);
+  const proj = (X: number, Y: number) => {
+    const z = z0 - (X - 500) * sinPsi;
+    return { x: 600 + (f * (X - 500) * cosPsi) / z, y: 500 - (f * Y) / z };
+  };
+  const diamMm = M.wheelOuterDiameterMm(622);
+  const rRearPx = (diamMm / 2) * (f / (z0 + 500 * sinPsi));
+  const rFrontPx = (diamMm / 2) * (f / (z0 - 500 * sinPsi));
+  const pts = photoPoints();
+  pts.rear = proj(0, 0);
+  pts.front = proj(1000, 0);
+  pts.bb = proj(400, -70);
+  pts.saddle = proj(260, 580);
+  const scene: SceneCalibrationInput = {
+    points: pts,
+    wheelbaseMm: 1000,
+    imageSize: { width: 1200, height: 1000 },
+    calibration: {
+      source: 'wheel',
+      diagonalMm: null,
+      wheelBsdMm: 622,
+      wheelCircle: { center: pts.rear, radiusPx: rRearPx },
+      frontWheelCircle: { center: pts.front, radiusPx: rFrontPx },
+    },
+  };
+  const cal = M.sceneCalibration(scene)!;
+  assert.ok(cal.parallax);
+  const q = G.project(pts.saddle, pts.bb, cal);
+  approx(q.height, 650, 0.1);
+  // No first-order sRear/sPrincipal bias (only second-order cosPsi foreshortening remains in 1D)
+  approx(q.setback, 140 * cosPsi, 0.1);
+  // Without imageSize, midpoint fallback also avoids rear-axle first-order bias
+  const calNoSize = M.sceneCalibration({ ...scene, imageSize: undefined })!;
+  const qNoSize = G.project(pts.saddle, pts.bb, calNoSize);
+  approx(qNoSize.setback, 140 * cosPsi, 1.0);
+  // worldToImage still maps (0,0) to rear center and round-trips with project
+  const origin1d = G.worldToImage(0, 0, cal)!;
+  approx(origin1d.x, pts.rear.x, 1e-4);
+  approx(origin1d.y, pts.rear.y, 1e-4);
+  const p1d = G.worldToImage(350, 420, cal)!;
+  const q1d = G.project(p1d, origin1d, cal);
+  approx(q1d.h, 350, 1e-4);
+  approx(q1d.height, 420, 1e-4);
 });
 ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch', () => {
   const f = 1200, z0 = 2400;

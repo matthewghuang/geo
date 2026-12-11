@@ -127,12 +127,26 @@ export function sceneCalibration(scene: SceneCalibrationInput): Calibration | nu
       const sFront = (front!.radiusPx * 2) / diamMm;
       const pxPerMm = (sRear + sFront) / 2;
       const df = Geom.sub(front!.center, rear!.center);
-      const uFront = df.x * cal.forward.x + df.y * cal.forward.y;
+      const axleSpan = df.x * cal.forward.x + df.y * cal.forward.y;
       const avgR = (rear!.radiusPx + front!.radiusPx) / 2;
       const parallaxPct = (Math.abs(front!.radiusPx - rear!.radiusPx) / avgR) * 100;
-      const parallax = uFront > 1
-        ? { origin: rear!.center, uRear: 0, uFront, sRear, sFront, parallaxPct }
-        : undefined;
+      let parallax: Calibration["parallax"];
+      if (axleSpan > 1) {
+        const imgSize = scene.imageSize;
+        let origin: Point;
+        if (imgSize && imgSize.width > 0 && imgSize.height > 0) {
+          const dc = Geom.sub({ x: imgSize.width / 2, y: imgSize.height / 2 }, rear!.center);
+          const uCenter = dc.x * cal.forward.x + dc.y * cal.forward.y;
+          origin = { x: rear!.center.x + cal.forward.x * uCenter, y: rear!.center.y + cal.forward.y * uCenter };
+        } else {
+          origin = { x: (rear!.center.x + front!.center.x) / 2, y: (rear!.center.y + front!.center.y) / 2 };
+        }
+        const dRear = Geom.sub(rear!.center, origin);
+        const dFront = Geom.sub(front!.center, origin);
+        const uRear = dRear.x * cal.forward.x + dRear.y * cal.forward.y;
+        const uFront = dFront.x * cal.forward.x + dFront.y * cal.forward.y;
+        parallax = { origin, uRear, uFront, sRear, sFront, parallaxPct };
+      }
       const homography = rear!.points && rear!.points.length >= 5 && front!.points && front!.points.length >= 5
         ? fitDualWheelHomography(
             rear!.points, front!.points, rear!.center, front!.center,

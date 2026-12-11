@@ -38,6 +38,8 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
     version: 6, tool: "esta-photo-tool", photoName: input.photoName,
     // Net bitmap rotation vs the loaded photo is stored at full precision.
     imageRotationDeg: norm180(input.rotationDeg), wheelbaseMm: input.wheelbaseMm,
+    ...(input.imageSize && input.imageSize.width > 0 && input.imageSize.height > 0
+      ? { imageSize: { width: input.imageSize.width, height: input.imageSize.height } } : {}),
     calibration: {
       source: input.calibration.source === "diagonal" ? "diagonal"
         : input.calibration.source === "wheel" ? "wheel" : "wheelbase",
@@ -129,8 +131,13 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
   };
   const wheelCircle = parseWheelCircle(cal.wheelCircle);
   const frontWheelCircle = parseWheelCircle(cal.frontWheelCircle);
+  const rawImgSize = record(src.imageSize);
+  const sw = Number(rawImgSize.width), sh = Number(rawImgSize.height);
+  const imageSize = width > 0 && height > 0 ? { width, height }
+    : (Number.isFinite(sw) && sw > 0 && Number.isFinite(sh) && sh > 0 ? { width: sw, height: sh } : undefined);
   const scene = buildScene({
     points, wheelbaseMm: Number.isFinite(wb) && wb > 0 ? wb : context.wheelbaseMm,
+    ...(imageSize ? { imageSize } : {}),
     calibration: {
       source: cal.source === "diagonal" ? "diagonal" : cal.source === "wheel" ? "wheel" : "wheelbase",
       diagonalMm: Number.isFinite(dm) && dm > 0 ? dm : null,
