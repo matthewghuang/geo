@@ -65,6 +65,47 @@ export function eSTA(saddle: Point, bb: Point, cal: Calibration): number {
   return Math.atan2(q.height, q.setback) * DEG;
 }
 
+function invert3x3(m: number[]): number[] | null {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
+  const G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
+  const det = a * A + b * B + c * C;
+  if (!(Math.abs(det) > 1e-12)) return null;
+  const inv = 1 / det;
+  return [A * inv, D * inv, G * inv, B * inv, E * inv, H * inv, C * inv, F * inv, I * inv];
+}
+
+// Map bike-plane world coordinates (X, Y) in mm back to image pixel coordinates.
+export function worldToImage(X: number, Y: number, cal: Calibration): Point | null {
+  if (cal.homography) {
+    const H = invert3x3(cal.homography.invH);
+    if (!H) return null;
+    const w = H[6] * X + H[7] * Y + H[8];
+    if (!(w > 1e-6)) return null;
+    const u = (H[0] * X + H[1] * Y + H[2]) / w;
+    const v = (H[3] * X + H[4] * Y + H[5]) / w;
+    return {
+      x: cal.homography.cx + u * cal.forward.x + v * cal.up.x,
+      y: cal.homography.cy + u * cal.forward.y + v * cal.up.y,
+    };
+  }
+  if (cal.parallax) {
+    const px = cal.parallax;
+    const k = (px.sFront - px.sRear) / (px.uFront - px.uRear);
+    const denom = 1 - k * X;
+    if (!(denom > 1e-4)) return null;
+    const u = (px.sRear * X) / denom;
+    const s = px.sRear + k * u;
+    if (!(s > 1e-6)) return null;
+    const v = Y * s;
+    return {
+      x: px.origin.x + u * cal.forward.x + v * cal.up.x,
+      y: px.origin.y + u * cal.forward.y + v * cal.up.y,
+    };
+  }
+  return null;
+}
 // Image-px position at angle thetaDeg (from rearward horizontal), radius rMm.
 export function pointAtAngle(bb: Point, cal: Calibration, thetaDeg: number, rMm: number): Point {
   const t = thetaDeg / DEG, c = Math.cos(t), s = Math.sin(t), rPx = rMm * cal.pxPerMm;

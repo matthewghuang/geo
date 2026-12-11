@@ -435,5 +435,49 @@ ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch'
   approx(q.height, 650, 1.5);
   approx(q.setback, 140, 1.5);
 });
+ok('worldToImage round-trips with project for homography and 1D parallax', () => {
+  // 1D parallax round-trip
+  const pts = photoPoints();
+  const scene1d: SceneCalibrationInput = {
+    points: pts,
+    wheelbaseMm: 1000,
+    calibration: {
+      source: 'wheel',
+      diagonalMm: null,
+      wheelBsdMm: 622,
+      wheelCircle: { center: pts.rear!, radiusPx: 300 },
+      frontWheelCircle: { center: pts.front!, radiusPx: 330 },
+    },
+  };
+  const cal1d = M.sceneCalibration(scene1d)!;
+  const origin1d = G.worldToImage(0, 0, cal1d)!;
+  const p1d = G.worldToImage(400, 500, cal1d)!;
+  const q1d = G.project(p1d, origin1d, cal1d);
+  approx(q1d.h, 400, 1e-4);
+  approx(q1d.height, 500, 1e-4);
+
+  // 2D homography round-trip
+  const f = 1200, z0 = 2400, yaw = 15 * Math.PI / 180, pitch = 10 * Math.PI / 180;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const proj = (X: number, Y: number) => {
+    const x1 = (X - 500) * cy, y1 = Y, z1 = -(X - 500) * sy;
+    const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
+    return { x: 600 + (f * x1) / z2, y: 500 - (f * y2) / z2 };
+  };
+  const R = M.wheelOuterDiameterMm(622) / 2;
+  const angs = [0, 45, 90, 135, 180, 225, 270, 315];
+  const rearFit = M.fitWheelCircle(angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const frontFit = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
+  const cal2d = M.sceneCalibration({
+    points: { ...pts, rear: proj(0, 0), front: proj(1000, 0) },
+    wheelbaseMm: 1000,
+    calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
+  })!;
+  const origin2d = G.worldToImage(0, 0, cal2d)!;
+  const p2d = G.worldToImage(350, 600, cal2d)!;
+  const q2d = G.project(p2d, origin2d, cal2d);
+  approx(q2d.h, 350, 1e-4);
+  approx(q2d.height, 600, 1e-4);
+});
 
 console.log('\n' + passed + ' tests passed');

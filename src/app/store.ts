@@ -22,7 +22,7 @@ export interface EditorState {
   diagonalMm: number | null; diagonalRaw: string;
   wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
   wheelCircle: WheelCircle | null; frontWheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null; wheelCalTarget: WheelTarget | null;
-  rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
+  parallaxGrid: boolean; rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
 }
 export interface MeasurementCache {
   cal: ReturnType<typeof sceneCalibration>; error: string; result: ReturnType<typeof currentResults>;
@@ -75,6 +75,7 @@ export interface AppCommands {
   setWheelPreset(preset: WheelPreset): void; setWheelBsd(raw: string): void;
   startWheelCalibration(target: WheelTarget): void; cancelWheelCalibration(): void;
   addWheelCalPoint(point: Point): void; undoWheelCalPoint(): void; finishWheelCalibration(): void;
+  setParallaxGrid(on: boolean): void;
   loadPhoto(file: File): void;
   rotateScene(deg: number): void; levelScene(): void; resetRotation(): void; importJSON(file: File | string): void;
   importBundle(file: File): Promise<void>;
@@ -153,7 +154,7 @@ function initialState(): AppSnapshot {
     points: emptyPoints(), selected: null, wheelbaseMm: 1000, wheelbaseRaw: "1000", scaleSource: "wheelbase",
     diagonalMm: null, diagonalRaw: "",
     wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelCircle: null, frontWheelCircle: null, wheelCalPoints: null, wheelCalTarget: null,
-    rotationDeg: 0, photoName: "", chartScene: null,
+    parallaxGrid: false, rotationDeg: 0, photoName: "", chartScene: null,
   };
   return {
     measurements: measurements(editor, 76), tabs: [], activeId: null, editor, protractor: { on: false, theta: 76 },

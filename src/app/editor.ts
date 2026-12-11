@@ -271,6 +271,9 @@ export function createEditorCommands(store: AppStore) {
         s.warning = "";
       }, true);
     },
+    setParallaxGrid(on: boolean) {
+      store.update((s) => { s.editor.parallaxGrid = on; });
+    },
     loadPhoto(file: File) { loadPhotoFile(store, file); },
     rotateScene(deg: number) { rotateScene(store, deg); },
     levelScene() { levelScene(store); },

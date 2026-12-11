@@ -37,6 +37,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: 
   ctx.save();
   ctx.translate(o.tx, o.ty); ctx.scale(o.zoom, o.zoom); ctx.drawImage(o.image, 0, 0);
   publishGhost(store, null);
+  if (s.editor.parallaxGrid && cal && (cal.homography || cal.parallax)) drawParallaxGrid(ctx, o, cal, labels);
   if (cal && pts.bb) drawBBVertical(ctx, o, cal, s, labels);
   drawFrameGuides(ctx, o, cal, s, labels);
   if (s.protractor.on && cal && pts.bb) drawProtractor(ctx, o, cal, s, labels);
@@ -180,6 +181,53 @@ function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSn
     frontActive ? activePts : (showCommitted ? s.editor.frontWheelCircle?.points ?? null : null),
     frontActive, "#0891b2", "8, 145, 178", "Front", diamMm,
   );
+}
+function drawParallaxGrid(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, labels: Label[]) {
+  const step = 100;
+  const xMin = -300, xMax = 1400, yMin = -400, yMax = 900;
+  const cols = (xMax - xMin) / step, rows = (yMax - yMin) / step;
+  const grid: (Point | null)[][] = [];
+  for (let r = 0; r <= rows; r++) {
+    const row: (Point | null)[] = [];
+    const Y = yMin + r * step;
+    for (let c = 0; c <= cols; c++) {
+      row.push(Geom.worldToImage(xMin + c * step, Y, cal));
+    }
+    grid.push(row);
+  }
+  const lw = (0.9 * o.L) / o.zoom;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const p00 = grid[r][c], p10 = grid[r][c + 1], p11 = grid[r + 1][c + 1], p01 = grid[r + 1][c];
+      if (!p00 || !p10 || !p11 || !p01) continue;
+      const hx = (Math.hypot(p10.x - p00.x, p10.y - p00.y) + Math.hypot(p11.x - p01.x, p11.y - p01.y)) / 2;
+      const hy = (Math.hypot(p01.x - p00.x, p01.y - p00.y) + Math.hypot(p11.x - p10.x, p11.y - p10.y)) / 2;
+      const localPxPerMm = (hx + hy) / (2 * step);
+      const devPct = ((localPxPerMm / cal.pxPerMm) - 1) * 100;
+      const absDev = Math.abs(devPct);
+      const fill = absDev >= 5 ? "rgba(239, 68, 68, 0.24)"
+        : absDev >= 2 ? "rgba(245, 158, 11, 0.18)"
+        : "rgba(34, 197, 94, 0.10)";
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(p00.x, p00.y);
+      ctx.lineTo(p10.x, p10.y);
+      ctx.lineTo(p11.x, p11.y);
+      ctx.lineTo(p01.x, p01.y);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.lineWidth = lw;
+      ctx.stroke();
+      ctx.restore();
+      if (r === rows - 1 && c % 3 === 0) {
+        const sign = devPct >= 0 ? "+" : "";
+        const color = absDev >= 5 ? "#fca5a5" : absDev >= 2 ? "#fcd34d" : "#86efac";
+        labels.push({ x: (p01.x + p11.x) / 2, y: (p01.y + p11.y) / 2, text: `${sign}${devPct.toFixed(1)}%`, color, dx: 0, dy: -8, size: 10 });
+      }
+    }
+  }
 }
 function drawMarkers(ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null, s: AppSnapshot, z = o.zoom) {
   const L = o.L;

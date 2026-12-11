@@ -169,6 +169,14 @@ export function PhotoPanel(props: StoreProps) {
                 {`Parallax: ${fmt(cal.parallax.parallaxPct)}% (${cal.parallax.sFront > cal.parallax.sRear ? "front closer" : cal.parallax.sRear > cal.parallax.sFront ? "rear closer" : "level"}) — 1D perspective correction active`}
               </div>
             ) : null}
+            {(cal?.homography || cal?.parallax) && (
+              <div id="wheelDebugRow">
+                <Toggle id="btnParallaxGrid" pressed={editor.parallaxGrid} disabled={locked}
+                  onPressedChange={commands.setParallaxGrid}>
+                  Parallax debug grid
+                </Toggle>
+              </div>
+            )}
             {wheelOvalWarn && (
               <div id="wheelOvalWarn" className={wheelOvalWarn.level === "high" ? "cal-oval-high" : "cal-oval-mod"}>
                 {wheelOvalWarn.message}
