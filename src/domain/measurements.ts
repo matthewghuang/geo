@@ -1,6 +1,6 @@
 import * as Geom from "./geometry";
-import { fitDualWheelHomography } from "./homography";
-import type { Calibration, SceneCalibrationInput, Projection, Point, PointKey, PhotoGeometryResults, WheelCircle } from "./types";
+import { fitDualWheelHomography, MIN_HOMOGRAPHY_SPREAD_DEG, rimAngularSpreadDeg } from "./homography";
+import type { Calibration, SceneCalibrationInput, Projection, Point, PointKey, PhotoGeometryResults, WheelCircle, WheelEllipse } from "./types";
 const DEG = 180 / Math.PI;
 export const WHEEL_G_HEIGHT_MM = 5.5;
 export const WHEEL_PRESETS = [
@@ -16,6 +16,66 @@ export function wheelOuterDiameterMm(bsdMm: number, gHeightMm: number = WHEEL_G_
   return bsdMm + gHeightMm * 2;
 }
 export interface WheelOvalizationWarning { level: "moderate" | "high"; message: string }
+function solveLinear5(A: number[][], b: number[]): number[] | null {
+  const n = 5;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r++) {
+      if (Math.abs(M[r][col]) > Math.abs(M[pivot][col])) pivot = r;
+    }
+    if (!(Math.abs(M[pivot][col]) > 1e-12)) return null;
+    if (pivot !== col) [M[col], M[pivot]] = [M[pivot], M[col]];
+    const diag = M[col][col];
+    for (let j = col; j <= n; j++) M[col][j] /= diag;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const factor = M[r][col];
+      for (let j = col; j <= n; j++) M[r][j] -= factor * M[col][j];
+    }
+  }
+  return M.map((row) => row[n]);
+}
+function fitEllipse(points: Point[], refCenter: Point, scale: number): { center: Point; ellipse: WheelEllipse } | null {
+  if (points.length < 5 || !(scale > 1e-6)) return null;
+  const AtA = Array.from({ length: 5 }, () => new Array<number>(5).fill(0));
+  const Atb = new Array<number>(5).fill(0);
+  for (const p of points) {
+    const u = (p.x - refCenter.x) / scale;
+    const v = (p.y - refCenter.y) / scale;
+    const row = [u * u, u * v, v * v, u, v];
+    for (let i = 0; i < 5; i++) {
+      Atb[i] += row[i];
+      for (let j = 0; j < 5; j++) AtA[i][j] += row[i] * row[j];
+    }
+  }
+  const coef = solveLinear5(AtA, Atb);
+  if (!coef) return null;
+  const [A, B, C, D, E] = coef;
+  const disc = 4 * A * C - B * B;
+  if (!(disc > 1e-6 && A > 0 && C > 0)) return null;
+  const u0 = (B * E - 2 * C * D) / disc;
+  const v0 = (B * D - 2 * A * E) / disc;
+  if (!(Math.hypot(u0, v0) < 0.5)) return null;
+  const rhs = 1 + A * u0 * u0 + B * u0 * v0 + C * v0 * v0;
+  if (!(rhs > 1e-6)) return null;
+  const tr = A + C, diff = Math.hypot(A - C, B);
+  const lam1 = (tr - diff) / 2, lam2 = (tr + diff) / 2;
+  if (!(lam1 > 1e-6 && lam2 > 1e-6)) return null;
+  const rx = Math.sqrt(rhs / lam1) * scale;
+  const ry = Math.sqrt(rhs / lam2) * scale;
+  if (!(Number.isFinite(rx) && Number.isFinite(ry) && rx > 0 && ry > 0 && rx / ry <= 1.8)) return null;
+  const angleRad = Math.abs(B) < 1e-12 ? (A <= C ? 0 : Math.PI / 2) : Math.atan2(lam1 - A, B / 2);
+  const center = { x: refCenter.x + u0 * scale, y: refCenter.y + v0 * scale };
+  const ca = Math.cos(angleRad), sa = Math.sin(angleRad);
+  for (const p of points) {
+    const dx = p.x - center.x, dy = p.y - center.y;
+    const lx = (dx * ca + dy * sa) / rx;
+    const ly = (-dx * sa + dy * ca) / ry;
+    if (Math.abs(Math.hypot(lx, ly) - 1) > 0.25) return null;
+  }
+  return { center, ellipse: { rx, ry, angleRad } };
+}
 export function fitWheelCircle(points: Point[]): WheelCircle | null {
   const n = points.length;
   if (n < 3) return null;
@@ -44,8 +104,17 @@ export function fitWheelCircle(points: Point[]): WheelCircle | null {
   }
   const radiusPx = rSum / n;
   if (!(Number.isFinite(radiusPx) && radiusPx > 0)) return null;
+  const copyPts = points.map((p) => ({ x: p.x, y: p.y }));
+  if (n >= 5 && rimAngularSpreadDeg(points, center) >= MIN_HOMOGRAPHY_SPREAD_DEG) {
+    const el = fitEllipse(points, center, radiusPx);
+    if (el) {
+      const { rx, ry } = el.ellipse;
+      const ovalizationPct = Math.abs(rx - ry) < 1e-9 * rx ? 0 : ((rx - ry) / ((rx + ry) / 2)) * 100;
+      return { center: el.center, radiusPx: rx, points: copyPts, ovalizationPct, ellipse: el.ellipse };
+    }
+  }
   const ovalizationPct = n >= 4 ? ((rMax - rMin) / radiusPx) * 100 : null;
-  return { center, radiusPx, points: points.map((p) => ({ x: p.x, y: p.y })), ovalizationPct };
+  return { center, radiusPx, points: copyPts, ovalizationPct };
 }
 export function wheelOvalizationWarning(ovalizationPct: number | null | undefined): WheelOvalizationWarning | null {
   if (ovalizationPct == null || !Number.isFinite(ovalizationPct) || ovalizationPct < 2) return null;
@@ -60,6 +129,27 @@ export function wheelOvalizationWarning(ovalizationPct: number | null | undefine
     level: "moderate",
     message: `Rim is ${pct}% ovalized — possible fisheye distortion or camera angle`,
   };
+}
+export function wheelCalibrationWarning(
+  cal: Calibration | null,
+  ovalizationPct: number | null | undefined,
+): WheelOvalizationWarning | null {
+  if (cal?.homography) {
+    const rms = cal.homography.rmsPx;
+    if (!Number.isFinite(rms) || rms < 3) return null;
+    const txt = rms.toFixed(1);
+    if (rms >= 6) {
+      return {
+        level: "high",
+        message: `Rim fit RMS is ${txt} px — check for lens distortion or misclicked rim points`,
+      };
+    }
+    return {
+      level: "moderate",
+      message: `Rim fit RMS is ${txt} px — possible lens distortion or imprecise rim click`,
+    };
+  }
+  return wheelOvalizationWarning(ovalizationPct);
 }
 export const REAR_AXLE_OFFSET_MM = 75;
 export const FRONT_AXLE_OFFSET_MM = 52;

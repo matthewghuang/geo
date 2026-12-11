@@ -59,6 +59,8 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
                 ? { points: input.calibration.wheelCircle.points.map((pt) => ({ x: pt.x, y: pt.y })) } : {}),
               ...(input.calibration.wheelCircle.ovalizationPct != null
                 ? { ovalizationPct: input.calibration.wheelCircle.ovalizationPct } : {}),
+              ...(input.calibration.wheelCircle.ellipse
+                ? { ellipse: { ...input.calibration.wheelCircle.ellipse } } : {}),
             },
           } : {}),
       ...(input.calibration.frontWheelCircle && input.calibration.frontWheelCircle.radiusPx > 0
@@ -70,6 +72,8 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
                 ? { points: input.calibration.frontWheelCircle.points.map((pt) => ({ x: pt.x, y: pt.y })) } : {}),
               ...(input.calibration.frontWheelCircle.ovalizationPct != null
                 ? { ovalizationPct: input.calibration.frontWheelCircle.ovalizationPct } : {}),
+              ...(input.calibration.frontWheelCircle.ellipse
+                ? { ellipse: { ...input.calibration.frontWheelCircle.ellipse } } : {}),
             },
           } : {}),
     },
@@ -125,11 +129,17 @@ export function normalizePhotoScene(data: unknown, context: PhotoApplyContext): 
         }).filter((item): item is Point => item !== null)
       : undefined;
     const oval = Number(rawCircle.ovalizationPct);
+    const rawEl = record(rawCircle.ellipse);
+    const rx = Number(rawEl.rx), ry = Number(rawEl.ry), angleRad = Number(rawEl.angleRad);
+    const ellipse = Number.isFinite(rx) && rx > 0 && Number.isFinite(ry) && ry > 0 && Number.isFinite(angleRad)
+      ? { rx, ry, angleRad: rotate ? angleRad + radians : angleRad }
+      : undefined;
     return {
       center: rotPt(cx, cy),
       radiusPx: cr,
       ...(rawPts && rawPts.length ? { points: rawPts } : {}),
       ...(Number.isFinite(oval) ? { ovalizationPct: oval } : {}),
+      ...(ellipse ? { ellipse } : {}),
     };
   };
   const wheelCircle = parseWheelCircle(cal.wheelCircle);

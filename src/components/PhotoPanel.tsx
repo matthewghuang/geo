@@ -1,5 +1,5 @@
 import { fmt, isChoosing, signed, type StoreProps } from "./shared";
-import { crossCheckWarning, fitWheelCircle, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS, wheelAxleCheck, wheelOuterDiameterMm, wheelOvalizationWarning } from "../domain/measurements";
+import { crossCheckWarning, fitWheelCircle, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS, wheelAxleCheck, wheelCalibrationWarning, wheelOuterDiameterMm } from "../domain/measurements";
 import { calibrationInput } from "../app/store";
 import type { WheelPreset } from "../domain/types";
 import { arcComponents, len, sub } from "../domain/geometry";
@@ -23,7 +23,7 @@ export function PhotoPanel(props: StoreProps) {
   const maxOval = ovalCandidates.reduce<number | null>(
     (best, val) => (val != null && Number.isFinite(val) && (best == null || val > best) ? val : best), null,
   );
-  const wheelOvalWarn = wheelOvalizationWarning(maxOval);
+  const wheelOvalWarn = wheelCalibrationWarning(wheelCalActive ? null : cal, maxOval);
   const axleCheck = editor.scaleSource === "wheel" ? wheelAxleCheck(calibrationInput(editor), cal) : null;
   const hasAnyWheel = !!(editor.wheelCircle || editor.frontWheelCircle);
   const calText = cal && p.rear && p.front
@@ -180,7 +180,9 @@ export function PhotoPanel(props: StoreProps) {
               </div>
             ) : cal?.parallax ? (
               <div id="wheelParallaxInfo" className="cal-formula">
-                {`Parallax: ${fmt(cal.parallax.parallaxPct)}% (${cal.parallax.sFront > cal.parallax.sRear ? "front closer" : cal.parallax.sRear > cal.parallax.sFront ? "rear closer" : "level"}) — 1D perspective correction active`}
+                {`Parallax: ${fmt(cal.parallax.parallaxPct)}% (${cal.parallax.sFront > cal.parallax.sRear ? "front closer" : cal.parallax.sRear > cal.parallax.sFront ? "rear closer" : "level"}) — 1D perspective correction active` +
+                  (editor.wheelCircle?.points && editor.wheelCircle.points.length >= 5 && editor.frontWheelCircle?.points && editor.frontWheelCircle.points.length >= 5
+                    ? " (spread rim points ≥150° per wheel for 2D fix)" : "")}
               </div>
             ) : null}
             {(cal?.homography || cal?.parallax) && (

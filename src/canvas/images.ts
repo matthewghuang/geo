@@ -210,6 +210,7 @@ export function rotateScene(store: AppStore, deg: number, preserveHistory = fals
     ...wc,
     center: rotPt(wc.center),
     ...(wc.points ? { points: wc.points.map(rotPt) } : {}),
+    ...(wc.ellipse ? { ellipse: { ...wc.ellipse, angleRad: wc.ellipse.angleRad + rad } } : {}),
   } : null;
   const wheelCircle = rotCircle(s.editor.wheelCircle);
   const frontWheelCircle = rotCircle(s.editor.frontWheelCircle);

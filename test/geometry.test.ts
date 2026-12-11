@@ -359,6 +359,19 @@ ok('fitWheelCircle fits N circumference points and measures ovalization', () => 
   approx(fitEllipse.center.x, 500, 1e-6);
   approx(fitEllipse.center.y, 400, 1e-6);
   assert.ok(fitEllipse.ovalizationPct! > 4.5 && fitEllipse.ovalizationPct! < 5.5);
+
+  // Partial 180-deg top arc of a tilted-rim ellipse (rx=200, ry=170) recovers true center and major axis
+  const topArc = [0, 36, 72, 108, 144, 180].map((deg) => ({
+    x: 500 + 200 * Math.cos(deg * Math.PI / 180),
+    y: 400 - 170 * Math.sin(deg * Math.PI / 180),
+  }));
+  const fitArc = M.fitWheelCircle(topArc)!;
+  approx(fitArc.center.x, 500, 1e-4);
+  approx(fitArc.center.y, 400, 1e-4);
+  approx(fitArc.radiusPx, 200, 1e-4);
+  assert.ok(fitArc.ellipse, 'expected fitted ellipse parameters');
+  approx(fitArc.ellipse!.rx, 200, 1e-4);
+  approx(fitArc.ellipse!.ry, 170, 1e-4);
 });
 ok('wheelOvalizationWarning flags moderate and strong fisheye distortion', () => {
   assert.equal(M.wheelOvalizationWarning(null), null);
@@ -369,6 +382,22 @@ ok('wheelOvalizationWarning flags moderate and strong fisheye distortion', () =>
   const high = M.wheelOvalizationWarning(6.2)!;
   assert.equal(high.level, 'high');
   assert.match(high.message, /fisheye/i);
+});
+ok('wheelCalibrationWarning uses homography RMS instead of 2D ovalization when 2D homography is active', () => {
+  const fakeCal = (rmsPx: number) => ({
+    ...cal,
+    homography: { invH: [1, 0, 0, 0, 1, 0, 0, 0, 1], h3: [0, 0, 0] as [number, number, number], W: 1000, cx: 0, cy: 0, yawDeg: 18, pitchDeg: 0, rmsPx },
+  });
+  // High 2D ovalization (6.5%) from perspective should NOT warn when 2D homography fits cleanly
+  assert.equal(M.wheelCalibrationWarning(fakeCal(0.4), 6.5), null);
+  const modRms = M.wheelCalibrationWarning(fakeCal(3.5), 1.0)!;
+  assert.equal(modRms.level, 'moderate');
+  assert.match(modRms.message, /RMS/i);
+  const highRms = M.wheelCalibrationWarning(fakeCal(6.5), 1.0)!;
+  assert.equal(highRms.level, 'high');
+  assert.match(highRms.message, /RMS/i);
+  // Without homography, falls back to ovalization warning
+  assert.equal(M.wheelCalibrationWarning(cal, 6.2)?.level, 'high');
 });
 ok('dual-wheel calibration corrects perspective parallax in measurements', () => {
   const f = 1000, z0 = 2000, sinPsi = 0.2, cosPsi = Math.sqrt(1 - sinPsi * sinPsi);

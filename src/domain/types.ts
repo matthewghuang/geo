@@ -7,7 +7,8 @@ export type Points = Record<PointKey, Point | null>;
 export type ScaleSource = "wheelbase" | "diagonal" | "wheel";
 export type WheelPreset = "700c" | "650b" | "26" | "custom";
 export type WheelTarget = "rear" | "front";
-export interface WheelCircle { center: Point; radiusPx: number; points?: Point[]; ovalizationPct?: number | null }
+export interface WheelEllipse { rx: number; ry: number; angleRad: number }
+export interface WheelCircle { center: Point; radiusPx: number; points?: Point[]; ovalizationPct?: number | null; ellipse?: WheelEllipse }
 export interface ParallaxCalibration {
   origin: Point; uRear: number; uFront: number; sRear: number; sFront: number; parallaxPct: number;
 }
