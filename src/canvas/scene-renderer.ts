@@ -42,7 +42,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: 
   drawFrameGuides(ctx, o, cal, s, labels);
   if (s.protractor.on && cal && pts.bb) drawProtractor(ctx, o, cal, s, labels);
   if (s.protractor.on && cal && pts.bb && pts.saddle && pts.tip) drawGhostSaddle(ctx, o, cal, s, labels, store);
-  drawWheelCircle(ctx, o, s, labels);
+  drawWheelCircle(ctx, o, s, cal, labels);
   drawMarkers(ctx, o, labels, s);
   ctx.restore();
   paintLabels(ctx, labels, o.tx, o.ty, o.zoom, o.L, "rgba(0,0,0,0.75)");
@@ -130,6 +130,8 @@ function drawOneWheel(
   ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[],
   wc: { center: Point; radiusPx: number; ovalizationPct?: number | null } | null,
   rimPts: Point[] | null,
+  axleMarker: Point | null,
+  cal: Calibration | null,
   active: boolean,
   color: string,
   fillRgb: string,
@@ -140,9 +142,27 @@ function drawOneWheel(
   const L = o.L, z = o.zoom, arm = (8 * L) / z;
   if (wc) {
     const { center, radiusPx } = wc;
+    // Estimated axle position circle + crosshair from rim circumference
+    circle(ctx, center, (12 * L) / z, {
+      fill: `rgba(${fillRgb}, 0.14)`,
+      stroke: color,
+      width: (1.5 * L) / z,
+      dash: [(3 * L) / z, (3 * L) / z],
+    });
     line(ctx, { x: center.x - arm, y: center.y }, { x: center.x + arm, y: center.y }, { color, width: (1.5 * L) / z });
     line(ctx, { x: center.x, y: center.y - arm }, { x: center.x, y: center.y + arm }, { color, width: (1.5 * L) / z });
     circle(ctx, center, (2.5 * L) / z, { fill: color });
+    if (!active && axleMarker) {
+      const offsetPx = Geom.len(Geom.sub(axleMarker, center));
+      if (offsetPx >= 2) {
+        const offsetMm = cal ? Geom.distanceMm(axleMarker, center, cal) : null;
+        const warn = offsetMm != null ? offsetMm > 5 : offsetPx > 8;
+        const lineColor = warn ? "#f59e0b" : color;
+        line(ctx, axleMarker, center, { color: lineColor, width: (1.5 * L) / z, dash: [(4 * L) / z, (3 * L) / z] });
+        const deltaText = offsetMm != null ? `Δ ${fmt1(offsetMm)} mm` : `Δ ${fmt1(offsetPx)} px`;
+        labels.push({ x: (axleMarker.x + center.x) / 2, y: (axleMarker.y + center.y) / 2, text: deltaText, color: lineColor, dx: 0, dy: -8, size: 10 });
+      }
+    }
     if (radiusPx > 0) {
       circle(ctx, center, radiusPx, {
         fill: active ? `rgba(${fillRgb}, 0.14)` : `rgba(${fillRgb}, 0.08)`,
@@ -162,7 +182,7 @@ function drawOneWheel(
     });
   }
 }
-function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, labels: Label[]) {
+function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSnapshot, cal: Calibration | null, labels: Label[]) {
   const activePts = s.editor.wheelCalPoints;
   const activeTarget = activePts !== null ? (s.editor.wheelCalTarget ?? "rear") : null;
   const diamMm = s.editor.wheelBsdMm && s.editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(s.editor.wheelBsdMm) : null;
@@ -173,12 +193,14 @@ function drawWheelCircle(ctx: CanvasRenderingContext2D, o: DrawOptions, s: AppSn
     ctx, o, labels,
     rearActive ? fitWheelCircle(activePts!) : (showCommitted ? s.editor.wheelCircle : null),
     rearActive ? activePts : (showCommitted ? s.editor.wheelCircle?.points ?? null : null),
+    s.editor.points.rear, cal,
     rearActive, "#2563eb", "37, 99, 235", "Rear", diamMm,
   );
   drawOneWheel(
     ctx, o, labels,
     frontActive ? fitWheelCircle(activePts!) : (showCommitted ? s.editor.frontWheelCircle : null),
     frontActive ? activePts : (showCommitted ? s.editor.frontWheelCircle?.points ?? null : null),
+    s.editor.points.front, cal,
     frontActive, "#0891b2", "8, 145, 178", "Front", diamMm,
   );
 }

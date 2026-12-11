@@ -57,6 +57,23 @@ export function wheelOvalizationWarning(ovalizationPct: number | null | undefine
     message: `Rim is ${pct}% ovalized — possible fisheye distortion or camera angle`,
   };
 }
+export interface WheelAxleOffset { center: Point; px: number; mm: number | null }
+export interface WheelAxleCheck { rear: WheelAxleOffset | null; front: WheelAxleOffset | null; warn: boolean }
+export function wheelAxleCheck(scene: SceneCalibrationInput, cal: Calibration | null): WheelAxleCheck | null {
+  const rearCircle = scene.calibration.wheelCircle;
+  const frontCircle = scene.calibration.frontWheelCircle;
+  const one = (marker: Point | null, wc: WheelCircle | null | undefined): WheelAxleOffset | null => {
+    if (!marker || !wc || !(wc.radiusPx > 0)) return null;
+    const px = Geom.len(Geom.sub(marker, wc.center));
+    const mm = cal ? Geom.distanceMm(marker, wc.center, cal) : null;
+    return { center: wc.center, px, mm };
+  };
+  const rear = one(scene.points.rear, rearCircle);
+  const front = one(scene.points.front, frontCircle);
+  if (!rear && !front) return null;
+  const isOff = (o: WheelAxleOffset | null) => o != null && (o.mm != null ? o.mm > 5 : o.px > 8);
+  return { rear, front, warn: isOff(rear) || isOff(front) };
+}
 export interface CrossCheck {
   label: "wheelbase" | "diagonal"; reads: number; ref: number | null; delta?: number; pct?: number | null;
 }

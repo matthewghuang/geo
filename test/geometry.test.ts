@@ -479,5 +479,34 @@ ok('worldToImage round-trips with project for homography and 1D parallax', () =>
   approx(q2d.h, 350, 1e-4);
   approx(q2d.height, 600, 1e-4);
 });
+ok('wheelAxleCheck reports offset between placed axle markers and rim centers', () => {
+  const pts = photoPoints();
+  // rear is at (100, 700), front is at (1100, 700), scale = 1 px/mm
+  const scene: SceneCalibrationInput = {
+    points: pts,
+    wheelbaseMm: 1000,
+    calibration: {
+      source: 'wheel',
+      diagonalMm: null,
+      wheelBsdMm: 622,
+      wheelCircle: { center: { x: 102, y: 700 }, radiusPx: 316.5 },
+      frontWheelCircle: { center: { x: 1100, y: 710 }, radiusPx: 316.5 },
+    },
+  };
+  const calW = M.sceneCalibration(scene)!;
+  const check = M.wheelAxleCheck(scene, calW)!;
+  approx(check.rear!.px, 2, 1e-6);
+  approx(check.rear!.mm!, 2, 1e-6);
+  approx(check.front!.px, 10, 1e-6);
+  approx(check.front!.mm!, 10, 1e-6);
+  assert.equal(check.warn, true);
+
+  // Small offsets (< 5 mm) do not warn
+  const okCheck = M.wheelAxleCheck({
+    ...scene,
+    calibration: { ...scene.calibration, frontWheelCircle: { center: { x: 1101, y: 701 }, radiusPx: 316.5 } },
+  }, calW)!;
+  assert.equal(okCheck.warn, false);
+});
 
 console.log('\n' + passed + ' tests passed');

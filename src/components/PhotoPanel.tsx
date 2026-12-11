@@ -1,5 +1,6 @@
 import { fmt, isChoosing, signed, type StoreProps } from "./shared";
-import { crossCheckWarning, fitWheelCircle, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS, wheelOuterDiameterMm, wheelOvalizationWarning } from "../domain/measurements";
+import { crossCheckWarning, fitWheelCircle, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS, wheelAxleCheck, wheelOuterDiameterMm, wheelOvalizationWarning } from "../domain/measurements";
+import { calibrationInput } from "../app/store";
 import type { WheelPreset } from "../domain/types";
 import { arcComponents, len, sub } from "../domain/geometry";
 import { Button, Input, Label, Slider, Toggle } from "./ui";
@@ -21,6 +22,7 @@ export function PhotoPanel(props: StoreProps) {
     (best, val) => (val != null && Number.isFinite(val) && (best == null || val > best) ? val : best), null,
   );
   const wheelOvalWarn = wheelOvalizationWarning(maxOval);
+  const axleCheck = editor.scaleSource === "wheel" ? wheelAxleCheck(calibrationInput(editor), cal) : null;
   const hasAnyWheel = !!(editor.wheelCircle || editor.frontWheelCircle);
   const calText = cal && p.rear && p.front
     ? (editor.scaleSource === "diagonal"
@@ -180,6 +182,14 @@ export function PhotoPanel(props: StoreProps) {
             {wheelOvalWarn && (
               <div id="wheelOvalWarn" className={wheelOvalWarn.level === "high" ? "cal-oval-high" : "cal-oval-mod"}>
                 {wheelOvalWarn.message}
+              </div>
+            )}
+            {axleCheck && (
+              <div id="wheelAxleCheck" className={axleCheck.warn ? "cal-oval-mod" : "cal-formula"}>
+                {"Axle check: " + [
+                  axleCheck.rear ? `rear ${axleCheck.rear.mm != null ? `${fmt(axleCheck.rear.mm)} mm` : `${fmt(axleCheck.rear.px)} px`}` : "",
+                  axleCheck.front ? `front ${axleCheck.front.mm != null ? `${fmt(axleCheck.front.mm)} mm` : `${fmt(axleCheck.front.px)} px`}` : "",
+                ].filter(Boolean).join(" · ") + (axleCheck.warn ? " — check axle marker" : " (matches rim)")}
               </div>
             )}
           </div>
