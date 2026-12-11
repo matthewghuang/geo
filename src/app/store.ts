@@ -21,7 +21,7 @@ export interface EditorState {
   points: Points; selected: PointKey | null; wheelbaseMm: number; wheelbaseRaw: string; scaleSource: ScaleSource;
   diagonalMm: number | null; diagonalRaw: string;
   wheelPreset: WheelPreset; wheelBsdMm: number | null; wheelBsdRaw: string;
-  wheelCircle: WheelCircle | null; wheelCalStep: "center" | "radius" | null;
+  wheelCircle: WheelCircle | null; wheelCalPoints: Point[] | null;
   rotationDeg: number; photoName: string; chartScene: ChartSceneV7 | null;
 }
 export interface MeasurementCache {
@@ -74,7 +74,7 @@ export interface AppCommands {
   setDiagonal(raw: string): void; setScaleSource(source: ScaleSource): void;
   setWheelPreset(preset: WheelPreset): void; setWheelBsd(raw: string): void;
   startWheelCalibration(): void; cancelWheelCalibration(): void;
-  setWheelCalCenter(center: Point): void; commitWheelCircle(circle: WheelCircle): void;
+  addWheelCalPoint(point: Point): void; undoWheelCalPoint(): void; finishWheelCalibration(): void;
   loadPhoto(file: File): void;
   rotateScene(deg: number): void; levelScene(): void; resetRotation(): void; importJSON(file: File | string): void;
   importBundle(file: File): Promise<void>;
@@ -152,7 +152,7 @@ function initialState(): AppSnapshot {
   const editor: EditorState = {
     points: emptyPoints(), selected: null, wheelbaseMm: 1000, wheelbaseRaw: "1000", scaleSource: "wheelbase",
     diagonalMm: null, diagonalRaw: "",
-    wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelCircle: null, wheelCalStep: null,
+    wheelPreset: "700c", wheelBsdMm: 622, wheelBsdRaw: "622", wheelCircle: null, wheelCalPoints: null,
     rotationDeg: 0, photoName: "", chartScene: null,
   };
   return {

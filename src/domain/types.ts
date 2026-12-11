@@ -6,7 +6,7 @@ export type PointKey = (typeof POINT_KEYS)[number];
 export type Points = Record<PointKey, Point | null>;
 export type ScaleSource = "wheelbase" | "diagonal" | "wheel";
 export type WheelPreset = "700c" | "650b" | "26" | "custom";
-export interface WheelCircle { center: Point; radiusPx: number }
+export interface WheelCircle { center: Point; radiusPx: number; points?: Point[]; ovalizationPct?: number | null }
 export interface Calibration { mmPerPx: number; pxPerMm: number; forward: Point; up: Point; rollDeg: number }
 export interface Projection { h: number; v: number; setback: number; height: number }
 export interface SceneCalibrationInput {

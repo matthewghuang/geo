@@ -11,7 +11,7 @@ import { publishPhotoSequence } from "../app/browser-hooks";
 export { norm180 } from "../domain/scenes";
 const locked = (s: AppSnapshot) => s.compare.active || !!s.editor.chartScene || s.chartForm.open;
 function resetEditor(d: AppSnapshot, patch: Partial<AppSnapshot["editor"]>): void {
-  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, wheelCalStep: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
+  d.editor = { ...d.editor, points: emptyPoints(), selected: null, wheelCircle: null, wheelCalPoints: null, rotationDeg: 0, photoName: "", chartScene: null, ...patch };
   d.warning = ""; d.selfCheck = "";
 }
 function rotated(img: SceneBitmap, iw: number, ih: number, deg: number, scale: number,
@@ -101,7 +101,7 @@ export function applyPhotoScene(store: AppStore, data: unknown, allowNoPhoto = f
       d.editor.wheelBsdRaw = String(bsd);
     }
     d.editor.wheelCircle = scene.calibration.wheelCircle ?? null;
-    d.editor.wheelCalStep = null;
+    d.editor.wheelCalPoints = null;
     d.editor.selected = null; d.menu.tool = false; d.menu.point = null; d.warning = result.notice;
   });
   return true;
@@ -185,20 +185,24 @@ export function rotateScene(store: AppStore, deg: number, preserveHistory = fals
     const dx = point.x - size.width / 2, dy = point.y - size.height / 2;
     points[key] = { x: size.width / 2 + dx * cs - dy * sn, y: size.height / 2 + dx * sn + dy * cs };
   }
-  r.img = canvas; r.pointDrag = null; r.wheelCalDraft = null;
+  r.img = canvas; r.pointDrag = null;
+  const rotPt = (pt: { x: number; y: number }) => {
+    const dx = pt.x - size.width / 2, dy = pt.y - size.height / 2;
+    return { x: size.width / 2 + dx * cs - dy * sn, y: size.height / 2 + dx * sn + dy * cs };
+  };
   let wheelCircle = s.editor.wheelCircle;
   if (wheelCircle) {
-    const dx = wheelCircle.center.x - size.width / 2, dy = wheelCircle.center.y - size.height / 2;
     wheelCircle = {
-      center: { x: size.width / 2 + dx * cs - dy * sn, y: size.height / 2 + dx * sn + dy * cs },
-      radiusPx: wheelCircle.radiusPx,
+      ...wheelCircle,
+      center: rotPt(wheelCircle.center),
+      ...(wheelCircle.points ? { points: wheelCircle.points.map(rotPt) } : {}),
     };
   }
   store.update((d) => {
     if (!preserveHistory) clearPointHistory(d, d.activeId);
     d.editor.points = points;
     d.editor.wheelCircle = wheelCircle;
-    d.editor.wheelCalStep = null;
+    d.editor.wheelCalPoints = null;
     d.editor.rotationDeg = norm180(d.editor.rotationDeg + deg);
     d.menu.tool = false; d.menu.point = null;
   }, true);
@@ -224,12 +228,12 @@ export function resetRotation(store: AppStore): void {
   const s = store.getSnapshot(), r = store.runtime;
   if (!r.levelSnap || locked(s)) return;
   const snap = r.levelSnap;
-  r.img = snap.img; r.levelSnap = null; r.pointDrag = null; r.wheelCalDraft = null;
+  r.img = snap.img; r.levelSnap = null; r.pointDrag = null;
   store.update((d) => {
     clearPointHistory(d, d.activeId);
     d.editor.points = snap.points;
     d.editor.wheelCircle = snap.wheelCircle;
-    d.editor.wheelCalStep = null;
+    d.editor.wheelCalPoints = null;
     d.editor.rotationDeg = norm180(snap.rotationDeg);
     d.menu.tool = false; d.menu.point = null;
   }, true);

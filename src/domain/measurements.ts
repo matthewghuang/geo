@@ -1,5 +1,5 @@
 import * as Geom from "./geometry";
-import type { Calibration, SceneCalibrationInput, Projection, Point, PhotoGeometryResults } from "./types";
+import type { Calibration, SceneCalibrationInput, Projection, Point, PhotoGeometryResults, WheelCircle } from "./types";
 const DEG = 180 / Math.PI;
 export const WHEEL_G_HEIGHT_MM = 5.5;
 export const WHEEL_PRESETS = [
@@ -9,6 +9,52 @@ export const WHEEL_PRESETS = [
 ] as const;
 export function wheelOuterDiameterMm(bsdMm: number): number {
   return bsdMm + WHEEL_G_HEIGHT_MM * 2;
+}
+export interface WheelOvalizationWarning { level: "moderate" | "high"; message: string }
+export function fitWheelCircle(points: Point[]): WheelCircle | null {
+  const n = points.length;
+  if (n < 3) return null;
+  let mx = 0, my = 0;
+  for (const p of points) { mx += p.x; my += p.y; }
+  mx /= n; my /= n;
+  let suu = 0, suv = 0, svv = 0, suuu = 0, suvv = 0, svvv = 0, suuv = 0;
+  for (const p of points) {
+    const u = p.x - mx, v = p.y - my;
+    const uu = u * u, vv = v * v;
+    suu += uu; suv += u * v; svv += vv;
+    suuu += uu * u; suvv += u * vv; svvv += vv * v; suuv += uu * v;
+  }
+  const det = suu * svv - suv * suv;
+  if (!(Math.abs(det) > 1e-6)) return null;
+  const b1 = 0.5 * (suuu + suvv), b2 = 0.5 * (svvv + suuv);
+  const uc = (b1 * svv - b2 * suv) / det;
+  const vc = (suu * b2 - suv * b1) / det;
+  const center = { x: mx + uc, y: my + vc };
+  let rSum = 0, rMin = Infinity, rMax = 0;
+  for (const p of points) {
+    const r = Math.hypot(p.x - center.x, p.y - center.y);
+    rSum += r;
+    if (r < rMin) rMin = r;
+    if (r > rMax) rMax = r;
+  }
+  const radiusPx = rSum / n;
+  if (!(Number.isFinite(radiusPx) && radiusPx > 0)) return null;
+  const ovalizationPct = n >= 4 ? ((rMax - rMin) / radiusPx) * 100 : null;
+  return { center, radiusPx, points: points.map((p) => ({ x: p.x, y: p.y })), ovalizationPct };
+}
+export function wheelOvalizationWarning(ovalizationPct: number | null | undefined): WheelOvalizationWarning | null {
+  if (ovalizationPct == null || !Number.isFinite(ovalizationPct) || ovalizationPct < 2) return null;
+  const pct = ovalizationPct.toFixed(1);
+  if (ovalizationPct >= 5) {
+    return {
+      level: "high",
+      message: `Rim is ${pct}% ovalized — strong fisheye distortion or camera angle; calibration may be inaccurate`,
+    };
+  }
+  return {
+    level: "moderate",
+    message: `Rim is ${pct}% ovalized — possible fisheye distortion or camera angle`,
+  };
 }
 export interface CrossCheck {
   label: "wheelbase" | "diagonal"; reads: number; ref: number | null; delta?: number; pct?: number | null;

@@ -294,5 +294,54 @@ ok('wheel calibration round-trips through buildScene and normalizePhotoScene', (
     assert.deepEqual(imported.scene.calibration.wheelCircle, { center: { x: 1100, y: 700 }, radiusPx: 297.5 });
   }
 });
+ok('fitWheelCircle fits N circumference points and measures ovalization', () => {
+  assert.equal(M.fitWheelCircle([]), null);
+  assert.equal(M.fitWheelCircle([{ x: 0, y: 0 }, { x: 10, y: 0 }]), null);
+  // Collinear points cannot define a circle
+  assert.equal(M.fitWheelCircle([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }]), null);
+
+  // 3 points on a circle of radius 200 centered at (500, 400)
+  const three = [
+    { x: 700, y: 400 },
+    { x: 500, y: 200 },
+    { x: 300, y: 400 },
+  ];
+  const fit3 = M.fitWheelCircle(three)!;
+  approx(fit3.center.x, 500, 1e-6);
+  approx(fit3.center.y, 400, 1e-6);
+  approx(fit3.radiusPx, 200, 1e-6);
+  assert.equal(fit3.ovalizationPct, null);
+
+  // 6 points on a true circle -> ~0% ovalization
+  const circle6 = [0, 60, 120, 180, 240, 300].map((deg) => ({
+    x: 500 + 250 * Math.cos(deg * Math.PI / 180),
+    y: 400 + 250 * Math.sin(deg * Math.PI / 180),
+  }));
+  const fit6 = M.fitWheelCircle(circle6)!;
+  approx(fit6.center.x, 500, 1e-6);
+  approx(fit6.center.y, 400, 1e-6);
+  approx(fit6.radiusPx, 250, 1e-6);
+  approx(fit6.ovalizationPct!, 0, 1e-6);
+
+  // 8 points on an ovalized ellipse (a=200, b=190 -> ~5.1% ovalized)
+  const ellipse8 = [0, 45, 90, 135, 180, 225, 270, 315].map((deg) => ({
+    x: 500 + 200 * Math.cos(deg * Math.PI / 180),
+    y: 400 + 190 * Math.sin(deg * Math.PI / 180),
+  }));
+  const fitEllipse = M.fitWheelCircle(ellipse8)!;
+  approx(fitEllipse.center.x, 500, 1e-6);
+  approx(fitEllipse.center.y, 400, 1e-6);
+  assert.ok(fitEllipse.ovalizationPct! > 4.5 && fitEllipse.ovalizationPct! < 5.5);
+});
+ok('wheelOvalizationWarning flags moderate and strong fisheye distortion', () => {
+  assert.equal(M.wheelOvalizationWarning(null), null);
+  assert.equal(M.wheelOvalizationWarning(1.2), null);
+  const mod = M.wheelOvalizationWarning(3.0)!;
+  assert.equal(mod.level, 'moderate');
+  assert.match(mod.message, /fisheye/i);
+  const high = M.wheelOvalizationWarning(6.2)!;
+  assert.equal(high.level, 'high');
+  assert.match(high.message, /fisheye/i);
+});
 
 console.log('\n' + passed + ' tests passed');

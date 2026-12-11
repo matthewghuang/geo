@@ -1,5 +1,5 @@
 import { fmt, isChoosing, signed, type StoreProps } from "./shared";
-import { crossCheckWarning, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS, wheelOuterDiameterMm } from "../domain/measurements";
+import { crossCheckWarning, fitWheelCircle, WHEEL_G_HEIGHT_MM, WHEEL_PRESETS, wheelOuterDiameterMm, wheelOvalizationWarning } from "../domain/measurements";
 import type { WheelPreset } from "../domain/types";
 import { arcComponents, len, sub } from "../domain/geometry";
 import { Button, Input, Label, Slider, Toggle } from "./ui";
@@ -12,6 +12,10 @@ export function PhotoPanel(props: StoreProps) {
   const p = editor.points;
   const locked = compare.active || !!editor.chartScene;
   const wheelDiamMm = editor.wheelBsdMm && editor.wheelBsdMm > 0 ? wheelOuterDiameterMm(editor.wheelBsdMm) : null;
+  const wheelCalActive = editor.wheelCalPoints !== null;
+  const wheelDraftFit = wheelCalActive ? fitWheelCircle(editor.wheelCalPoints!) : null;
+  const activeWheelCircle = wheelCalActive ? wheelDraftFit : editor.wheelCircle;
+  const wheelOvalWarn = wheelOvalizationWarning(activeWheelCircle?.ovalizationPct);
   const calText = cal && p.rear && p.front
     ? (editor.scaleSource === "diagonal"
         ? `${editor.diagonalMm} mm (saddle diagonal) = ${p.saddle && p.bb ? fmt(len(sub(p.saddle, p.bb))) : "—"} px`
@@ -110,17 +114,40 @@ export function PhotoPanel(props: StoreProps) {
                 : `Outer rim diameter = BSD + (${WHEEL_G_HEIGHT_MM}mm G height × 2)`}
             </div>
             <div id="wheelCalRow">
-              <Button id="btnCalibrateWheel" variant={editor.wheelCalStep ? "ghost" : undefined}
-                disabled={locked || !store.runtime.img}
-                onClick={() => editor.wheelCalStep ? commands.cancelWheelCalibration() : commands.startWheelCalibration()}>
-                {editor.wheelCalStep ? "Cancel calibration" : "Calibrate"}
-              </Button>
+              {!wheelCalActive ? (
+                <Button id="btnCalibrateWheel"
+                  disabled={locked || !store.runtime.img}
+                  onClick={commands.startWheelCalibration}>
+                  Calibrate
+                </Button>
+              ) : (
+                <>
+                  <Button id="btnFinishWheelCal"
+                    disabled={locked || !wheelDraftFit}
+                    onClick={commands.finishWheelCalibration}>
+                    Done
+                  </Button>
+                  <Button id="btnUndoWheelCal" variant="ghost"
+                    disabled={locked || !editor.wheelCalPoints?.length}
+                    onClick={commands.undoWheelCalPoint}>
+                    Undo
+                  </Button>
+                  <Button id="btnCalibrateWheel" variant="ghost"
+                    disabled={locked}
+                    onClick={commands.cancelWheelCalibration}>
+                    Cancel
+                  </Button>
+                </>
+              )}
             </div>
-            {editor.wheelCalStep && (
+            {wheelCalActive && (
               <div id="wheelCalHint" className="cal-hint">
-                {editor.wheelCalStep === "center"
-                  ? "Click an axle position on the photo."
-                  : "Scale the circle to match the outer rim diameter, then click (Esc to cancel)."}
+                {`Click 3+ points along the outer rim (4+ recommended for fisheye check). ${editor.wheelCalPoints!.length} placed.`}
+              </div>
+            )}
+            {wheelOvalWarn && (
+              <div id="wheelOvalWarn" className={wheelOvalWarn.level === "high" ? "cal-oval-high" : "cal-oval-mod"}>
+                {wheelOvalWarn.message}
               </div>
             )}
           </div>

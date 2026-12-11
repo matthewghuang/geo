@@ -1,7 +1,7 @@
 import type { AppSnapshot, AppStore } from "./store";
 import { emptyPoints, compareSettings } from "./store";
-import { POINT_KEYS, type BikeScene, type PhotoRecord, type Point, type PointKey, type Points, type ScaleSource, type WheelCircle, type WheelPreset } from "../domain/types";
-import { WHEEL_PRESETS } from "../domain/measurements";
+import { POINT_KEYS, type BikeScene, type PhotoRecord, type Point, type PointKey, type Points, type ScaleSource, type WheelPreset } from "../domain/types";
+import { fitWheelCircle, WHEEL_PRESETS } from "../domain/measurements";
 import type { PointHistoryEntry } from "./runtime";
 import { importScene, stripExt } from "../domain/scenes";
 import { decodeBundle, type Bundle } from "../persistence/bundle";
@@ -200,10 +200,9 @@ export function createEditorCommands(store: AppStore) {
     },
     setScaleSource(source: ScaleSource) {
       if (!editable()) return;
-      if (source !== "wheel") store.runtime.wheelCalDraft = null;
       store.update((s) => {
         s.editor.scaleSource = source;
-        if (source !== "wheel") s.editor.wheelCalStep = null;
+        if (source !== "wheel") s.editor.wheelCalPoints = null;
         s.warning = "";
       }, true);
     },
@@ -231,29 +230,39 @@ export function createEditorCommands(store: AppStore) {
     },
     startWheelCalibration() {
       if (!editable() || !store.runtime.img) return;
-      store.runtime.wheelCalDraft = null;
       store.update((s) => {
         s.editor.scaleSource = "wheel";
-        s.editor.wheelCalStep = "center";
+        s.editor.wheelCalPoints = [];
         resetPointMenu(s);
         s.warning = "";
       });
     },
     cancelWheelCalibration() {
-      store.runtime.wheelCalDraft = null;
-      store.update((s) => { s.editor.wheelCalStep = null; });
+      store.update((s) => { s.editor.wheelCalPoints = null; });
     },
-    setWheelCalCenter(center: Point) {
+    addWheelCalPoint(point: Point) {
       if (!editable()) return;
-      store.runtime.wheelCalDraft = { center: { x: center.x, y: center.y }, radiusPx: 0 };
-      store.update((s) => { s.editor.wheelCalStep = "radius"; });
-    },
-    commitWheelCircle(circle: WheelCircle) {
-      if (!editable() || !(circle.radiusPx > 0)) return;
-      store.runtime.wheelCalDraft = null;
       store.update((s) => {
-        s.editor.wheelCircle = { center: { x: circle.center.x, y: circle.center.y }, radiusPx: circle.radiusPx };
-        s.editor.wheelCalStep = null;
+        if (s.editor.wheelCalPoints === null) return;
+        s.editor.wheelCalPoints = [...s.editor.wheelCalPoints, { x: point.x, y: point.y }];
+      });
+    },
+    undoWheelCalPoint() {
+      if (!editable()) return;
+      store.update((s) => {
+        if (!s.editor.wheelCalPoints?.length) return;
+        s.editor.wheelCalPoints = s.editor.wheelCalPoints.slice(0, -1);
+      });
+    },
+    finishWheelCalibration() {
+      if (!editable()) return;
+      const pts = store.getSnapshot().editor.wheelCalPoints;
+      if (!pts) return;
+      const fitted = fitWheelCircle(pts);
+      if (!fitted) return;
+      store.update((s) => {
+        s.editor.wheelCircle = fitted;
+        s.editor.wheelCalPoints = null;
         s.warning = "";
       }, true);
     },

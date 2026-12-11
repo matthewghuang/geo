@@ -5,7 +5,6 @@ export interface OverlayPhoto { blob: Blob; cnv: HTMLCanvasElement; iw: number; 
 export interface AppRuntime {
   img: SceneBitmap | null; originalImg: SceneBitmap | null; originalBlob: Blob | null;
   restoringPhoto: boolean; levelSnap: { img: SceneBitmap; points: Points; rotationDeg: number; wheelCircle: WheelCircle | null } | null;
-  wheelCalDraft: WheelCircle | null;
   view: { zoom: number; x: number; y: number }; pendingFit: boolean;
   canvas: HTMLCanvasElement | null; wrapper: HTMLElement | null; pointer: { x: number; y: number; inside: boolean };
   drag: { mode: "pan" | "marker"; key?: PointKey; x: number; y: number; startX: number; startY: number } | null;
@@ -17,7 +16,6 @@ export interface AppRuntime {
 export function createRuntime(): AppRuntime {
   return {
     img: null, originalImg: null, originalBlob: null, restoringPhoto: false, levelSnap: null,
-    wheelCalDraft: null,
     view: { zoom: 1, x: 0, y: 0 }, pendingFit: false, canvas: null, wrapper: null, pointer: { x: 0, y: 0, inside: false },
     drag: null, spaceDown: false, pointDrag: null, redraw: () => {}, generation: 0, started: false, disposed: false,
     overlays: new Map(), overlayBusy: false, logicalWidth: 800, logicalHeight: 600, dpr: 1, photoSeq: 0,

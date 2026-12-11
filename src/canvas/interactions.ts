@@ -28,7 +28,6 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     draft.menu.tool = true; draft.menu.tabId = null; draft.menu.renameId = null;
     draft.menu.x = point.x; draft.menu.y = point.y; draft.menu.point = image;
   });
-  let wheelDragStart: { pointerId: number; start: Point } | null = null;
   let candidate: {
     pointerId: number; start: Point; image: Point; hit: PointKey | null;
     viewX: number; viewY: number; spacePan: boolean;
@@ -42,17 +41,8 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
       commands.closeMenus(); candidate = null; return;
     }
     const locked = snapshot.compare.active || !!snapshot.editor.chartScene;
-    if (!locked && !runtime.spaceDown && snapshot.editor.wheelCalStep) {
-      const imgPt = imagePosition(point);
-      if (snapshot.editor.wheelCalStep === "center") {
-        commands.setWheelCalCenter(imgPt);
-        wheelDragStart = { pointerId: event.pointerId, start: point };
-        try { canvas.setPointerCapture(event.pointerId); } catch { /* Capture can be unavailable. */ }
-      } else if (snapshot.editor.wheelCalStep === "radius" && runtime.wheelCalDraft) {
-        const radiusPx = Math.hypot(imgPt.x - runtime.wheelCalDraft.center.x, imgPt.y - runtime.wheelCalDraft.center.y);
-        if (radiusPx >= 2) commands.commitWheelCircle({ center: runtime.wheelCalDraft.center, radiusPx });
-      }
-      store.redraw();
+    if (!locked && !runtime.spaceDown && snapshot.editor.wheelCalPoints !== null) {
+      commands.addWheelCalPoint(imagePosition(point));
       return;
     }
     let hit: PointKey | null = null;
@@ -76,13 +66,6 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
   on(canvas, "pointermove", (event) => {
     const point = position(event);
     runtime.pointer = { ...point, inside: true };
-    const snapshot = store.getSnapshot();
-    if (snapshot.editor.wheelCalStep === "radius" && runtime.wheelCalDraft && !runtime.spaceDown) {
-      const imgPt = imagePosition(point);
-      runtime.wheelCalDraft.radiusPx = Math.hypot(imgPt.x - runtime.wheelCalDraft.center.x, imgPt.y - runtime.wheelCalDraft.center.y);
-      store.redraw();
-      return;
-    }
     const pending = candidate;
     if (pending && pending.pointerId === event.pointerId) {
       if (!runtime.drag && Math.hypot(point.x - pending.start.x, point.y - pending.start.y) >= 4) {
@@ -103,18 +86,6 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
     store.redraw();
   });
   const finish = (event: PointerEvent, cancelled: boolean) => {
-    if (wheelDragStart && wheelDragStart.pointerId === event.pointerId) {
-      const start = wheelDragStart.start;
-      wheelDragStart = null;
-      if (!cancelled && runtime.wheelCalDraft) {
-        const point = position(event);
-        if (Math.hypot(point.x - start.x, point.y - start.y) >= 6 && runtime.wheelCalDraft.radiusPx >= 2) {
-          commands.commitWheelCircle({ center: runtime.wheelCalDraft.center, radiusPx: runtime.wheelCalDraft.radiusPx });
-        }
-      }
-      store.redraw();
-      return;
-    }
     const pending = candidate;
     if (!pending || pending.pointerId !== event.pointerId) return;
     candidate = null;
@@ -152,7 +123,10 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
       if (focusIn("input, textarea, select")) return;
       const snapshot = store.getSnapshot();
       if (snapshot.compare.active || snapshot.editor.chartScene || snapshot.chartForm.open || !runtime.img) return;
-      event.preventDefault(); commands.undoPoint(); return;
+      event.preventDefault();
+      if (snapshot.editor.wheelCalPoints !== null) commands.undoWheelCalPoint();
+      else commands.undoPoint();
+      return;
     }
     if (event.code === "Space" || event.key === " ") {
       if (focusIn(CONTROL)) return;
@@ -161,13 +135,25 @@ export function attachInteractions(store: AppStore, canvas: HTMLCanvasElement): 
       store.redraw(); return;
     }
     if (event.key === "Escape") {
-      if (store.getSnapshot().editor.wheelCalStep) {
+      if (store.getSnapshot().editor.wheelCalPoints !== null) {
         commands.cancelWheelCalibration();
         return;
       }
       if (store.getSnapshot().menu.tabId)
         store.update((draft) => { draft.menu.tabId = null; draft.menu.renameId = null; draft.menu.renameValue = ""; });
       else commands.closeMenus();
+      return;
+    }
+    if (event.key === "Enter" && store.getSnapshot().editor.wheelCalPoints !== null) {
+      if (focusIn("input, textarea, select")) return;
+      event.preventDefault();
+      commands.finishWheelCalibration();
+      return;
+    }
+    if (event.key === "Backspace" && store.getSnapshot().editor.wheelCalPoints !== null) {
+      if (focusIn("input, textarea, select")) return;
+      event.preventDefault();
+      commands.undoWheelCalPoint();
       return;
     }
     const snapshot = store.getSnapshot();
