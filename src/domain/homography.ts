@@ -27,6 +27,7 @@ function cacheKey(
   for (const p of rearPts) parts.push(p.x, p.y);
   parts.push(frontPts.length);
   for (const p of frontPts) parts.push(p.x, p.y);
+  for (const { point, depth } of options?.axles ?? []) parts.push(point.x, point.y, depth);
   return parts.join(",");
 }
 
@@ -45,6 +46,7 @@ function cloneHomography(h: HomographyCalibration | null): HomographyCalibration
 export interface HomographyOptions {
   imageSize?: { width: number; height: number } | null;
   focalLength35mm?: number | null;
+  axles?: readonly [rear: { point: Point; depth: number }, front: { point: Point; depth: number }];
 }
 
 export function rimAngularSpreadDeg(points: Point[], center: Point): number {
@@ -62,7 +64,7 @@ export function rimAngularSpreadDeg(points: Point[], center: Point): number {
   return Math.max(0, (2 * Math.PI - maxGap) * DEG);
 }
 
-function buildH(p: number[]): number[] {
+function buildCamera(p: number[]) {
   // p = [u0, v0, s, W, alpha, psi, phi, logK]
   const [u0, v0, s, , alpha, psi, phi, logK] = p;
   const kappa = Math.exp(logK);
@@ -77,11 +79,17 @@ function buildH(p: number[]): number[] {
   const r22 = ca * cp;
   const r32 = sp;
   const sk = s * kappa;
-  return [
+  const H = [
     s * r11, s * r12, u0,
     s * r21, s * r22, v0,
     sk * r31, sk * r32, 1,
   ];
+  const h3: [number, number, number] = [
+    s * (ca * sy + sa * sp * cy),
+    s * (sa * sy - ca * sp * cy),
+    sk * cp * cy,
+  ];
+  return { H, h3 };
 }
 
 export function fitDualWheelHomography(
@@ -119,7 +127,7 @@ export function fitDualWheelHomography(
   const dyAxle = frontCenter.y - rearCenter.y;
   const axlePx = Math.hypot(dxAxle, dyAxle);
   if (!(axlePx > 1)) return null;
-  // Derive basis strictly from calibrated rim centers so dragging axle markers never perturbs the fit.
+  // Use the rim centers for the image basis; the axle clicks constrain the fit.
   const forward: Point = { x: dxAxle / axlePx, y: dyAxle / axlePx };
   const rawUp: Point = { x: forward.y, y: -forward.x };
   const up: Point = rawUp.y > 0 ? { x: -rawUp.x, y: -rawUp.y } : rawUp;
@@ -138,12 +146,14 @@ export function fitDualWheelHomography(
   const rUV = rearPts.map(toUV);
   const fUV = frontPts.map(toUV);
   const [ru0, rv0] = toUV(rearCenter);
+  const axleUV = options?.axles?.map(({ point, depth }) => ({ uv: toUV(point), depth })) ?? [];
 
   const sRear = (rearRadiusPx * 2) / diamMm;
   const sFront = (frontRadiusPx * 2) / diamMm;
   const s0 = (sRear + sFront) / 2;
   const W0 = axlePx / s0;
   const avgR = (rearRadiusPx + frontRadiusPx) / 2;
+  const axleTolerance = Math.max(2, avgR * 0.025);
   const refDiag = imgSize
     ? Math.hypot(imgSize.width, imgSize.height)
     : Math.max(axlePx * 2.2, Math.max(rearRadiusPx, frontRadiusPx) * 6);
@@ -171,10 +181,10 @@ export function fitDualWheelHomography(
       Math.abs(psi) < 1.1 &&
       Math.abs(phi) < 1.1
     )) return null;
-    const H = buildH(p);
+    const { H, h3 } = buildCamera(p);
     const invH = invert3x3(H);
     if (!invH) return null;
-    const res = new Array<number>(nRim * 2 + 3);
+    const res = new Array<number>((nRim + axleUV.length) * 2 + 3);
     let idx = 0;
     const addWheel = (pts: [number, number][], cxW: number): boolean => {
       for (let i = 0; i < pts.length; i++) {
@@ -195,6 +205,17 @@ export function fitDualWheelHomography(
       return true;
     };
     if (!addWheel(rUV, 0) || !addWheel(fUV, W)) return null;
+    for (const [i, { uv: [u, v], depth }] of axleUV.entries()) {
+      const x = i === 0 ? 0 : W;
+      const w = H[6] * x + H[8] - h3[2] * depth;
+      if (!(w > 1e-6)) return null;
+      const du = u - (H[0] * x + H[2] - h3[0] * depth) / w;
+      const dv = v - (H[3] * x + H[5] - h3[1] * depth) / w;
+      // Pseudo-Huber loss limits the effect of a missed axle click on the rim fit.
+      const weight = Math.sqrt(2 / (1 + Math.hypot(1, du / axleTolerance, dv / axleTolerance)));
+      res[idx++] = weight * du;
+      res[idx++] = weight * dv;
+    }
     // Regularization for 0-tilt conditioning and focal length prior
     res[idx++] = psi * wAng;
     res[idx++] = phi * wAng;
@@ -260,22 +281,14 @@ export function fitDualWheelHomography(
     if (lambda > 1e8) break;
   }
 
-  const H = buildH(params);
+  const { H, h3 } = buildCamera(params);
   const invH = invert3x3(H);
   if (!invH) return storeCache(null);
   let rimSq = 0;
   for (let i = 0; i < nRim * 2; i++) rimSq += r[i] * r[i];
   const rmsPx = Math.sqrt(rimSq / nRim);
   if (!Number.isFinite(rmsPx)) return storeCache(null);
-  const [, , s, W, alpha, psi, phi, logK] = params;
-  const kappa = Math.exp(logK);
-  const ca = Math.cos(alpha), sa = Math.sin(alpha);
-  const cy2 = Math.cos(psi), sy2 = Math.sin(psi);
-  const cp2 = Math.cos(phi), sp2 = Math.sin(phi);
-  const r13 = ca * sy2 + sa * sp2 * cy2;
-  const r23 = sa * sy2 - ca * sp2 * cy2;
-  const r33 = cp2 * cy2;
-  const h3: [number, number, number] = [s * r13, s * r23, s * kappa * r33];
+  const [, , , W, , psi, phi] = params;
   return storeCache({
     H,
     invH,

@@ -4,6 +4,7 @@ import { rawToRectified } from "../domain/rectify";
 import { chartSegments } from "./chart-renderer";
 import type { AppSnapshot, AppStore } from "../app/store";
 import { compareModel } from "../domain/comparison";
+import { centerlineBB } from "../domain/measurements";
 import { publishCompare, publishGhost } from "../app/browser-hooks";
 import { syncComparePhotos } from "./images";
 import { fan, Label, line, paintLabels } from "./draw";
@@ -98,7 +99,8 @@ function paintPhotos(ctx: CanvasRenderingContext2D, model: CompareModel, store: 
     if (index < model.drawn.length && bike.id === model.refId) { reference = bike; continue; }
     if (!bike.tab.photo || !bike.scene || "source" in bike.scene) continue;
     wanted++;
-    const photo = store.runtime.overlays.get(bike.id), bb = bike.scene.points.bb;
+    const photo = store.runtime.overlays.get(bike.id);
+    const bb = bike.cal ? centerlineBB(bike.scene.points.bb, bike.cal) : null;
     if (!photo || !bike.cal || !bb) continue;
     ready++;
     if (photo.rect) {

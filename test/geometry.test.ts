@@ -499,11 +499,10 @@ ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch'
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
   // R = Rx(pitch) * Ry(yaw)
-  const proj = (X: number, Y: number) => {
-    // Rotate (X - 500, Y, 0) around bike midpoint
-    const x1 = (X - 500) * cy;
+  const proj = (X: number, Y: number, Z = 0) => {
+    const x1 = (X - 500) * cy - Z * sy;
     const y1 = Y;
-    const z1 = -(X - 500) * sy;
+    const z1 = -(X - 500) * sy - Z * cy;
     const x2 = x1;
     const y2 = y1 * cp - z1 * sp;
     const z2 = y1 * sp + z1 * cp + z0;
@@ -517,9 +516,9 @@ ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch'
   const rearFit = M.fitWheelCircle(rearRim)!;
   const frontFit = M.fitWheelCircle(frontRim)!;
   const pts = photoPoints();
-  pts.rear = proj(0, 0);
-  pts.front = proj(1000, 0);
-  pts.bb = proj(400, -70);
+  pts.rear = proj(0, 0, 75);
+  pts.front = proj(1000, 0, 55);
+  pts.bb = proj(400, -70, 75);
   pts.saddle = proj(260, 580); // true setback = 140 mm, true height = 650 mm
   const scene: SceneCalibrationInput = {
     points: pts,
@@ -534,7 +533,7 @@ ok('dual-wheel 5+ point calibration fits 2D homography correcting yaw and pitch'
   const calH = M.sceneCalibration(scene)!;
   assert.ok(calH.homography, 'expected 2D homography calibration');
   assert.ok(calH.homography!.rmsPx < 0.2, `expected low RMS, got ${calH.homography!.rmsPx}`);
-  const q = G.project(pts.saddle, pts.bb, calH);
+  const q = M.currentResults(scene, calH)!.q;
   approx(q.height, 650, 1.5);
   approx(q.setback, 140, 1.5);
 });
@@ -609,8 +608,8 @@ ok('worldToImage round-trips with project for homography and 1D parallax', () =>
   // 2D homography round-trip
   const f = 1200, z0 = 2400, yaw = 15 * Math.PI / 180, pitch = 10 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const proj = (X: number, Y: number) => {
-    const x1 = (X - 500) * cy, y1 = Y, z1 = -(X - 500) * sy;
+  const proj = (X: number, Y: number, Z = 0) => {
+    const x1 = (X - 500) * cy - Z * sy, y1 = Y, z1 = -(X - 500) * sy - Z * cy;
     const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
     return { x: 600 + (f * x1) / z2, y: 500 - (f * y2) / z2 };
   };
@@ -619,7 +618,7 @@ ok('worldToImage round-trips with project for homography and 1D parallax', () =>
   const rearFit = M.fitWheelCircle(angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const frontFit = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const cal2d = M.sceneCalibration({
-    points: { ...pts, rear: proj(0, 0), front: proj(1000, 0) },
+    points: { ...pts, rear: proj(0, 0, 75), front: proj(1000, 0, 55) },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
   })!;
   const origin2d = G.worldToImage(0, 0, cal2d)!;
@@ -656,8 +655,8 @@ ok('wheelAxleCheck reports offset between placed axle markers and rim centers', 
   }, calW)!;
   assert.equal(okCheck.warn, false);
 });
-ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (52mm) hub offsets', () => {
-  assert.equal(M.FRONT_AXLE_OFFSET_MM, 52);
+ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (55mm) hub offsets', () => {
+  assert.equal(M.FRONT_AXLE_OFFSET_MM, 55);
   const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   // Project 3D bike point (X, Y, Z_toward_camera)
@@ -674,7 +673,6 @@ ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (52mm) hub of
   const rearFit = M.fitWheelCircle(angs.map((d) => proj3d(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
   const frontFit = M.fitWheelCircle(angs.map((d) => proj3d(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180), 0)))!;
   const pts = photoPoints();
-  // User clicks the visible side of the hubs (75 mm out in rear, 35 mm out in front)
   pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
   pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
   const scene: SceneCalibrationInput = {
@@ -687,7 +685,7 @@ ok('wheelAxleCheck accounts for out-of-plane rear (75mm) and front (52mm) hub of
   assert.ok(check.front!.mm! < 3, `expected front hub offset < 3 mm, got ${check.front!.mm}`);
   assert.equal(check.warn, false);
 });
-ok('2D homography uses the clicked BB datum and still corrects the axle offsets', () => {
+ok('2D homography measures frame geometry from the centerline BB and reports both saddle heights', () => {
   const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const proj3d = (X: number, Y: number, Z = 0) => {
@@ -705,7 +703,7 @@ ok('2D homography uses the clicked BB datum and still corrects the axle offsets'
   const pts = photoPoints();
   pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
   pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
-  pts.bb = proj3d(400, -70);
+  pts.bb = proj3d(400, -70, 75);
   pts.saddle = proj3d(260, 580, 0); // setback = 140, height = 650
   pts.headtube = proj3d(820, 530, 0); // reach = 420, stack = 600
   const scene: SceneCalibrationInput = {
@@ -716,6 +714,8 @@ ok('2D homography uses the clicked BB datum and still corrects the axle offsets'
   const res = M.currentResults(scene)!;
   approx(res.q.setback, 140, 1.5);
   approx(res.q.height, 650, 1.5);
+  approx(res.d, Math.hypot(140, 650), 1.5);
+  approx(res.spindleDistanceMm!, Math.hypot(140, 650, 75), 1.5);
   approx(res.e, Math.atan2(650, 140) * 180 / Math.PI, 0.2);
   const ht = M.stackReachResults(scene, 'headtube')!;
   approx(ht.reach, 420, 1.5);
@@ -745,7 +745,7 @@ ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and
   const pts = photoPoints();
   pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
   pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
-  pts.bb = proj3d(400, -70);
+  pts.bb = proj3d(400, -70, 75);
   pts.saddle = proj3d(260, 580, 0);
   pts.tip = proj3d(380, 590, 0);
   const scene: SceneCalibrationInput = {
@@ -754,7 +754,7 @@ ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },
   };
   const res = M.currentResults(scene)!;
-  const hit = G.pointAtAngle(pts.bb, res.cal, res.e, res.d);
+  const hit = G.pointAtAngle(M.centerlineBB(pts.bb, res.cal)!, res.cal, res.e, res.d);
   approx(hit.x, pts.saddle.x, 0.2);
   approx(hit.y, pts.saddle.y, 0.2);
   const ghost = M.ghostData(scene, res.e)!;
@@ -782,7 +782,7 @@ ok('pointAtAngle and ghostData align with saddle and tip under 2D homography and
   approx(ghost1d.d80, 0, 0.2);
   approx(ghost1d.dTip, 0, 0.2);
 });
-ok('suggested axle position stays invariant when dragging axle markers and stable under rim click noise', () => {
+ok('visible axle clicks constrain the centerline fit despite rim click noise', () => {
   const imgW = 4000, imgH = 3000, f = (26 / Math.hypot(36, 24)) * Math.hypot(imgW, imgH), z0 = 2600;
   const proj3d = (X: number, Y: number, Z = 0) => {
     const z = z0 - Z;
@@ -809,18 +809,16 @@ ok('suggested axle position stays invariant when dragging axle markers and stabl
   assert.ok(Math.hypot(baseEstR.x - trueR75.x, baseEstR.y - trueR75.y) < 10, `rear axle drift too large: ${Math.hypot(baseEstR.x - trueR75.x, baseEstR.y - trueR75.y)}`);
   assert.ok(Math.hypot(baseEstF.x - trueF52.x, baseEstF.y - trueF52.y) < 10, `front axle drift too large: ${Math.hypot(baseEstF.x - trueF52.x, baseEstF.y - trueF52.y)}`);
 
-  // Moving rear/front axle markers must not move suggested axle positions at all
+  // A small click adjustment must change the centerline solution, not just the visible marker.
   const movedCal = M.sceneCalibration({
-    points: { ...basePts, rear: { x: trueR75.x + 80, y: trueR75.y + 80 }, front: { x: trueF52.x - 40, y: trueF52.y + 50 } },
+    points: { ...basePts, rear: { x: trueR75.x + 4, y: trueR75.y + 3 } },
     imageSize: { width: imgW, height: imgH },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
   })!;
-  const movedEstR = M.estimatedAxlePoint('rear', rearWc, movedCal);
-  const movedEstF = M.estimatedAxlePoint('front', frontWc, movedCal);
-  approx(movedEstR.x, baseEstR.x, 1e-9);
-  approx(movedEstR.y, baseEstR.y, 1e-9);
-  approx(movedEstF.x, baseEstF.x, 1e-9);
-  approx(movedEstF.y, baseEstF.y, 1e-9);
+  const baseCenter = G.worldToImage(0, 0, baseCal)!;
+  const movedCenter = G.worldToImage(0, 0, movedCal)!;
+  assert.ok(G.len(G.sub(baseCenter, movedCenter)) > 0.1, 'axle clicks did not affect the centerline fit');
+  assert.ok(G.len(G.sub(movedCenter, proj3d(0, 0))) < 10, 'fit drifted from the rear wheel center');
 
   // 5-point noisy partial-arc circle fit must not jump via unconstrained 5-pt ellipse interpolation
   const arcAngles = [170, 135, 95, 50, 10];
@@ -888,7 +886,7 @@ ok('2D homography is crop-invariant and does not drop axles when bike is in lowe
     const pts = photoPoints();
     pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM, cropDy);
     pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM, cropDy);
-    pts.bb = proj3d(400, -70, 0, cropDy);
+    pts.bb = proj3d(400, -70, 75, cropDy);
     pts.saddle = proj3d(260, 580, 0, cropDy);
     return {
       points: pts, imageSize: { width: imgW, height: imgH },
@@ -932,7 +930,7 @@ ok('2D rectification un-ovalizes both wheels, auto-levels axles, and round-trips
   const frontPts = angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180)));
   const rearWc = M.fitWheelCircle(rearPts)!, frontWc = M.fitWheelCircle(frontPts)!;
   const pts = photoPoints();
-  pts.rear = proj(0, 0); pts.front = proj(1000, 0); pts.bb = proj(400, -70); pts.saddle = proj(260, 580);
+  pts.rear = proj(0, 0, 75); pts.front = proj(1000, 0, 55); pts.bb = proj(400, -70, 75); pts.saddle = proj(260, 580);
   const cal2d = M.sceneCalibration({
     points: pts, imageSize: { width: imgW, height: imgH },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
@@ -942,8 +940,8 @@ ok('2D rectification un-ovalizes both wheels, auto-levels axles, and round-trips
   assert.ok(rect && rect.width > 100 && rect.height > 100);
   assert.strictEqual(rect.dir, 1);
   // Axles are auto-leveled horizontally
-  const rRear = rawToRectified(pts.rear, rect)!;
-  const rFront = rawToRectified(pts.front, rect)!;
+  const rRear = rawToRectified(proj(0, 0), rect)!;
+  const rFront = rawToRectified(proj(1000, 0), rect)!;
   approx(rRear.y, rFront.y, 1.0);
   assert.ok(rFront.x > rRear.x, 'right-facing bike stays right-facing');
   // Both wheels become exact circles of identical radius R * rect.scale
@@ -973,8 +971,8 @@ ok('2D rectification preserves left-facing bike orientation without mirroring', 
   const imgW = 1600, imgH = 1000, f = 1400, z0 = 2600;
   const yaw = -15 * Math.PI / 180, pitch = 10 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const projLeft = (X: number, Y: number): Point => {
-    const x1 = -(X - 500) * cy, y1 = Y, z1 = (X - 500) * sy;
+  const projLeft = (X: number, Y: number, Z = 0): Point => {
+    const x1 = -(X - 500) * cy - Z * sy, y1 = Y, z1 = (X - 500) * sy - Z * cy;
     const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
     return { x: imgW / 2 + (f * x1) / z2, y: imgH / 2 - (f * y2) / z2 };
   };
@@ -983,15 +981,15 @@ ok('2D rectification preserves left-facing bike orientation without mirroring', 
   const rearWc = M.fitWheelCircle(angs.map((d) => projLeft(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const frontWc = M.fitWheelCircle(angs.map((d) => projLeft(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const pts = photoPoints();
-  pts.rear = projLeft(0, 0); pts.front = projLeft(1000, 0);
+  pts.rear = projLeft(0, 0, 75); pts.front = projLeft(1000, 0, 55);
   const cal2d = M.sceneCalibration({
     points: pts, imageSize: { width: imgW, height: imgH },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
   })!;
   const rect = buildRectifyTransform(cal2d, { width: imgW, height: imgH })!;
   assert.strictEqual(rect.dir, -1);
-  const rRear = rawToRectified(pts.rear, rect)!;
-  const rFront = rawToRectified(pts.front, rect)!;
+  const rRear = rawToRectified(projLeft(0, 0), rect)!;
+  const rFront = rawToRectified(projLeft(1000, 0), rect)!;
   assert.ok(rFront.x < rRear.x, 'left-facing bike stays left-facing');
   approx(rRear.y, rFront.y, 1.0);
 });
@@ -1000,8 +998,8 @@ ok('warpRGBA un-ovalizes painted perspective rim pixels into round equal-sized c
   const sw = 400, sh = 260, f = 360, z0 = 2600;
   const yaw = 18 * Math.PI / 180, pitch = 14 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const proj = (X: number, Y: number): Point => {
-    const x1 = (X - 500) * cy, y1 = Y, z1 = -(X - 500) * sy;
+  const proj = (X: number, Y: number, Z = 0): Point => {
+    const x1 = (X - 500) * cy - Z * sy, y1 = Y, z1 = -(X - 500) * sy - Z * cy;
     const y2 = y1 * cp - z1 * sp, z2 = y1 * sp + z1 * cp + z0;
     return { x: sw / 2 + (f * x1) / z2, y: sh / 2 - (f * y2) / z2 };
   };
@@ -1009,7 +1007,7 @@ ok('warpRGBA un-ovalizes painted perspective rim pixels into round equal-sized c
   const angs = [0, 60, 120, 180, 240, 300];
   const rearWc = M.fitWheelCircle(angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const frontWc = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
-  const pts = photoPoints(); pts.rear = proj(0, 0); pts.front = proj(1000, 0);
+  const pts = photoPoints(); pts.rear = proj(0, 0, 75); pts.front = proj(1000, 0, 55);
   const cal2d = M.sceneCalibration({
     points: pts, imageSize: { width: sw, height: sh },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearWc, frontWheelCircle: frontWc },
@@ -1092,7 +1090,7 @@ ok('wheel calibration cross-checks saddle diagonal when provided and ignores leg
   if (legacyDiag.ok) assert.equal(legacyDiag.scene.calibration.source, 'diagonal');
 });
 
-ok('Compare eSTA and saddle setback use the clicked BB datum under 2D homography', () => {
+ok('Compare eSTA and saddle setback use the centerline BB under 2D homography', () => {
   const f = 1200, z0 = 2400, yaw = 18 * Math.PI / 180, pitch = 12 * Math.PI / 180;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const proj3d = (X: number, Y: number, Z = 0) => {
@@ -1107,7 +1105,7 @@ ok('Compare eSTA and saddle setback use the clicked BB datum under 2D homography
   const pts = photoPoints();
   pts.rear = proj3d(0, 0, M.REAR_AXLE_OFFSET_MM);
   pts.front = proj3d(1000, 0, M.FRONT_AXLE_OFFSET_MM);
-  pts.bb = proj3d(400, -70);
+  pts.bb = proj3d(400, -70, 75);
   pts.saddle = proj3d(260, 580, 0);
   const scene = buildScene({
     points: pts, imageSize: { width: 1200, height: 1000 },
@@ -1115,6 +1113,7 @@ ok('Compare eSTA and saddle setback use the clicked BB datum under 2D homography
     photoName: 'tilted', rotationDeg: 0,
   });
   const res = M.currentResults(scene)!;
+  approx(scene.results.spindleHeightMm!, Math.hypot(140, 650, 75), 1.5);
   const model = compareModel(
     [{ id: 'b1', name: 'Tilted', createdAt: 0, updatedAt: 0, scene, photo: null }],
     { included: null, reference: null, overlay: false, opacity: 0.5, alignMode: 'axle' },
@@ -1128,8 +1127,8 @@ ok('Compare eSTA and saddle setback use the clicked BB datum under 2D homography
 ok('unprojectPoint returns null past the homography vanishing line and project avoids sign-flipped finite results', () => {
   const f = 800, z0 = 2000, pitch = 25 * Math.PI / 180;
   const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const proj = (X: number, Y: number) => {
-    const y2 = Y * cp, z2 = Y * sp + z0;
+  const proj = (X: number, Y: number, Z = 0) => {
+    const y2 = Y * cp + Z * sp, z2 = Y * sp - Z * cp + z0;
     return { x: 600 + (f * (X - 500)) / z2, y: 500 - (f * y2) / z2 };
   };
   const R = M.wheelOuterDiameterMm(622) / 2;
@@ -1137,7 +1136,7 @@ ok('unprojectPoint returns null past the homography vanishing line and project a
   const rearFit = M.fitWheelCircle(angs.map((d) => proj(R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const frontFit = M.fitWheelCircle(angs.map((d) => proj(1000 + R * Math.cos(d * Math.PI / 180), R * Math.sin(d * Math.PI / 180))))!;
   const pts = photoPoints();
-  pts.rear = proj(0, 0); pts.front = proj(1000, 0); pts.bb = proj(400, -70);
+  pts.rear = proj(0, 0, 75); pts.front = proj(1000, 0, 55); pts.bb = proj(400, -70, 75);
   const input: SceneCalibrationInput = {
     points: pts, imageSize: { width: 1200, height: 1000 },
     calibration: { source: 'wheel', diagonalMm: null, wheelBsdMm: 622, wheelCircle: rearFit, frontWheelCircle: frontFit },

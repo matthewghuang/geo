@@ -1,5 +1,5 @@
 import * as Geom from "./geometry";
-import { photoGeometryResults, pointZOffsetMm, sceneCalibration } from "./measurements";
+import { centerlineAxle, centerlineBB, photoGeometryResults, sceneCalibration } from "./measurements";
 import { POINT_KEYS } from "./types";
 import type {
   BikeScene, Calibration, CompareBike, CompareModel, CompareSettings, CompareValues, PersistedTabRecord, Points,
@@ -17,9 +17,11 @@ const NULL_VALUES: CompareValues = {
 
 const localPoints = (points: Points, bb: NonNullable<Points["bb"]>, cal: Calibration): Points =>
   Object.fromEntries(KEYS.map(key => {
-    const p = points[key];
+    const p = key === "bb" ? bb
+      : key === "rear" || key === "front" ? centerlineAxle(key, points[key], cal)
+      : points[key];
     if (!p) return [key, null];
-    const q = Geom.project(p, bb, cal, pointZOffsetMm(key));
+    const q = Geom.project(p, bb, cal);
     return [key, Number.isFinite(q.setback) && Number.isFinite(q.height)
       ? { x: -q.setback, y: q.height } : null];
   })) as Points;
@@ -59,7 +61,7 @@ export function cmpMaterialize(tabs: readonly PersistedTabRecord[], settings: Co
 }
 
 export function cmpValues(scene: BikeScene, cal: Calibration): CompareValues {
-  const bb = scene.points.bb;
+  const bb = centerlineBB(scene.points.bb, cal);
   return bb ? valuesFrom(scene, localPoints(scene.points, bb, cal), cal) : { ...NULL_VALUES };
 }
 
@@ -73,13 +75,14 @@ export function compareModel(tabs: readonly PersistedTabRecord[], settings: Comp
     };
     let cal: Calibration | null = null;
     try { if (s && s.points) cal = sceneCalibration(s); } catch { cal = null; }
-    if (!cal || !s || !s.points || !s.points.bb) {
+    const bb = cal && s ? centerlineBB(s.points.bb, cal) : null;
+    if (!cal || !s || !bb) {
       // no usable calibration: never drawn, flagged in the legend
       excluded.push({ id: t.id, name: t.name, reason: "not calibrated" });
       bikes.push(rec);
       return;
     }
-    const bb = s.points.bb, lp = localPoints(s.points, bb, cal);
+    const lp = localPoints(s.points, bb, cal);
     rec.cal = cal; rec.scene = s; rec.lp = lp; rec.included = isIncluded(t.id, settings);
     rec.pxPerMm = cal.pxPerMm; rec.mmPerPx = cal.mmPerPx; rec.rollDeg = cal.rollDeg;
     rec.values = valuesFrom(s, lp, cal);

@@ -95,7 +95,7 @@ async function launchBrowser() {
         },
         points: {
           rear: proj(0, 0, 75),
-          front: proj(1000, 0, 52),
+          front: proj(1000, 0, 55),
           bb: proj(400, -70, 75),
           saddle,
           tip: null, headtube: ht, bar: null,
@@ -119,6 +119,10 @@ async function launchBrowser() {
     await page.waitForFunction(() => window.__estaPhotoSeq >= 1);
     await page.locator('#importInput').setInputFiles(jsonPath);
     await page.locator('#btnParallaxFlatten').waitFor({ state: 'visible' });
+    const centerHeight = Number(await page.locator('#outH').innerText());
+    const spindleHeight = Number(await page.locator('#outSpindleHeight').innerText());
+    assert.ok(Math.abs(centerHeight - Math.hypot(140, 650)) < 1.5, `centerline saddle height: ${centerHeight}`);
+    assert.ok(Math.abs(spindleHeight - Math.hypot(140, 650, 75)) < 1.5, `spindle saddle height: ${spindleHeight}`);
     assert.equal(await page.locator('#btnScaleWheelbase').count(), 0, 'wheelbase scale toggle removed');
     assert.equal(await page.locator('#wheelbaseInput').count(), 0, 'wheelbase input removed');
 

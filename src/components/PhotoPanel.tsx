@@ -213,9 +213,10 @@ export function PhotoPanel(props: StoreProps) {
       <div id="calOut">{calText}</div>
       <div className="caption">
         Click the center of each axle where you see it on the camera-facing side of the frame, not on the bike centerline.
-        With 2D perspective correction, a solid line connects the estimated visible axle to the suggested centerline position.
+        With 2D perspective correction, the rim and axle clicks solve the centerline axle positions.
+        Solid lines show the depth from the camera-facing ends to the centerline.
         A dashed line with Δ shows any measured gap from your click to the estimated visible axle.
-        Click the exterior crank spindle as shown in the photo.
+        Click the center of the visible crank spindle. Geometry uses the projected centerline BB when 2D perspective correction is active.
       </div>
       <div id="levelRow">
         <Button id="btnLevel" variant="ghost"
@@ -228,15 +229,20 @@ export function PhotoPanel(props: StoreProps) {
       <div id="calCaption">
         {editor.flattenImage && cal?.homography
           ? "Perspective flattened — image is rectified and auto-leveled to the bike centerplane."
-          : cal?.homography || cal?.parallax
-            ? "Perspective correction active — eSTA and frame geometry are rectified to the bike centerplane."
-            : "eSTA is scale-independent — calibration only sets the mm readouts (diagonal, setback, height)."}
+          : cal?.homography
+            ? "Perspective correction active — eSTA and frame geometry use the bike centerline."
+            : cal?.parallax
+              ? "Wheel scale correction active — calibrate both rims with 5+ points each to correct axle and spindle depth."
+              : "Calibration sets the mm readouts (diagonal, setback, height)."}
       </div>
       <h3>Saddle vs BB</h3>
       <div>eSTA: <span className="val" id="outE">{result ? fmt(result.e) + "°" : "—"}</span></div>
       <div>Diagonal: <span className="val" id="outD">{fmt(result?.d)}</span> mm</div>
       <div>Setback: <span className="val" id="outS">{fmt(result?.q.setback)}</span> mm</div>
-      <div>Height: <span className="val" id="outH">{fmt(result?.d)}</span> mm</div>
+      <div>{cal?.homography ? "Saddle height from centerline BB" : "Saddle height"}: <span className="val" id="outH">{fmt(result?.d)}</span> mm</div>
+      {result?.spindleDistanceMm != null && (
+        <div>Saddle height from crank spindle: <span className="val" id="outSpindleHeight">{fmt(result.spindleDistanceMm)}</span> mm</div>
+      )}
       <div id="tipRow">
         Tip setback: <span className="val" id="outTipS">{tip ? fmt(Math.abs(tip.setback)) : "—"}</span>{" "}
         <span id="outTipSUnit">{tip && tip.setback < 0 ? "mm ahead" : "mm"}</span>

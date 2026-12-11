@@ -85,6 +85,7 @@ export function buildScene(input: PhotoSceneInput, chart?: ChartSceneV7 | null, 
     results: {
       eSTA: res ? r1(res.e) : null, diagonalMm: res ? r1(res.d) : null,
       setbackMm: res ? r1(res.q.setback) : null, heightMm: res ? r1(res.d) : null,
+      ...(res?.spindleDistanceMm != null ? { spindleHeightMm: Math.round(res.spindleDistanceMm * 10) / 10 } : {}),
       rollDeg: res ? r1(res.roll) : null,
       tipSetbackMm: tq ? r1(tq.setback) : null, tipHeightMm: tq ? r1(tq.dist) : null,
       headtubeStackMm: ht ? r1(ht.stack) : null, headtubeReachMm: ht ? r1(ht.reach) : null,

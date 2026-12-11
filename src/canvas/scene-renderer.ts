@@ -2,7 +2,7 @@ import type { PointKey, Calibration, Point, WheelCircle } from "../domain/types"
 import { POINT_KEYS } from "../domain/types";
 import type { AppStore, AppSnapshot } from "../app/store";
 import * as Geom from "../domain/geometry";
-import { estimatedAxlePoint, fitWheelCircle, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM, wheelOuterDiameterMm } from "../domain/measurements";
+import { centerlineAxle, centerlineBB, estimatedAxlePoint, fitWheelCircle, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM, wheelOuterDiameterMm } from "../domain/measurements";
 import { publishGhost } from "../app/browser-hooks";
 import { rawToRectified, worldToRectified, type RectifyTransform } from "../domain/rectify";
 import { activeRectify, getRectifiedImage } from "./rectify";
@@ -49,19 +49,23 @@ export function drawScene(ctx: CanvasRenderingContext2D, o: DrawOptions, store: 
   }
   publishGhost(store, null);
   if (s.editor.parallaxGrid && cal && (cal.homography || cal.parallax)) drawParallaxGrid(ctx, o, cal, labels, activeRect);
-  if (cal && pts.bb) drawBBVertical(ctx, o, cal, s, labels, activeRect);
-  drawFrameGuides(ctx, o, cal, s, labels, activeRect);
-  if (s.protractor.on && cal && pts.bb) drawProtractor(ctx, o, cal, s, labels, activeRect);
-  if (s.protractor.on && cal && pts.bb && pts.saddle && pts.tip) drawGhostSaddle(ctx, o, cal, s, labels, store, activeRect);
+  const bb = cal ? centerlineBB(pts.bb, cal) : null;
+  if (cal && bb) drawBBVertical(ctx, o, cal, bb, s, labels, activeRect);
+  drawFrameGuides(ctx, o, cal, bb, s, labels, activeRect);
+  if (s.protractor.on && cal && bb) drawProtractor(ctx, o, cal, bb, s, labels, activeRect);
+  if (s.protractor.on && cal && bb && pts.saddle && pts.tip) drawGhostSaddle(ctx, o, cal, s, labels, store, activeRect);
   drawWheelCircle(ctx, o, s, cal, labels, o.zoom, activeRect);
+  if (cal?.homography && bb && pts.bb) {
+    drawCenterline(ctx, o, labels, mapPt(bb, activeRect), mapPt(pts.bb, activeRect), COLORS.bb, "BB centerline", o.zoom);
+  }
   drawMarkers(ctx, o, labels, s, o.zoom, activeRect);
   ctx.restore();
   paintLabels(ctx, labels, o.tx, o.ty, o.zoom, o.L, "rgba(0,0,0,0.75)");
   if (o.legend) drawLegend(ctx, o, s);
   if (o.loupe) drawLoupe(ctx, o, s, store, activeRect, warped);
 }
-function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
-  const bb = s.editor.points.bb!, ppm = cal.pxPerMm;
+function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, bb: Point, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
+  const ppm = cal.pxPerMm;
   const top = Math.max(60, (s.measurements.result?.q.height ?? 0) + 60, (s.measurements.tip?.height ?? 0) + 60);
   let a: Point | null = null, b: Point | null = null;
   if (cal.homography || cal.parallax) {
@@ -76,15 +80,15 @@ function drawBBVertical(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cali
   line(ctx, a, b, { color: BBV_COLOR, width: (1.2 * o.L) / o.zoom, dash: [(6 * o.L) / o.zoom, (5 * o.L) / o.zoom] });
   labels.push({ x: b.x, y: b.y, text: "BB vertical", color: "#cfe1f0", outline: "#274055", size: 10, dx: 6, dy: 10 });
 }
-function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
-  const bb = s.editor.points.bb!, L = o.L, z = o.zoom;
+function drawProtractor(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration, bb: Point, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
+  const L = o.L, z = o.zoom;
   const bbW = rect ? Geom.unprojectPoint(bb, cal) : null;
   if (rect && !bbW) return;
   const bb0D = mapPt(bb, rect);
   const Rmm = s.measurements.result?.d ?? null;
-  const rawAxleSpanMm = s.editor.points.rear && s.editor.points.front
-    ? Geom.distanceMm(s.editor.points.front, s.editor.points.rear, cal, FRONT_AXLE_OFFSET_MM, REAR_AXLE_OFFSET_MM)
-    : 1000;
+  const rawAxleSpanMm = cal.homography?.W ?? (s.editor.points.rear && s.editor.points.front
+    ? Geom.distanceMm(s.editor.points.front, s.editor.points.rear, cal)
+    : 1000);
   const axleSpanMm = Number.isFinite(rawAxleSpanMm) && rawAxleSpanMm > 0 ? rawAxleSpanMm : 1000;
   const rayMm = Math.max(axleSpanMm * 0.55, Rmm != null && Number.isFinite(Rmm) ? Rmm * 1.1 : 0);
   const at = (a: number, r: number) => {
@@ -173,7 +177,7 @@ function drawGhostSaddle(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
   labels.push({ ...g80D, text: "80 mm @ " + fmtTheta(g.theta) + "\u00b0", color: "#ecd9fb", outline: "#452065", dx: 9, dy: 14 });
   publishGhost(store, { tip: { x: gtipD.x, y: gtipD.y }, point80: { x: g80D.x, y: g80D.y }, theta: g.theta });
 }
-function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration | null, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
+function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Calibration | null, bb: Point | null, s: AppSnapshot, labels: Label[], rect: RectifyTransform | null) {
   if (!cal) return;
   const p = s.editor.points;
   const guide = (a: Point | null, b: Point | null, color: string, label: string) => {
@@ -183,9 +187,9 @@ function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
     labels.push({ x: (aD.x + bD.x) / 2, y: (aD.y + bD.y) / 2, text: label, color });
   };
   guide(p.headtube, p.headbottom, "#0f766e", "Head axis");
-  guide(p.bb, p.seattop, "#65a30d", "Seat axis");
+  guide(bb, p.seattop, "#65a30d", "Seat axis");
   guide(p.toprear, p.topfront, "#ea580c", "Top tube");
-  const top = p.headtube, bb = p.bb, seat = p.seattop;
+  const top = p.headtube, seat = p.seattop;
   if (!top || !bb || !seat) return;
   let end: Point | null = null;
   if (cal.homography || cal.parallax) {
@@ -213,6 +217,11 @@ function drawFrameGuides(ctx: CanvasRenderingContext2D, o: DrawOptions, cal: Cal
   const topD = mapPt(top, rect);
   line(ctx, topD, end, { color: "#84cc16", width: 1.5 / o.zoom, dash: [3 / o.zoom, 4 / o.zoom] });
   labels.push({ x: (topD.x + end.x) / 2, y: (topD.y + end.y) / 2, text: "Effective TT", color: "#84cc16" });
+}
+function drawCenterline(ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null, center: Point, visible: Point, color: string, text: string, z: number) {
+  line(ctx, center, visible, { color, width: (2 * o.L) / z });
+  circle(ctx, center, (3.5 * o.L) / z, { fill: "#fff", stroke: color, width: o.L / z });
+  labels?.push({ ...center, text, color, dx: 0, dy: 14, size: 10 });
 }
 function drawOneWheel(
   ctx: CanvasRenderingContext2D, o: DrawOptions, labels: Label[] | null,
@@ -248,14 +257,12 @@ function drawOneWheel(
     line(ctx, { x: estAxleD.x, y: estAxleD.y - arm }, { x: estAxleD.x, y: estAxleD.y + arm }, { color, width: (1.5 * L) / z });
     circle(ctx, estAxleD, (2.5 * L) / z, { fill: color });
     if (!active && cal?.homography) {
-      const x = target === "front" ? cal.homography.W : 0;
-      const centerline = rect ? worldToRectified(x, 0, rect) : Geom.worldToImage(x, 0, cal, 0);
+      const rawCenterline = centerlineAxle(target, axleMarker, cal);
+      const centerline = rawCenterline && (rect ? rawToRectified(rawCenterline, rect) : rawCenterline);
       const visible = rect ? rawToRectified(estAxle, rect) : estAxle;
       if (centerline && visible) {
         // Same world X/Y at both ends. Only depth changes along this segment.
-        line(ctx, centerline, visible, { color, width: (2 * L) / z });
-        circle(ctx, centerline, (3.5 * L) / z, { fill: "#fff", stroke: color, width: L / z });
-        labels?.push({ x: centerline.x, y: centerline.y, text: "Centerline", color, dx: 0, dy: 14, size: 10 });
+        drawCenterline(ctx, o, labels, centerline, visible, color, "Centerline", z);
       }
     }
     if (!active && axleMarker) {

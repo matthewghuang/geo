@@ -42,7 +42,7 @@ export interface PhotoGeometryResults {
 }
 export interface PhotoSceneV6 extends SceneCalibrationInput {
   version: 6; tool: "esta-photo-tool"; photoName: string; imageRotationDeg: number;
-  results: SceneResults & PhotoGeometryResults;
+  results: SceneResults & PhotoGeometryResults & { spindleHeightMm?: number };
 }
 export type GeometryField =
   | "stackMm" | "reachMm" | "wheelbaseMm" | "chainstayMm" | "bbDropMm"
